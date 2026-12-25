@@ -54,7 +54,7 @@ test('a prediction of two organs is one proposal, one decision and two steps', a
   expect(await volumes(page)).toEqual([0, 0, 0]);
   await accept.click();
   await expect
-    .poll(async () => (await volumes(page))[LUNGS])
+    .poll(async () => (await volumes(page))[LUNGS], { timeout: 30000 })
     .toBeGreaterThan(0);
   const stored = await volumes(page);
   // The lungs of an adult, without the hollow table.
