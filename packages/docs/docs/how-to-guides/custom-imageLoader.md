@@ -16,8 +16,9 @@ the following core concepts:
 ## Introduction
 
 Cornerstone **DOES NOT** deal with image loading. It delegates image loading to [Image Loaders](../concepts/cornerstone-core/imageLoader.md).
-Cornerstone team have developed commonly used image loaders (`CornerstoneDICOMImageLoader` for loading images from wado-compliant dicom servers
-using `wado-rs` or `wado-uri`, `CornerstoneWebImageLoader` to load web images such as PNG and JPEG and `cornerstone-nifti-image-loader` for loading NIFTI images).
+There are loaders for DICOM (`@cornerstonejs/dicom-image-loader`) and for NIfTI
+(`@cornerstonejs/nifti-volume-loader`), and an
+[example for PNG and JPEG](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/core/examples/webLoader).
 However, you might ask yourself:
 
 :::note How

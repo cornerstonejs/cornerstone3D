@@ -15,6 +15,10 @@ the following core concepts:
 
 ## Introduction
 
+For DICOM images you rarely need this: [Load Images](../tutorials/load-images.md) hands the metadata over
+with one call for each instance. Write a provider for metadata that DICOM does not have, or to answer
+instead of the default.
+
 Cornerstone **DOES NOT** deal with fetching of the metadata. It uses the registered
 metadata providers (in the order of priority) to call each providers passing the `imageId` and
 `type` of the metadata to be fetched. Usually, the metadata provider has a method to add parsed metadata to its cache.
@@ -37,10 +41,12 @@ for scaling factors of PT images.
 We need to store the metadata in a cache, and we need a method to add the metadata.
 
 ```js
+import { utilities as csUtils } from '@cornerstonejs/core';
+
 const scalingPerImageId = {};
 
 function add(imageId, scalingMetaData) {
-  const imageURI = csUtils.imageIdToImageURI(imageId);
+  const imageURI = csUtils.imageIdToURI(imageId);
   scalingPerImageId[imageURI] = scalingMetaData;
 }
 ```
@@ -65,7 +71,7 @@ and it will return the metadata for the `imageId` if it exists in the cache.
 ```js
 function get(type, imageId) {
   if (type === 'scalingModule') {
-    const imageURI = csUtils.imageIdToImageURI(imageId);
+    const imageURI = csUtils.imageIdToURI(imageId);
     return scalingPerImageId[imageURI];
   }
 }
@@ -81,13 +87,13 @@ import { utilities as csUtils } from '@cornerstonejs/core';
 const scalingPerImageId = {};
 
 function add(imageId, scalingMetaData) {
-  const imageURI = csUtils.imageIdToImageURI(imageId);
+  const imageURI = csUtils.imageIdToURI(imageId);
   scalingPerImageId[imageURI] = scalingMetaData;
 }
 
 function get(type, imageId) {
   if (type === 'scalingModule') {
-    const imageURI = csUtils.imageIdToImageURI(imageId);
+    const imageURI = csUtils.imageIdToURI(imageId);
     return scalingPerImageId[imageURI];
   }
 }

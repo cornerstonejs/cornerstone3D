@@ -1,260 +1,37 @@
 ---
 id: concepts
 title: Core Concepts
-summary: Introduction to the key concepts in Cornerstone3D, covering the rendering engine, viewport management, tools implementation, and synchronization between viewports
+summary: How the parts of Cornerstone3D fit together - image ids and metadata, display sets, rendering engine, viewports, tools, segmentations and synchronizers - with a link to the page of each
 ---
 
-## Rendering
+# Core Concepts
 
-_index.html_
+A viewer built with Cornerstone3D has these parts:
 
-```html
-<div class="target-element" style="width: 512px; height: 512px"></div>
-```
+1. **Images.** Each image has an [image id](./concepts/cornerstone-core/imageId.md) that
+   says where it is, and [metadata](./concepts/cornerstone-metadata/index.md) such as its
+   size and position. An [image loader](./concepts/cornerstone-core/imageLoader.md)
+   fetches and decodes the pixels, and the [cache](./concepts/cornerstone-core/cahce.md)
+   keeps them.
+2. **Display sets.** A [display set](./concepts/cornerstone-metadata/display-sets.md)
+   is a list of images that belong together, registered once under an id.
+3. **Rendering engine and viewports.** A
+   [rendering engine](./concepts/cornerstone-core/renderingEngine.md) draws one or more
+   [viewports](./concepts/cornerstone-core/viewports.md), each in an element of the page.
+   A viewport shows display sets by their id. The planar viewport makes the
+   [volume](./concepts/cornerstone-core/volumes.md) that another plane needs.
+4. **Tools.** A [tool](./concepts/cornerstone-tools/tools.md) reacts to the mouse or to
+   touch: it scrolls, measures or paints. A
+   [tool group](./concepts/cornerstone-tools/toolGroups.md) says which tools a set of
+   viewports has, and which button starts each one.
+5. **Findings.** [Annotations](./concepts/cornerstone-tools/annotation/index.md) are
+   measurements and marks.
+   [Segmentations](./concepts/cornerstone-tools/segmentation/index.md) are masks,
+   contours and surfaces. They are stored once, and the
+   [scope](./migration-guides/6x/for-humans/5-scope.md) of a viewport decides which of
+   them show in it.
+6. **Links between viewports.** A
+   [synchronizer](./concepts/cornerstone-tools/synchronizers.md) keeps the position, the
+   zoom or the window of several viewports together.
 
-_app.js_
-
-```js
-import {
-  RenderingEngine,
-  Enums,
-  volumeLoader,
-  displaySetRegistry,
-} from '@cornerstonejs/core';
-
-// RENDER
-const renderingEngine = new RenderingEngine('ExampleRenderingEngineID');
-const volumeId = 'cornerstoneStreamingImageVolume:VOLUME_ID';
-const viewportId = 'CT_AXIAL';
-
-renderingEngine.setViewports([
-  {
-    viewportId,
-    type: Enums.ViewportType.PLANAR,
-    element: document.querySelector('.target-element'),
-    defaultOptions: {
-      orientation: Enums.OrientationAxis.AXIAL,
-      background: [0, 0, 0],
-    },
-  },
-]);
-
-// Create and load our image volume
-// See: `utils/demo/helpers/createImageIdsAndCacheMetaData` for inspiration
-const imageIds = [
-  'wadors:https://wadoRsRoot.com/studies/studyInstanceUID/series/SeriesInstanceUID/instances/SOPInstanceUID/frames/1',
-  'wadors:https://wadoRsRoot.com/studies/studyInstanceUID/series/SeriesInstanceUID/instances/SOPInstanceUID/frames/2',
-  'wadors:https://wadoRsRoot.com/studies/studyInstanceUID/series/SeriesInstanceUID/instances/SOPInstanceUID/frames/3',
-];
-
-const volume = await volumeLoader.createAndCacheVolume(volumeId, { imageIds });
-volume.load();
-
-// Register the images once as a display set, then show it
-displaySetRegistry.add('ctVolume', {
-  imageIds,
-  volumeId,
-});
-
-const viewport = renderingEngine.getViewport(viewportId);
-
-await viewport.setDisplaySets({
-  displaySetId: 'ctVolume',
-});
-
-// The look of the data is the appearance of its display set
-viewport.setDisplaySetAppearance('ctVolume', {
-  voiRange: { lower: -160, upper: 240 },
-});
-
-viewport.render();
-```
-
-For the most part, updating is as simple as using:
-
-- `renderingEngine.setViewports` and
-- `viewport.setDisplaySets`
-
-If you're using clientside routing and/or need to clean up resources more
-aggressively, most constructs have a `.destroy` method. For example:
-
-```js
-renderingEngine.destroy();
-```
-
-## Tools
-
-A tool is an uninstantiated class that implements at least the `BaseTool` interface.
-Tools can be configured via their constructor. To use a tool, one must:
-A tool is an uninstantiated class that implements at least the `BaseTool` interface.
-Tools can be configured via their constructor. To use a tool, one must:
-A tool is an uninstantiated class that implements at least the `BaseTool` interface.
-Tools can be configured via their constructor. To use a tool, one must:
-A tool is an uninstantiated class that implements at least the `BaseTool` interface.
-Tools can be configured via their constructor. To use a tool, one must:
-
-- Add the uninstantiated tool using the library's top level `addTool` function
-- Add that same tool, by name, to a ToolGroup
-
-The tool's behavior is then dependent on which rendering engines, scenes,
-and viewports are associated with its Tool Group; as well as the tool's current
-mode.
-
-### Adding Tools
-
-The @Tools library comes packaged with several common tools. All implement either
-the `BaseTool` or `AnnotationTool`. Adding a tool makes it available to ToolGroups.
-A high level `.removeTool` also exists.
-
-```js
-import * as csTools3d from '@cornerstonejs/tools';
-
-// Add uninstantiated tool classes to the library
-// These will be used to initialize tool instances when we explicitly add each
-// tool to one or more tool groups
-const { PanTool, StackScrollMouseWheelTool, ZoomTool, LengthTool } = csTools3d;
-
-csTools3d.addTool(PanTool);
-csTools3d.addTool(StackScrollMouseWheelTool);
-csTools3d.addTool(ZoomTool);
-csTools3d.addTool(LengthTool);
-```
-
-### Tool Group Manager
-
-Tool Groups are a way to share tool configuration, state, and modes across
-a set of `RengeringEngine`s, `Scene`s, and/or `Viewport`s. Tool Groups are managed
-by a Tool Group Manager. Tool Group Managers are used to create, search for, and
-destroy Tool Groups.
-
-```js
-import { ToolGroupManager } from '@cornerstonejs/tools';
-import { ctVolumeId } from './constants';
-
-const toolGroupId = 'TOOL_GROUP_ID';
-const sceneToolGroup = ToolGroupManager.createToolGroup(TOOL_GROUP_ID);
-
-// Add tools to ToolGroup
-sceneToolGroup.addTool(PanTool.toolName);
-sceneToolGroup.addTool(ZoomTool.toolName);
-sceneToolGroup.addTool(StackScrollMouseWheelTool.toolName);
-sceneToolGroup.addTool(LengthTool.toolName, {
-  configuration: { volumeId: ctVolumeId },
-});
-```
-
-### Tool Modes
-
-Tools can be in one of four modes. Each mode impacts how the tool responds to
-interactions. Those modes are:
-
-<table>
-  <tbody>
-  <tr>
-    <td>Tool Mode</td>
-    <td>Description</td>
-  </tr>
-  <tr>
-    <td>Active</td>
-    <td>
-      <ul>
-        <li>Tools with active bindings will respond to interactions</li>
-        <li>If the tool is an annotation tool, click events not over existing annotations
-  will create a new annotation.</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td>Passive (default)</td>
-    <td>
-      <ul>
-        <li>If the tool is an annotation tool, if it's handle or line is selected, it
-    can be moved and repositioned.</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td>Enabled</td>
-    <td>
-      <ul>
-        <li>The tool will render, but cannot be interacted with.</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td>Disabled</td>
-    <td>
-      <ul>
-        <li>The tool will not render. No interaction is possible.</li>
-      </ul>
-    </td>
-  </tr>
-  </tbody>
-</table>
-
-_NOTE:_
-
-- There should never be two active tools with the same binding
-
-```js
-// Set the ToolGroup's ToolMode for each tool
-// Possible modes include: 'Active', 'Passive', 'Enabled', 'Disabled'
-sceneToolGroup.setToolActive(StackScrollMouseWheelTool.toolName);
-sceneToolGroup.setToolActive(LengthTool.toolName, {
-  bindings: [{ mouseButton: MouseBindings.Primary }],
-});
-sceneToolGroup.setToolActive(PanTool.toolName, {
-  bindings: [{ mouseButton: MouseBindings.Auxiliary }],
-});
-sceneToolGroup.setToolActive(ZoomTool.toolName, {
-  bindings: [{ mouseButton: MouseBindings.Secondary }],
-});
-```
-
-### Synchronizers
-
-The SynchronizerManager exposes similar API to that of the ToolGroupManager. A
-created Synchronizer has methods like `addTarget`, `addSource`, `add` (which adds
-the viewport as a "source" and a "target"), and equivelant `remove*` methods.
-
-A synchronizer works by listening for a specified event to be raised on any `source`.
-If detected, the callback function is called once for each `target`. The idea being
-that changes to a `source` should be synchronized across `target`s.
-
-Synchronizers will self-remove sources/targets if the viewport becomes disabled.
-Synchronizers also expose a `disabled` flag that can be used to temporarily prevent
-synchronization.
-
-```js
-import { Events as RENDERING_EVENTS } from 'vtkjs-viewport';
-import { SynchronizerManager } from '@cornerstonejs/tools';
-
-const cameraPositionSyncrhonizer = SynchronizerManager.createSynchronizer(
-  synchronizerName,
-  RENDERING_EVENTS.CAMERA_MODIFIED,
-  (
-    synchronizerInstance,
-    sourceViewport,
-    targetViewport,
-    cameraModifiedEvent
-  ) => {
-    // Synchronization logic should go here
-  }
-);
-
-// Add viewports to synchronize
-const firstViewport = { renderingEngineId, sceneUID, viewportId };
-const secondViewport = {
-  /* */
-};
-
-sync.add(firstViewport);
-sync.add(secondViewport);
-```
-
-## Next steps
-
-For next steps, you can:
-
-- [Check out the Usage documentation](#)
-- [Explore our example application's source code](#)
+The [tutorials](./tutorials/intro.md) build all of these step by step.

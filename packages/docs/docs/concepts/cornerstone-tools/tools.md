@@ -24,7 +24,7 @@ images in the viewports. These include:
 
 - enabling zooming in and out of the image (`ZoomTool`)
 - performing panning and navigation of the image (`PanTool`)
-- scrolling through the image (`StackScrollMouseWheelTool`)
+- scrolling through the image (`StackScrollTool`)
 - manipulating the windowLevel of the image (`WindowLevelTool`)
 
 ### Annotation Tools
@@ -68,17 +68,40 @@ a frame of reference, change the
 
 ### Segmentation Tools
 
-`Cornerstone3D` also provides segmentation tools. This includes3D segmentation editing tools such as brush, rectangle and circle scissors, and
-3d sphere tools.
+`Cornerstone3DTools` has brushes, scissors, thresholds and contour tools. See
+[Segmentation Tools](./segmentation/segmentation-tools.md).
 
-We will discuss in length the different types of segmentation tools and how they
-are used in `Cornerstone3DTools` in [`Segmentation`](./segmentation/index.md) section.
+### All tools
+
+Each name is an export of `@cornerstonejs/tools`. The
+[live examples](/docs/examples) show most of them.
+
+| For                           | Tools                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Moving through the images     | `StackScrollTool`, `PanTool`, `ZoomTool`, `PlanarRotateTool`, `MIPJumpToClickTool`                                                         |
+| Contrast                      | `WindowLevelTool`, `WindowLevelRegionTool`                                                                                                 |
+| Turning a volume              | `TrackballRotateTool`, `VolumeRotateTool`, `OrientationControllerTool`                                                                     |
+| Cropping a volume             | `VolumeCroppingTool`, `VolumeCroppingControlTool`                                                                                          |
+| Finding a place in all planes | `CrosshairsTool`, `SliceIntersectionTool`, `ReferenceLinesTool`, `ReferenceCursors`, `WorldCrosshairTool`                                  |
+| A closer look                 | `MagnifyTool`, `AdvancedMagnifyTool`                                                                                                       |
+| Marks over the image          | `OrientationMarkerTool`, `ScaleOverlayTool`, `OverlayGridTool`                                                                             |
+| Distances and angles          | `LengthTool`, `HeightTool`, `BidirectionalTool`, `AngleTool`, `CobbAngleTool`, `UltrasoundDirectionalTool`                                 |
+| Regions with statistics       | `RectangleROITool`, `EllipticalROITool`, `CircleROITool`, `PlanarFreehandROITool`, `SplineROITool`, `LivewireContourTool`                  |
+| Values at a point             | `ProbeTool`, `DragProbeTool`                                                                                                               |
+| Notes                         | `ArrowAnnotateTool`, `LabelTool`, `KeyImageTool`                                                                                           |
+| Changing annotations          | `EraserTool`, `SculptorTool`                                                                                                               |
+| Special fields                | `ETDRSGridTool`, `UltrasoundPleuraBLineTool`, `VideoRedactionTool`                                                                         |
+| Painting a mask               | `BrushTool`, `PaintFillTool`, `RectangleScissorsTool`, `CircleScissorsTool`, `SphereScissorsTool`                                          |
+| A mask from a threshold       | `RectangleROIThresholdTool`, `RectangleROIStartEndThresholdTool`, `CircleROIStartEndThresholdTool`                                         |
+| A mask from a click or a box  | `ClickSegmentTool`, `RegionSegmentTool`, `RegionSegmentPlusTool`, `WholeBodySegmentTool`                                                   |
+| Contours of a segment         | `PlanarFreehandContourSegmentationTool`, `SplineContourSegmentationTool`, `LivewireContourSegmentationTool`, `LabelMapEditWithContourTool` |
+| Reading a segment             | `SegmentSelectTool`, `SegmentLabelTool`, `SegmentBidirectionalTool`, `SegmentationIntersectionTool`                                        |
 
 <details>
 
 <summary>How tools work internally</summary>
 
-mouse and keyboard fire events, these events are captured and normalized by
+The mouse and the keyboard fire events. These events are captured and normalized by
 `Cornerstone3DTools`. The normalized events are then fired and handled by
 tools either as `mouseDown`, `mouseDrag` and `mouseUp` events.
 
@@ -121,6 +144,15 @@ interactions.
 
 > There should never be two active tools with the same binding
 
+**A tool that you only add to a group is disabled.** So the measurements of a tool do not
+show until you give it a mode. For measurements that were loaded or drawn before, make
+the tool passive:
+
+```js
+toolGroup.addTool(LengthTool.toolName);
+toolGroup.setToolPassive(LengthTool.toolName);
+```
+
 <table>
   <tbody>
   <tr>
@@ -138,7 +170,7 @@ interactions.
     </td>
   </tr>
   <tr>
-    <td>Passive (default)</td>
+    <td>Passive</td>
     <td>
       <ul>
         <li>If the tool is an annotation tool, if it's handle or line is selected, it
@@ -155,7 +187,7 @@ interactions.
     </td>
   </tr>
   <tr>
-    <td>Disabled</td>
+    <td>Disabled (default)</td>
     <td>
       <ul>
         <li>The tool will not render. No interaction is possible.</li>

@@ -372,6 +372,7 @@ Learn more about:
 - [rendering engine](../concepts/cornerstone-core/renderingEngine.md)
 - [viewport](../concepts/cornerstone-core/viewports.md)
 - [volumes](../concepts/cornerstone-core/volumes.md)
+- [opening and closing a viewer](../how-to-guides/open-and-close-a-viewer.md) in a component
 - [loading and memory](../migration-guides/6x/for-humans/12-loading-and-memory.md): when a volume is complete, and what the cache keeps
 
 To load one image, then the series, and change the plane in one viewport,

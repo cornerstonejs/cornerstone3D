@@ -6,21 +6,15 @@ summary: System for managing asynchronous image retrieval and decoding with sepa
 
 # RequestPool Manager
 
-The RequestPool Manager has been extensively reworked to provide two new features: 1) `asynchronous image retrieval and decoding` 2) `requests re-ordering`.
+A request pool runs requests in the order of their priority, and only a few at the same time.
 
 ## ImageLoad and ImageRetrieval Queues
 
-Previously, there was just one loading queue for fetching and decoding an image.
-Once the image decoding was completed, a new request was initiated. This had a constraint
-for when decoding required time; thus, no new retrieval (fetch) requests would be sent,
-even if additional requests were permitted based on the configured maximum number of requests.
+There are two pools for images. `imageLoadPoolManager` holds the loads: the download and the
+decoding of an image. `imageRetrievalPoolManager` holds the downloads alone. So a slow decoder does
+not keep the next download from starting.
 
-To overcome this limitation, two distinct queues have been created for this
-purpose: `imageRetrievalPoolManager` and `imageLoadPoolManager`, each with their own configurable maximum concurrent
-jobs. They are separated and executed asynchronously from one another, allowing
-each retrieval request to be initiated instantly upon the availability of a request firing slot.
-
-Splitting the image retrieval request and decoding is enabled by default `Cornerstone-wado-image-loader` version `v4.0.0-rc` or above.
+You can change how many requests of each kind run at the same time:
 
 ```js
 // Loading = Retrieval + Decoding
@@ -61,7 +55,7 @@ function sendRequest(imageId, imageIdIndex, options) {
 const imageId = 'schema://image';
 const imageIdIndex = 10;
 
-const requestType = Enums.RequestType.INTERACTION;
+const requestType = Enums.RequestType.Interaction;
 const priority = -5;
 const additionalDetails = { imageId };
 const options = {

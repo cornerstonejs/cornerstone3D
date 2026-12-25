@@ -71,10 +71,10 @@ The configuration looks like:
       id: 'initialImages',
       // positions selects specific positions - middle image, first and last
       positions: [0.5, 0, -1],
-      // Use teh default render type for these, which should retrieve full resolution
+      // Use the default render type for these, which should retrieve full resolution
       retrieveType: 'default',
       // Use the Interaction queue
-      requestType: RequestType.INTERACTION,
+      requestType: RequestType.Interaction,
       // Priority 10, do first
       priority: 10,
       // Fill nearby frames from this data

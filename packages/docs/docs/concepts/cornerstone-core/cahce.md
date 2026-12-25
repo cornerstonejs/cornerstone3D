@@ -6,14 +6,11 @@ summary: Core component for managing memory usage of images and volumes, handlin
 
 # Cache
 
-The Cache API’s role is to keep track of created volumes, manage memory usage, and alert the host application when trying to allocate data that would exceed application defined limits.
+The cache keeps the decoded images and the volumes. By default it holds 3 GB. Change that
+with `cache.setMaxCacheSize(bytes)`, and read the size of its images with
+`cache.getCacheSize()`.
 
-This module deals with Caching of images and volumes
-
-The cache has two main components: a volatile portion for images and a non-volatile portion for volumes. We will have a shared block of memory allocated for the entire cache, e.g. 1GB which will be shared for images and volumes.
-
-- Individual 2D images are volatile and will be replaced by new images hitting the cache.
-- When you allocate volumes, it tags the images used by the volume as non-volatile unless you release the volume.
+A volume holds no pixels of its own. It is a list of images in the cache.
 
 ## Which images a full cache keeps
 
@@ -55,6 +52,16 @@ as failed, and asks for it again at the next `load()` once there is room.
 `removeVolumeLoadObject`, `removeImageLoadObject` and `purgeCache` are orders,
 not evictions: they remove what you name, masks too. A volume that is removed
 while a loader still makes it rejects its promise with an `AbortError`.
+
+### The id of a volume
+
+The part of a volume id before the first colon names the volume loader. A viewport that makes the
+volume of a display set adds this part if it is missing: a display set with the `volumeId`
+`ct` has its volume in the cache under `cornerstoneStreamingImageVolume:ct`, and
+`cache.getVolume('ct')` gives `undefined`. Write the whole id in the registration, and the ids are
+the same everywhere.
+
+`volumeLoader.createAndCacheVolume` keeps the id as you give it.
 
 ## Utilities for the cache
 

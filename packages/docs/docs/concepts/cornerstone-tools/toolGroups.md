@@ -6,12 +6,10 @@ summary: System for organizing tools and defining their behavior across viewport
 
 ## Introduction
 
-As discussed in the [`Tools`](./tools.md) section, in order to use a Tool you should
-fist add the tool via `CornerstoneTools3D.addTool()` AND then add and set them active on viewports via `Tool Groups`.
+To use a [tool](./tools.md), first register it with `addTool` of `@cornerstonejs/tools`. Then add
+it to a tool group, and make it active there.
 
-Tool Groups are a new concept in the `Cornerstone` libraries. The goal of `ToolGroup` is to define
-a simple way to define tool behavior in a per viewport/per tool fashion. In addition, via a common `ToolGroup`
-viewports can share the same configuration, modes and tools.
+A tool group says which tools a set of viewports has, with their configuration and their modes.
 
 Consider the following set of viewports, and the desired behavior for scrolling and panning.
 
@@ -32,7 +30,7 @@ has no meaning, and desired behavior is to rotate the MIP volume by mouse wheel 
 </div>
 
 :::note Important
-There is a one-to-one relationship between viewports and tool groups. In other words, no viewport can be part of more than one tool group.
+A viewport can be part of one tool group only. A tool group can have many viewports.
 :::
 
 ## ToolGroup Creation and Tool Addition
@@ -40,12 +38,19 @@ There is a one-to-one relationship between viewports and tool groups. In other w
 `ToolGroups` are managed by a `ToolGroupManager`. Tool Group Managers are used to create, search for, and
 destroy Tool Groups.
 
-> Currently ToolGroups are not optional, and in order to use a tool you should create a toolGroup and add it to the toolGroup.
-
 ToolGroupManager can be utilized to create a tool group using `createToolGroup`.
 
 ```js
-import { ToolGroupManager } from '@cornerstonejs/tools';
+import {
+  Enums,
+  LengthTool,
+  PanTool,
+  StackScrollTool,
+  ToolGroupManager,
+  ZoomTool,
+} from '@cornerstonejs/tools';
+
+const { MouseBindings } = Enums;
 
 const toolGroupId = 'ctToolGroup';
 const ctToolGroup = ToolGroupManager.createToolGroup(toolGroupId);
@@ -54,7 +59,9 @@ const ctToolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 // Manipulation tools
 ctToolGroup.addTool(PanTool.toolName);
 ctToolGroup.addTool(ZoomTool.toolName);
-ctToolGroup.addTool(ProbeTool.toolName);
+ctToolGroup.addTool(StackScrollTool.toolName);
+// Annotation tools
+ctToolGroup.addTool(LengthTool.toolName);
 ```
 
 ### Adding Viewports to ToolGroups
@@ -92,10 +99,12 @@ ctToolGroup.setToolActive(PanTool.toolName, {
 ctToolGroup.setToolActive(ZoomTool.toolName, {
   bindings: [{ mouseButton: MouseBindings.Secondary }],
 });
-ctToolGroup.setToolActive(StackScrollMouseWheelTool.toolName);
+ctToolGroup.setToolActive(StackScrollTool.toolName, {
+  bindings: [{ mouseButton: MouseBindings.Wheel }],
+});
 ```
 
-Other Tool modes can also be set using `setToolEnabled`, `setToolPassive`, and `setToolDisabled`.
+Set the other [modes](./tools.md#tool-modes) with `setToolPassive`, `setToolEnabled` and `setToolDisabled`. A tool without a mode is disabled, and its measurements do not show.
 
 ## ToolGroup Manager
 
@@ -111,4 +120,5 @@ returns the ToolGroup for a given toolGroupId
 
 ### `destroyToolGroup`
 
-destroys a ToolGroup
+destroys a ToolGroup. Do it when you
+[close the viewer](../../how-to-guides/open-and-close-a-viewer.md).

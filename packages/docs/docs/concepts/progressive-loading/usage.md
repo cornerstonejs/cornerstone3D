@@ -8,7 +8,7 @@ Now that we have learned about the retrieve configuration, let's see how we can 
 
 ## `imageRetrieveMetadataProvider`
 
-This is a new metadata provider that we have added to the Cornerstone3D library. It is responsible for retrieving the metadata for the image (or volume, as we will explore later). So, in order to perform progressive loading on a set of imageIds, you need to add your retrieve configuration to this provider.
+This metadata provider holds the retrieve configurations. To load a set of images progressively, add a configuration to it.
 
 ### Stacks
 

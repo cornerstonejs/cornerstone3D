@@ -16,11 +16,10 @@ There are various APIs for selecting and deselecting annotations along with get/
 import { annotation } from '@cornerstonejs/tools';
 
 // selection of an annotation
-annotation.selection.setAnnotationSelected(
-  annotationUID,
-  (selected = true),
-  (preserveSelected = false)
-);
+annotation.selection.setAnnotationSelected(annotationUID, true);
+
+// and keep the selection of the others
+annotation.selection.setAnnotationSelected(annotationUID, true, true);
 
 // get all the selected annotations
 annotation.selection.getAnnotationsSelected();

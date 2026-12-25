@@ -6,8 +6,9 @@ summary: Functions that retrieve and provide non-pixel metadata associated with 
 
 # Metadata Providers
 
-For package-level architecture and current 5.x metadata behavior, see
-[Metadata Module](../cornerstone-metadata/index.md).
+To give the metadata of DICOM images to Cornerstone3D, you need no provider of your own.
+See [Load Images](../../tutorials/load-images.md). How the metadata package works is on the
+page [Metadata Module](../cornerstone-metadata/index.md).
 
 Medical images typically come with lots of non-pixel-wise metadata such as the pixel spacing of the image, the patient ID, or the scan acquisition date. With some file types (e.g. DICOM), this information is stored within the file header and can be read and parsed and passed around your application. With others (e.g. JPEG, PNG), this information needs to be provided independently from the actual pixel data. Even for DICOM images, however, it is common for application developers to provide metadata independently from the transmission of pixel data from the server to the client since this can considerably improve performance.
 
@@ -28,16 +29,15 @@ for the definition and usage of metadata providers for any information.
 
 ## Types of Metadata
 
-The `type` parameter to a metadata provider can be any string. You can call `cornerstone.metaData.get()` with any type,
+The `type` parameter to a metadata provider can be any string. You can call `metaData.get()` of `@cornerstonejs/core` with any type,
 and if any metadata provider can provide that type for the given image ID, you get the response. You can use this, for
 example, to easily provide application-specific information such as ground truth or patient information.
 
 Cornerstone core and tools also automatically request various types of metadata for displayed images. A list of standard
 metadata modules can be found in the [MetadataModules section](/docs/api/core/namespaces/Enums/enumerations/MetadataModules/) of the API reference.
 Many of these modules conform to the DICOM standard. If you want to implement them in a [custom metadata
-provider](../../how-to-guides/custom-metadata-provider.md), it is easiest to look at how an existing metadata provider
-implements them, such as the [WADOURI metadata
-provider](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/dicomImageLoader/src/imageLoader/wadouri/metaData/metaDataProvider.ts#L65).
+provider](../../how-to-guides/custom-metadata-provider.md), look at the modules of the
+[metadata package](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/metadata/src/utilities).
 
 ## Priority of Metadata Providers
 
@@ -108,7 +108,7 @@ and combine them into an upper (dcmjs NormalCase) version. This is used for
 creating an `instance` module from non-dcmjs data sources as well as for creating the
 study/series/instance data modules.
 
-### `capitalizeTag` and `lowerTag`
+### `toUpperCamelTag` and `toLowerCamelTag`
 
 There are some specific rules needed for converting between UpperCamelCase
 names used in dcmjs `normalized` modules and the `lowerCamelCase` names used in

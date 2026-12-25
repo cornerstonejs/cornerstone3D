@@ -37,7 +37,7 @@ Touch events natively support multitouch which is provided as a list of [`ITouch
 In order for touch events to be compatiable with mouse events, these `ITouchPoints[]` need to be reduced into a single
 `ITouchPoint`. The current strategy for array reduction is taking the mean coordinate values. Other strategies can be
 implemented such as first point, median point, etc. This can be implemented in the
-[`touch` utilities codebase](https://github.com/cornerstonejs/cornerstone3D/main/packages/tools/src/utilities/touch/index.ts)
+[`touch` utilities codebase](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/tools/src/utilities/touch/index.ts)
 
 The structure of `ITouchPoints` are the following:
 
@@ -96,7 +96,9 @@ type TouchDragEventDetail = NormalizedTouchEventDetail & {
 You can add an event listener to the element for the event.
 
 ```js
-import Events from '@cornerstonejs/tools/enums/Events';
+import { Enums } from '@cornerstonejs/tools';
+
+const { Events } = Enums;
 // element is the cornerstone viewport element
 element.addEventListener(Events.TOUCH_DRAG, (evt) => {
   // my function on drag
@@ -107,18 +109,10 @@ element.addEventListener(Events.TOUCH_SWIPE, (evt) => {
   // my function on swipe
   console.log(evt);
 });
-
-// within the chrome console in a deployed OHIF application
-cornerstone
-  .getEnabledElements()[0]
-  .viewport.element.addEventListener(Events.TOUCH_SWIPE, (evt) => {
-    // my function on swipe
-    console.log('SWIPE', evt);
-  });
 ```
 
 A full example can be found by running
-`pnpm run example stackManipulationToolsTouch` whose source is [here](https://github.com/gradienthealth/cornerstone3D/blob/gradienthealth/added_touch_events/packages/tools/examples/stackManipulationToolsTouch/index.ts)
+`pnpm run example stackManipulationToolsTouch` whose source is [here](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/tools/examples/stackManipulationToolsTouch/index.ts)
 
 ## Binding
 
@@ -128,10 +122,10 @@ The `numTouchPoints` can be as many as is supported by hardware.
 
 ```js
 // Add tools to Cornerstone3D
-cornerstoneTools.addTool(PanTool);
-cornerstoneTools.addTool(WindowLevelTool);
-cornerstoneTools.addTool(StackScrollTool);
-cornerstoneTools.addTool(ZoomTool);
+addTool(PanTool);
+addTool(WindowLevelTool);
+addTool(StackScrollTool);
+addTool(ZoomTool);
 
 // Define a tool group, which defines how mouse events map to tool commands for
 // Any viewport using the group

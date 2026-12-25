@@ -105,7 +105,7 @@ hexCursorComposition[StrategyCallbacks.RenderCursor] = (
     color: `rgb(${brushCursor.metadata.segmentColor?.slice(0, 3) ?? [0, 255, 0]})`,
     lineDash:
       operationData.centerSegmentIndexInfo.segmentIndex === 0
-        ? [1, 2]
+        ? '1,2'
         : undefined,
     closed: true,
   });
@@ -223,7 +223,6 @@ toolGroup.setToolConfiguration(
 
 toolGroup.setToolActive(BrushTool.toolName, {
   bindings: [{ mouseButton: Enums.MouseBindings.Primary }],
-  strategy: 'FILL_INSIDE_HEXAGON',
 });
 ```
 

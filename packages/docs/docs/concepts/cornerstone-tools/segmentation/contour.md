@@ -113,7 +113,7 @@ import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import { init } from '@cornerstonejs/tools';
 
 polySeg.init({ maxWorkerInstances: 2 });
-await init({ addons: { polySeg } });
+init({ addons: { polySeg } });
 ```
 
 Measured on an RTSTRUCT of 31 structures (2,265 contours) shown in the

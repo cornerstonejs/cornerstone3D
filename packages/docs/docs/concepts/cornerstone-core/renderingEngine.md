@@ -54,9 +54,9 @@ The `TiledRenderingEngine` is the original implementation that uses a single, la
 - **Simplicity**: Straightforward implementation that works well for small numbers of viewports
 - **Track Record**: Proven reliability for 5 years, and for most basic use cases, it performs adequately
 
-### ContextPoolRenderingEngine (SequentialRenderingEngine)
+### ContextPoolRenderingEngine
 
-The `ContextPoolRenderingEngine` (internally called `SequentialRenderingEngine`) fundamentally solves the limitations of the tiled approach by using a different rendering strategy:
+The `ContextPoolRenderingEngine` solves the limitations of the tiled approach by using a different rendering strategy:
 
 - Renders each viewport individually to a viewport-sized offscreen canvas
 - Copies the result to the corresponding onscreen canvas
@@ -73,36 +73,26 @@ The `ContextPoolRenderingEngine` (internally called `SequentialRenderingEngine`)
 
 ### Configuring the Rendering Engine
 
-The `ContextPoolRenderingEngine` is now the default in Cornerstone3D. If you need to use the legacy `TiledRenderingEngine`, you can configure it during initialization:
+The `ContextPoolRenderingEngine` is the default. To use the `TiledRenderingEngine`, say so at the start:
 
 ```js
-import { init } from '@cornerstonejs/core';
+import { Enums, init } from '@cornerstonejs/core';
 
-// To use the legacy TiledRenderingEngine
 init({
   rendering: {
-    renderingEngineMode: 'standard',
-  },
-});
-
-// The ContextPoolRenderingEngine is used by default, or you can explicitly set it
-init({
-  rendering: {
-    renderingEngineMode: 'next',
+    renderingEngineMode: Enums.RenderingEngineModeEnum.Tiled,
   },
 });
 ```
 
-For `ContextPoolRenderingEngine` you can also configure the number of WebGL contexts to use for batch rendering:
+The `ContextPoolRenderingEngine` draws with several WebGL contexts. You can set their number:
 
 ```js
 import { init } from '@cornerstonejs/core';
 
-// To use the ContextPoolRenderingEngine with a specific number of WebGL contexts
 init({
   rendering: {
-    renderingEngineMode: 'next',
-    webGLContextCount: 7, // Default is 7, can be adjusted based on your needs
+    webGlContextCount: 4, // The default is 7
   },
 });
 ```

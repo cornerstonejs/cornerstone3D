@@ -130,6 +130,7 @@ module.exports = {
           'In this section we explain technical concepts that are used in cornerstone3D',
       },
       items: [
+        'concepts',
         {
           type: 'category',
           label: 'Core',

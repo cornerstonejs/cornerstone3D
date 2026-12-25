@@ -86,7 +86,7 @@ stages: [
     id: 'initialImages',
     positions: [0.5, 0, -1],
     retrieveType: 'initial',
-    requestType: RequestType.INTERACTION,
+    requestType: RequestType.Interaction,
     priority: -1,
   },
   {
@@ -95,7 +95,7 @@ stages: [
     offset: 0,
     retrieveType: 'fast',
     priority: 2,
-    requestType: RequestType.PREFETCH,
+    requestType: RequestType.Prefetch,
   },
   {
     id: 'secondPass',
@@ -103,7 +103,7 @@ stages: [
     offset: 1,
     retrieveType: 'fast',
     priority: 3,
-    requestType: RequestType.PREFETCH,
+    requestType: RequestType.Prefetch,
   },
 ];
 ```
@@ -113,7 +113,7 @@ Set the maximum number of requests to run to a lower value to ensure that
 your required requests are performed first. For example:
 
 ```javascript
-imageLoadPoolManager.setMaxSimultaneousRequests(RequestType.INTERACTION, 6);
+imageLoadPoolManager.setMaxSimultaneousRequests(RequestType.Interaction, 6);
 ```
 
 :::
@@ -132,7 +132,7 @@ stages: [
     offset: 0,
     retrieveType: 'fast',
     priority: 2,
-    requestType: RequestType.PREFETCH,
+    requestType: RequestType.Prefetch,
     nearbyFrames: [
       {
         offset: +1,
@@ -146,7 +146,7 @@ stages: [
     offset: 1,
     retrieveType: 'fast',
     priority: 3,
-    requestType: RequestType.PREFETCH,
+    requestType: RequestType.Prefetch,
   },
 ];
 ```

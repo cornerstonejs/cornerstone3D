@@ -21,17 +21,23 @@ mkdicomweb create -t jhc --recompress true --alternate jls --alternate-name jlsT
 This can then be used by configuring:
 
 ```javascript
-cornerstoneDicomImageLoader.configure({
+import { Enums, utilities } from '@cornerstonejs/core';
+
+utilities.imageRetrieveMetadataProvider.add('stack', {
+  stages: [
+    { id: 'lossySequential', retrieveType: 'singleFast' },
+    { id: 'finalSequential', retrieveType: 'singleFinal' },
+  ],
   retrieveOptions: {
-    default: {
-      default: {
-        framesPath: '/jls/',
-      },
-    },
     singleFast: {
-      default: {
-        imageQualityStatus: ImageQualityStatus.SUBRESOLUTION,
-        framesPath: '/jlsThumbnail/',
+      imageQualityStatus: Enums.ImageQualityStatus.SUBRESOLUTION,
+      framesPath: '/jlsThumbnail/',
+    },
+    singleFinal: {
+      framesPath: '/jls/',
+    },
+  },
+});
 ```
 
 ## Sequential Retrieve Configuration
@@ -136,7 +142,7 @@ the actual options to use. That allows multiple stages to use the same
 retrieve type for different purposes.
 
 The two retrieve types used for the progressive rendering for stack (which
-is defined in `sequentialRetrieveConfiguration`) are `singleFast` and `singleFinal`.
+is defined in `sequentialRetrieveStages`) are `singleFast` and `singleFinal`.
 This allows differing requests to be made for a fast initial request and a final,
 lossless request. The example `stackProgressive` shows several possible configurations
 for this which demonstrate how to load different URL paths or different parts

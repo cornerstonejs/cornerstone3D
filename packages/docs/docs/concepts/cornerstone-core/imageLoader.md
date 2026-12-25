@@ -36,28 +36,37 @@ cornerstone library. This function accept a `scheme` which the image loader func
 
 ## Available Image Loaders
 
-| Image Loader                                                                                                            | Used for                                                                                                                                      |
-| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Cornerstone DICOM Image Loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/dicomImageLoader)    | DICOM Part 10 images; Supports WADO-URI and WADO-RS; Supports multi-frame DICOM instances; Supports reading DICOM files from the File objects |
-| [Cornerstone Web Image Loader](https://github.com/cornerstonejs/cornerstoneWebImageLoader)                              | PNG and JPEG                                                                                                                                  |
-| [Cornerstone-nifti-image-loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/nifti-volume-loader) | NIFTI, 3D and [4D](./volumeLoader.md#decide-between-3d-and-4d)                                                                                |
+| Image Loader                                                                                                              | Used for                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Cornerstone DICOM Image Loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/dicomImageLoader)      | DICOM Part 10 images; Supports WADO-URI and WADO-RS; Supports multi-frame DICOM instances; Supports reading DICOM files from the File objects |
+| [Web image loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/core/examples/webLoader), an example | PNG and JPEG                                                                                                                                  |
+| [Cornerstone-nifti-image-loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/nifti-volume-loader)   | NIFTI, 3D and [4D](./volumeLoader.md#decide-between-3d-and-4d)                                                                                |
 
 ### CornerstoneDICOMImageLoader
 
-[`CornerstoneDICOMImageLoader`](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/dicomImageLoader) is a cornerstone image loader that loads DICOM images from a WADO-compliant server. You can install it and initialize to via the following code. Internally, `CornerstoneDICOMImageLoader` registers its `wado-rs` and `wado-uri` imageLoaders to `Cornerstone3D` and uses [`dicomParser`](https://github.com/cornerstonejs/dicomParser) to parse the the metadata and pixel data.
+[`@cornerstonejs/dicom-image-loader`](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/dicomImageLoader) loads DICOM images. Its `init` registers the image loaders and the metadata providers:
 
 ```js
 import { init } from '@cornerstonejs/dicom-image-loader';
 
 init({
-  maxWebWorkers: navigator.hardwareConcurrency || 1,
+  // The number of workers that decode. The default is half of the cores.
+  maxWebWorkers: 4,
 });
 ```
 
-After initialization of the `CornerstoneDICOMImageLoader`, any imageId using the `wado-uri` scheme will be loaded using the `CornerstoneDICOMImageLoader`
-`wado-uri` image loader and metadata provider (e.g., imageId = 'wado-uri: https://exampleServer.com/wadoURIEndPoint?requestType=WADO&studyUID=1.2.3&seriesUID=4.5.6&objectUID=7.8.9&contentType=application%2Fdicom'), and likewise for `wado-rs` imageIds which will use
-`CornerstoneDICOMImageLoader` `wado-rs` image loader and metadata provider (e.g., imageId = 'wado-rs: https://exampleServer.com/wadoRSEndPoint/studies/1.2.3/series/4.5.6/instances/7.8.9/frames/1').
+After that, these image ids load with it:
+
+| Image id              | The image                               |
+| --------------------- | --------------------------------------- |
+| `wadors:` + address   | A frame from a DICOMweb server          |
+| `wadouri:` + address  | A DICOM file on a web server            |
+| `dicomfile:` + number | A file of the user, in the file manager |
+
+Call `init` once. Each call [empties the cache](../../how-to-guides/open-and-close-a-viewer.md#start-once).
+[Load Images](../../tutorials/load-images.md) shows how to get the image ids and their
+metadata.
 
 ### CornerstoneWebImageLoader
 
-You can take a look at our sample code example for `CornerstoneWebImageLoader` [here](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/core/examples/webLoader)
+For PNG and JPEG images, see the [webLoader example](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/core/examples/webLoader)

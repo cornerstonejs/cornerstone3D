@@ -304,6 +304,8 @@ Learn more about:
 
 - [ToolGroup](../concepts/cornerstone-tools/toolGroups.md)
 - [Annotations](../concepts/cornerstone-tools/annotation/index.md)
+- [Read the values of a measurement](../migration-guides/6x/for-humans/7-measurements.md#read-annotation-measurements)
+- [All tools](../concepts/cornerstone-tools/tools.md#all-tools)
 
 For advanced usage of Annotation tools, please visit <a href="/live-examples/volumeAnnotationTools.html" target="_blank">Annotation Tools in MPR</a> example page.
 

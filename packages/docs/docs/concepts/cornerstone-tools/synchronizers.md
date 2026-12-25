@@ -150,7 +150,9 @@ does not mutate either viewport.
 It synchronizes the VOI between the viewports. For instance, if in the 3x3 layout of PET/CT, the CT image contrast gets manipulated, we want the fusion viewports to reflect the change as well.
 
 ```js
-const ctWLSync = synchronizers.createVOISynchronizer('ctWLSync');
+const ctWLSync = synchronizers.createVOISynchronizer('ctWLSync', {
+  syncColormap: false,
+});
 
 ctViewports.forEach((viewport) => {
   const { renderingEngineId, viewportId } = viewport;

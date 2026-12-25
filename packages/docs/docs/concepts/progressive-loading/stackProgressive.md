@@ -34,7 +34,7 @@ progressions may occur, such as decoding by by region (eg top-left, top-right, b
 or decoding may fail until the full data is available.
 
 :::tip
-You can use `urlParameters: accept=image/jhc` to request HTJ2K in a standards
+You can use `urlArguments: 'accept=image/jhc'` to request HTJ2K in a standards
 compliant fashion.
 :::
 

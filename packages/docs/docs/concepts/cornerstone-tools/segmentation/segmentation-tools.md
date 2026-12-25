@@ -7,8 +7,8 @@ summary: Collection of interactive tools for creating and modifying segmentation
 # Segmentation Tools
 
 `Cornerstone3DTools` provides a set of tools to modify segmentations. These include
-the `BrushTool`, Scissors (such as `RectangleScissor`, `CircleScissor`, `SphereScissor`),
-and `RectangleRoiThresholdTool`. We will cover each tool in more detail below.
+the `BrushTool`, scissors, thresholds and tools for contours. This page describes the most common
+ones. [All tools](../tools.md#all-tools) lists the others.
 
 :::note Tip
 All Segmentation tools can edit the segmentation in all planes (axial, coronal, sagittal and oblique).
@@ -60,19 +60,19 @@ store. See [Undo and previews](../../../migration-guides/6x/for-humans/11-undo-a
 
 ## Rectangle Scissor Tool
 
-`RectangleScissorTool` can be used to create a rectangular segmentation.
+`RectangleScissorsTool` can be used to create a rectangular segmentation.
 
 ![](../../../assets/rectangle-scissor.gif)
 
 ## Circle Scissor Tool
 
-`CircleScissorTool` can be used to create a circular segmentation.
+`CircleScissorsTool` can be used to create a circular segmentation.
 
 ![](../../../assets/circle-scissor.gif)
 
 ## Sphere Scissor Tool
 
-`SphereScissorTool` can be used to create a spherical segmentation. It draws a 3D
+`SphereScissorsTool` can be used to create a spherical segmentation. It draws a 3D
 sphere around the mouse pointer.
 
 ![](../../../assets/sphere-scissor.gif)
