@@ -119,10 +119,11 @@ export interface WSIViewportRenderContext extends BaseViewportRenderContext {
    */
   canvas?: HTMLCanvasElement;
   /**
-   * Tells the viewport that the map has drawn the tiles of its view, at the
-   * `rendercomplete` of the map: the viewport is then rendered.
+   * Tells the viewport that the map of a slide has drawn the tiles of its
+   * view, at the `rendercomplete` of the map: the viewport is then rendered,
+   * or its load failed when no frame of the slide has come (`hasPicture`).
    */
-  markRendered(): void;
+  onMapComplete(displaySetId: string, hasPicture: boolean): void;
   /**
    * Tells the viewport that the map of a slide draws a frame, before the
    * IMAGE_RENDERED of that frame: the map can have changed its view by itself.
@@ -142,6 +143,8 @@ export type WSIRendering = MountedRendering<{
   postrenderHandler: () => void;
   rendercompleteHandler: () => void;
   gestureHandler: (event: WSIMapEventLike) => boolean;
+  /** Hears of the frames that the viewer loaded and failed to load. */
+  frameHandler: (event: Event) => void;
   /**
    * The rotation in radians that the microscopy viewer gives the map view of
    * the slide. The rotation of the view state turns the map on top of it.

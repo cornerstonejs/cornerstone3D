@@ -2,7 +2,7 @@ import {
   CONTENT_MODE_MEMBER,
   type ViewportContentMode,
 } from '../../../internal/viewportContentMode';
-import { ViewportType } from '../../../enums';
+import { ViewportStatus, ViewportType } from '../../../enums';
 import type {
   CPUIImageData,
   ICamera,
@@ -99,7 +99,11 @@ export default class WSIViewport extends BaseViewport<
       type: 'wsi',
       element: this.element,
       canvas: this.canvas,
-      markRendered: () => this.markMapRendered(),
+      onMapComplete: (displaySetId, hasPicture) => {
+        if (displaySetId === this.getCurrentBinding()?.data.id) {
+          this.markMapComplete(hasPicture);
+        }
+      },
       onMapFrame: (displaySetId) => {
         if (displaySetId === this.getCurrentBinding()?.data.id) {
           this.tellMapView();
@@ -722,7 +726,7 @@ export default class WSIViewport extends BaseViewport<
    * viewport only asks the map to draw (`customRenderViewportToCanvas`): the
    * map draws in a frame of its own and loads the tiles of the view after it.
    * So the pass does not make the viewport rendered; the map does, when it
-   * has drawn the tiles of its view (`markMapRendered`).
+   * has drawn the tiles of its view (`markMapComplete`).
    */
   setRendered(): void {}
 
@@ -733,8 +737,14 @@ export default class WSIViewport extends BaseViewport<
    * drew them. It runs again each time the map completes a draw, after the
    * tiles of a new view arrive; `IMAGE_RENDERED` fires for every frame of the
    * map (`postrender`), also while tiles still load.
+   *
+   * @param hasPicture - False when frames were asked for and none has come:
+   * the load of the slide failed, and the viewport shows nothing.
    */
-  private markMapRendered(): void {
+  private markMapComplete(hasPicture: boolean): void {
+    this.viewportStatus = hasPicture
+      ? ViewportStatus.NEEDS_RENDER
+      : ViewportStatus.LOAD_FAILED;
     super.setRendered();
   }
 
@@ -824,7 +834,7 @@ export default class WSIViewport extends BaseViewport<
   /**
    * Keeps the view that the event tells of, so that no frame tells it again.
    * The map has not drawn that view yet: the viewport is rendered again once
-   * its tiles are there (`markMapRendered`).
+   * its tiles are there (`markMapComplete`).
    */
   protected override triggerCameraModifiedEvent(
     previousCamera: ICamera,

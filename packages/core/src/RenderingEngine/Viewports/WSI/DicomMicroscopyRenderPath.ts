@@ -1,4 +1,6 @@
 import { Events as EVENTS, ViewportType } from '../../../enums';
+import eventTarget from '../../../eventTarget';
+import type * as EventTypes from '../../../types/EventTypes';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { isGestureTaken } from '../../../utilities/viewerGestureBridge';
 import {
@@ -25,6 +27,9 @@ import type {
 
 const EVENT_POSTRENDER = 'postrender';
 const EVENT_RENDERCOMPLETE = 'rendercomplete';
+/** The events of the viewer for a frame that it loaded or failed to load. */
+const EVENT_FRAME_ENDED = 'dicommicroscopyviewer_frame_loading_ended';
+const EVENT_FRAME_ERROR = 'dicommicroscopyviewer_frame_loading_error';
 /** The map events with which a gesture of the microscopy viewer starts. */
 const GESTURE_EVENTS = ['wheel', 'pointerdown'];
 /** The events with which an interaction starts. */
@@ -36,6 +41,35 @@ const START_EVENTS = [
   'wheel',
 ];
 
+type ViewerFrameDetail = {
+  payload?: {
+    sopInstanceUID?: string;
+    frameNumber?: number;
+    /** The pixels, of a frame that has loaded. */
+    pixelArray?: unknown;
+  };
+};
+
+/**
+ * Tells of a frame of the slide that did not load, as an image loader tells of
+ * an image. The viewer logs the cause and does not give it.
+ */
+function reportFailedFrame(
+  imageIds: string[],
+  { sopInstanceUID, frameNumber }: ViewerFrameDetail['payload']
+): void {
+  const imageId =
+    imageIds.find((id) => id.includes(`/${sopInstanceUID}/`)) ?? imageIds[0];
+  const detail: EventTypes.ImageLoadedFailedEventDetail = {
+    imageId: imageId.replace(/\/frames\/\d+/, `/frames/${frameNumber}`),
+    error: new Error(
+      `Frame ${frameNumber} of the slide image ${sopInstanceUID} did not load`
+    ),
+  };
+
+  triggerEvent(eventTarget, EVENTS.IMAGE_LOAD_FAILED, detail);
+}
+
 /** @internal */
 export class DicomMicroscopyRenderPath
   implements RenderPath<WSIViewportRenderContext>
@@ -45,7 +79,7 @@ export class DicomMicroscopyRenderPath
     data: LoadedData,
     options: DataAddOptions
   ): Promise<RenderPathAttachment<WSIDisplaySetAppearance>> {
-    const payload: WSIPayload = data as unknown as LoadedData<WSIPayload>;
+    const slide: WSIPayload = data as unknown as LoadedData<WSIPayload>;
     const DicomMicroscopyViewer = await getDicomMicroscopyViewer();
     const microscopyElement = document.createElement('div');
 
@@ -61,14 +95,37 @@ export class DicomMicroscopyRenderPath
     microscopyElement.style.isolation = 'isolate';
     mountOverCanvas(ctx, microscopyElement, '.DicomMicroscopyViewer');
 
+    let hasFrame = false;
+    const failedFrames = new Set<string>();
+    const frameHandler = (event: Event) => {
+      const { payload } = (event as CustomEvent<ViewerFrameDetail>).detail;
+
+      if (event.type === EVENT_FRAME_ENDED) {
+        // The viewer also ends a frame that failed, without its pixels.
+        hasFrame ||= Boolean(payload?.pixelArray);
+        return;
+      }
+
+      // The overview asks for the same frames as the map.
+      const frame = `${payload.sopInstanceUID}/${payload.frameNumber}`;
+
+      if (!failedFrames.has(frame)) {
+        failedFrames.add(frame);
+        reportFailedFrame(slide.imageIds, payload);
+      }
+    };
+
     const viewer = new DicomMicroscopyViewer.viewer.VolumeImageViewer({
-      client: payload.client,
-      metadata: payload.volumeImages,
+      client: slide.client,
+      metadata: slide.volumeImages,
       controls: ['overview', 'position'],
       retrieveRendered: false,
       bindings: {},
     });
 
+    [EVENT_FRAME_ENDED, EVENT_FRAME_ERROR].forEach((name) =>
+      microscopyElement.addEventListener(name, frameHandler)
+    );
     viewer.render({ container: microscopyElement });
     viewer.deactivateDragPanInteraction();
 
@@ -96,7 +153,7 @@ export class DicomMicroscopyRenderPath
     };
 
     const rendercompleteHandler = () => {
-      ctx.markRendered();
+      ctx.onMapComplete(data.id, hasFrame || failedFrames.size === 0);
     };
 
     // A gesture that a tool takes does not also move the map: the map keeps an
@@ -138,6 +195,7 @@ export class DicomMicroscopyRenderPath
       postrenderHandler,
       rendercompleteHandler,
       gestureHandler,
+      frameHandler,
       slideRotation,
     };
 
@@ -150,7 +208,7 @@ export class DicomMicroscopyRenderPath
         this.applyViewState(rendering, camera);
       },
       getFrameOfReferenceUID: () => {
-        return this.getFrameOfReferenceUID(payload);
+        return this.getFrameOfReferenceUID(slide);
       },
       render: () => {
         map.render?.();
@@ -236,11 +294,15 @@ export class DicomMicroscopyRenderPath
       postrenderHandler,
       rendercompleteHandler,
       gestureHandler,
+      frameHandler,
     } = rendering;
 
     GESTURE_EVENTS.forEach((name) => map?.un?.(name, gestureHandler));
     map?.un?.(EVENT_POSTRENDER, postrenderHandler);
     map?.un?.(EVENT_RENDERCOMPLETE, rendercompleteHandler);
+    [EVENT_FRAME_ENDED, EVENT_FRAME_ERROR].forEach((name) =>
+      microscopyElement.removeEventListener(name, frameHandler)
+    );
     viewer?.cleanup?.();
     microscopyElement.remove();
     colorFilter.dispose();

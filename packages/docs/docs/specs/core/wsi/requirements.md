@@ -34,6 +34,9 @@ change a requirement.
 - **WSI-U-3** When the description of a slide cannot be read, the application
   gets an error, and the viewport shows no slide. The viewport can then open
   another slide.
+- **WSI-U-16** When a part of the picture cannot be loaded, the application learns
+  which part. The rest of the slide shows. When no part can be loaded, the
+  viewport does not say that it shows the slide.
 - **WSI-U-4** The viewport shows a small overview of the slide with the part on
   display, a scale bar, and the position of the pointer on the slide. Work with
   the pointer in the overview does not draw on the slide.

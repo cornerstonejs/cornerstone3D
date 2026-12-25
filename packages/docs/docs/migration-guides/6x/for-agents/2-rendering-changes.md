@@ -4266,6 +4266,12 @@ angle.
   `'needsRender'` until the map has drawn, as after each move of the slide.
   The 5.x viewport reported
   `'rendered'` after the first engine pass, even before a tile arrived.
+- **A slide whose frames do not load says so.** For each frame that the server
+  does not give or that cannot be decoded, `IMAGE_LOAD_FAILED` fires once on
+  the `eventTarget`, as for an image, with the image id of that frame. When no
+  frame has come, `viewportStatus` is `'loadFailed'`. Before, also in 5.x, the
+  viewport was black, said `'rendered'` and gave no event. Where one frame is
+  missing, the slide shows a coarser level.
 - **`addDisplaySet` mounts a slide.**
   `viewport.addDisplaySet(displaySetId, options)` takes the
   `WSIMountOptions` of an entry of `setDisplaySets`, mounts what that entry

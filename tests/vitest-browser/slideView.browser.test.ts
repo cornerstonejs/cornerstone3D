@@ -10,6 +10,7 @@ import {
   cache,
   displaySetRegistry,
   Enums,
+  eventTarget,
   init,
   RenderingEngine,
   type Types,
@@ -354,4 +355,94 @@ test('a slide without a readable description is refused, and the next one opens'
       timeout: 10000,
     })
     .toEqual([90, 90, 90]);
+});
+
+describe('a slide whose server fails', () => {
+  const failed: string[] = [];
+  const listener = (event: Event) =>
+    failed.push(
+      (event as CustomEvent<Types.EventTypes.ImageLoadedFailedEventDetail>)
+        .detail.imageId
+    );
+
+  beforeEach(() => {
+    failed.length = 0;
+    eventTarget.addEventListener(Events.IMAGE_LOAD_FAILED, listener);
+  });
+
+  afterEach(() =>
+    eventTarget.removeEventListener(Events.IMAGE_LOAD_FAILED, listener)
+  );
+
+  const frameId = (instance: number, frame: number) =>
+    `wadors:https://slide.test/studies/1.2.3.1/series/1.2.3.2/instances/1.2.3.3.${instance}/frames/${frame}`;
+
+  async function open() {
+    engine.enableElement({
+      viewportId: 'pane',
+      type: ViewportType.WHOLE_SLIDE,
+      element,
+    });
+
+    const viewport = engine.getViewport('pane') as unknown as WSIViewport;
+
+    await viewport.setDisplaySets({ displaySetId: 'slide' });
+
+    return viewport;
+  }
+
+  test('for each frame is no slide that is rendered, and one that loads is', async () => {
+    let isDown = true;
+
+    registerSlide('slide', GREYS, {
+      retrieveFrame: async ({ tile }) => {
+        if (isDown) {
+          throw new Error('503');
+        }
+
+        return tile();
+      },
+    });
+
+    const viewport = await open();
+
+    await expect
+      .poll(() => viewport.viewportStatus, { timeout: 10000 })
+      .toBe('loadFailed');
+    // The four frames of the coarse level, each once.
+    expect([...failed].sort()).toEqual(
+      [1, 2, 3, 4].map((frame) => frameId(2, frame))
+    );
+
+    isDown = false;
+    viewport.setViewFraming({ zoom: 4 });
+    await isRendered(viewport);
+  });
+
+  test('for one frame tells which, and shows the rest', async () => {
+    registerSlide('slide', [90, 90, 90, 90], {
+      retrieveFrame: async ({ image, frameNumber, tile }) => {
+        if (image.columns === 2048 && frameNumber === 28) {
+          throw new Error('404');
+        }
+
+        return tile();
+      },
+    });
+
+    const viewport = await open();
+
+    await isRendered(viewport);
+    expect(failed).toEqual([]);
+    viewport.setViewFraming({ zoom: 5 });
+    await expect.poll(() => failed).toEqual([frameId(1, 28)]);
+    await isRendered(viewport);
+
+    // The coarse level shows through the gap: pixel 896 is in the frame.
+    const [x, y] = viewport.worldToCanvas([896 / 2048, 896 / 2048, 0]);
+
+    expect((await readScreen(element))(Math.round(x), Math.round(y))).toEqual([
+      90, 90, 90,
+    ]);
+  });
 });
