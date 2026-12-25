@@ -52,12 +52,7 @@ module.exports = {
   // setupFiles: ["jest-canvas-mock/lib/index.js"],
   // Coverage
   transform: {
-    '^.+\\.(js|jsx|ts|tsx)$': [
-      'babel-jest',
-      {
-        plugins: ['babel-plugin-transform-import-meta'],
-      },
-    ],
+    '^.+\\.(js|jsx|ts|tsx)$': require.resolve('./utils/jestTransformer.js'),
   },
   collectCoverageFrom: [
     '<rootDir>/src/**/*.{js,jsx}',
