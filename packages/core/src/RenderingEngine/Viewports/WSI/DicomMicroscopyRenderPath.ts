@@ -74,6 +74,28 @@ function reportFailedFrame(
 }
 
 /**
+ * Whether the map still shows the view that it drew a frame of. An event
+ * without a frame is one of the view on display.
+ */
+function showsViewOf(map: WSIMapLike, event?: WSIMapEventLike): boolean {
+  const drawn = event?.frameState?.viewState;
+  const view = map.getView();
+
+  if (!drawn || !view) {
+    return true;
+  }
+
+  const [x, y] = view.getCenter();
+
+  return (
+    drawn.resolution === view.getResolution() &&
+    drawn.rotation === view.getRotation() &&
+    drawn.center[0] === x &&
+    drawn.center[1] === y
+  );
+}
+
+/**
  * Lets the map show the whole slide in a pane of any size. Its coarsest
  * resolution shows the longer side of the slide in 256 pixels, so a smaller
  * pane cut the slide off. A lower least level moves that limit and leaves the
@@ -178,8 +200,12 @@ export class DicomMicroscopyRenderPath
       });
     };
 
-    const rendercompleteHandler = () => {
-      ctx.onMapComplete(data.id, hasFrame || failedFrames.size === 0);
+    // The map tells of a complete frame a moment after it drew it. When the
+    // view changed in between, the frame of the new view is still to come.
+    const rendercompleteHandler = (event?: WSIMapEventLike) => {
+      if (showsViewOf(map, event)) {
+        ctx.onMapComplete(data.id, hasFrame || failedFrames.size === 0);
+      }
     };
 
     // A gesture that a tool takes does not also move the map: the map keeps an

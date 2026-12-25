@@ -79,6 +79,14 @@ export interface WSIMapEventLike {
   originalEvent?: Event;
   /** The pointers that are down, for a press. */
   activePointers?: PointerEvent[];
+  /** The frame that the map drew, for an event of its drawing. */
+  frameState?: {
+    viewState: {
+      center: number[];
+      resolution: number;
+      rotation: number;
+    };
+  };
 }
 
 export interface WSIMapLike {

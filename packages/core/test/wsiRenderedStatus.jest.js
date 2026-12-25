@@ -93,6 +93,31 @@ describe('The rendered status of a direct next whole slide viewport', () => {
     }
   );
 
+  it('does not take the drawing of an earlier view for the one on display', async () => {
+    const { viewport, view, map } = await mount();
+    const drawn = () => ({
+      frameState: {
+        viewState: {
+          center: view.getCenter(),
+          resolution: view.getResolution(),
+          rotation: view.getRotation(),
+        },
+      },
+    });
+    const earlier = drawn();
+
+    map.dispatch('rendercomplete', earlier);
+    expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
+
+    // The map tells of a frame some time after it, and the view moved between.
+    viewport.setZoom(viewport.getZoom() + 1);
+    map.dispatch('rendercomplete', earlier);
+    expect(viewport.viewportStatus).toBe(ViewportStatus.NEEDS_RENDER);
+
+    map.dispatch('rendercomplete', drawn());
+    expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
+  });
+
   it('keeps the canvas size of the framing as every family does when it has drawn', async () => {
     const setRendered = jest.spyOn(BaseViewport.prototype, 'setRendered');
     const { map } = await mount();

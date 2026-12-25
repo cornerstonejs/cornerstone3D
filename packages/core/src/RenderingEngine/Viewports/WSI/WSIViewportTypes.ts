@@ -141,7 +141,7 @@ export type WSIRendering = MountedRendering<{
   map: WSIMapLike;
   transformUtils?: WSITransformUtilitiesLike;
   postrenderHandler: () => void;
-  rendercompleteHandler: () => void;
+  rendercompleteHandler: (event?: WSIMapEventLike) => void;
   gestureHandler: (event: WSIMapEventLike) => boolean;
   /** Hears of the frames that the viewer loaded and failed to load. */
   frameHandler: (event: Event) => void;
