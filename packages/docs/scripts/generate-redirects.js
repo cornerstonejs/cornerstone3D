@@ -52,6 +52,27 @@ const tutorialRedirects = ['basic-stack', 'basic-volume']
   ])
   .join('\n');
 
+// Two short concept pages are gone: old address, old file, new address, new file.
+const conceptRedirects = [
+  [
+    'concepts/design-considerations',
+    'concepts/designConsiderations',
+    'concepts/',
+    'concepts',
+  ],
+  [
+    'concepts/progressive-loading/static-wado',
+    'concepts/progressive-loading/static-wado',
+    'concepts/progressive-loading/encoding/',
+    'concepts/progressive-loading/encoding',
+  ],
+]
+  .flatMap(([page, file, newPage, newFile]) => [
+    `/docs/${page} /docs/${newPage} 301`,
+    `/docs/llm/${file}.md /docs/llm/${newFile}.md 301`,
+  ])
+  .join('\n');
+
 // A short address of the rendering check, easy to dictate to someone testing
 // a phone. Netlify passes the query string on, so `/check?scenario=ctMpr&cpu=1`
 // opens that test drawn on the CPU. A 302, so that browsers do not keep the
@@ -87,6 +108,8 @@ const redirectsContent = `# Netlify redirects
 ${migrationRedirects}
 # Tutorials
 ${tutorialRedirects}
+# Concepts
+${conceptRedirects}
 # Live examples
 ${exampleRedirects}
 # Short addresses
