@@ -31,6 +31,9 @@ import type { ISculptToolShape } from '../types/ISculptToolShape';
 import { distancePointToContour } from './distancePointToContour';
 import { getToolGroupForViewport } from '../store/ToolGroupManager';
 import { getSignedArea, containsPoint } from '../utilities/math/polyline';
+import isContourSegmentationAnnotation from '../utilities/contourSegmentation/isContourSegmentationAnnotation';
+import { getActiveSegmentation } from '../stateManagement/segmentation/getActiveSegmentation';
+import { getActiveSegmentIndex } from '../stateManagement/segmentation/getActiveSegmentIndex';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger =
@@ -585,6 +588,26 @@ class SculptorTool extends BaseTool {
   }
 
   /**
+   * Contours of a segmentation can only be sculpted while their segment is the
+   * active one. Contours that don't belong to a segmentation always can.
+   */
+  private isInActiveSegment(
+    viewportId: string,
+    annotation: ContourAnnotation
+  ): boolean {
+    if (!isContourSegmentationAnnotation(annotation)) {
+      return true;
+    }
+
+    const { segmentationId, segmentIndex } = annotation.data.segmentation;
+
+    return (
+      getActiveSegmentation(viewportId)?.segmentationId === segmentationId &&
+      getActiveSegmentIndex(segmentationId) === segmentIndex
+    );
+  }
+
+  /**
    * Finds the nearest handle to the mouse cursor for all freehand
    * data on the element.
    *
@@ -616,6 +639,10 @@ class SculptorTool extends BaseTool {
         continue;
       }
 
+      if (!this.isInActiveSegment(viewport.id, annotations[i])) {
+        continue;
+      }
+
       const distanceFromTool = distancePointToContour(
         viewport,
         annotations[i],
@@ -633,7 +660,7 @@ class SculptorTool extends BaseTool {
       }
     }
 
-    // Every annotation was locked, hidden or out of reach.
+    // Every annotation was locked, hidden, in an inactive segment or out of reach.
     if (closest.toolIndex === undefined) {
       return;
     }
