@@ -155,7 +155,5 @@ the segments. The colors are those of the palette. To take over the color of the
 
 ## Other objects
 
-- **Contours (RTSTRUCT).** See
-  [Contours, masks and geometry](../migration-guides/6x/for-humans/13-contours-and-geometry.md).
-- **Measurements (SR).** `adaptersSR.Cornerstone3D.MeasurementReport` has
-  `generateReport` and `generateToolState`.
+- [Contours (RTSTRUCT)](./save-and-load-contours.md)
+- [Measurements (SR)](./save-and-load-measurements.md)

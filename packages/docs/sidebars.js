@@ -114,6 +114,8 @@ module.exports = {
       items: [
         'how-to-guides/open-and-close-a-viewer',
         'how-to-guides/save-and-load-a-segmentation',
+        'how-to-guides/save-and-load-contours',
+        'how-to-guides/save-and-load-measurements',
         'how-to-guides/configuration',
         'how-to-guides/custom-tools',
         'how-to-guides/custom-image-loader',

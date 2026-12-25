@@ -30,8 +30,8 @@ Read [annotation state](./state.md) to import data and
 [the display guide](../../../migration-guides/6x/for-agents/6-display-layer.md)
 to compare readers, display sets and phases.
 
-To store annotations as a DICOM SR, use `MeasurementReport.generateReport` of
-`@cornerstonejs/adapters`. For the SR header, see
+To store annotations as a DICOM SR, see
+[Save and Load Measurements](../../../how-to-guides/save-and-load-measurements.md). For the SR header, see
 [The writer of the object](../segmentation/saving.md#the-writer-of-the-object).
 
 <DocCardList items={useCurrentSidebarCategory().items}/>

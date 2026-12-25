@@ -43,7 +43,8 @@ Not for 2D views, reformats, fusion and masks. A 3D viewport needs WebGL 2. See
 
 ### How do I save what the user drew?
 
-As DICOM, with the adapters package: [Save and Load a Segmentation](./how-to-guides/save-and-load-a-segmentation.md).
+As DICOM, with the adapters package: [segmentations](./how-to-guides/save-and-load-a-segmentation.md),
+[contours](./how-to-guides/save-and-load-contours.md) and [measurements](./how-to-guides/save-and-load-measurements.md).
 To keep annotations as plain data, see
 [Save and restore measurements](./concepts/cornerstone-tools/annotation/annotationManager.md).
 

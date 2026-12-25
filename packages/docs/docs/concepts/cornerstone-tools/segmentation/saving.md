@@ -11,8 +11,11 @@ images it was drawn on. A structure set (RTSTRUCT) and a measurement report (SR)
 are derived objects in the same way, and everything on this page applies to all
 three.
 
-[Save and Load a Segmentation](../../../how-to-guides/save-and-load-a-segmentation.md) has the code that
-writes and reads a SEG. This page is about what the stored object says.
+The code that writes and reads each object is in
+[Save and Load a Segmentation](../../../how-to-guides/save-and-load-a-segmentation.md),
+[Contours](../../../how-to-guides/save-and-load-contours.md) and
+[Measurements](../../../how-to-guides/save-and-load-measurements.md). This page is about what the stored
+object says.
 
 There are two ways to store one, and the difference is a single option.
 

@@ -530,7 +530,9 @@ Learn more about:
 - [SegmentationTools](../concepts/cornerstone-tools/segmentation/segmentation-tools.md)
 - [Edit segments from your application](../migration-guides/6x/for-humans/10-edit-segments.md)
 - [Undo and previews](../migration-guides/6x/for-humans/11-undo-and-previews.md)
-- [Save and load a segmentation](../how-to-guides/save-and-load-a-segmentation.md)
+- [Save and load a segmentation](../how-to-guides/save-and-load-a-segmentation.md), or its
+  [contours](../how-to-guides/save-and-load-contours.md)
+- [Show it as a surface in 3D](./volume-3d-and-surface.md)
 - [Open and close a viewer](../how-to-guides/open-and-close-a-viewer.md), and how to let go of a mask
 
 The <a href="/live-examples/editSegments.html" target="_blank">Edit Segments from Your Application</a>

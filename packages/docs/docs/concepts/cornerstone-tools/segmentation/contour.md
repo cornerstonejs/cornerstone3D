@@ -30,6 +30,9 @@ contour around it and is not a contour of its own.
 
 ## Loading Contour as Segmentation Representation
 
+To read and write DICOM RTSTRUCT files, see
+[Save and Load Contours](../../../how-to-guides/save-and-load-contours.md).
+
 ```ts
 import { Enums as CoreEnums, geometryLoader } from '@cornerstonejs/core';
 import { Enums as csToolsEnums, segmentation } from '@cornerstonejs/tools';
