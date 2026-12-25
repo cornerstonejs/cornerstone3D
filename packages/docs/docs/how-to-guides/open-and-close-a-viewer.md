@@ -301,8 +301,10 @@ whole applications.
 
 `renderingEngine.destroy()` frees the canvas and the GPU memory of its viewports.
 It removes no data, so the next viewer opens at once. A volume that is still loading
-goes on, and is complete when the user comes back. To stop the load, call
-`cache.getVolume(volumeId)?.cancelLoading()`, or remove the volume.
+goes on, and is complete when the user comes back. To cancel the load, call
+`cache.getVolume(volumeId)?.cancelLoading()`, or remove the volume. The images that still
+wait are then not asked for. Requests that are on their way go on, by default up to 200 at
+the same time.
 
 When the user closes the **study**, let go of its data:
 
