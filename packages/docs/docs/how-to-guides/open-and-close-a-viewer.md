@@ -59,9 +59,11 @@ viewer that opens again needs no new request:
 
 ```js title="src/loadSeries.js"
 import { displaySetRegistry } from '@cornerstonejs/core';
+import { Enums, utilities } from '@cornerstonejs/metadata';
 import { createImageIds } from './createImageIds.js';
 import { startCornerstone } from './startCornerstone.js';
 
+const { NATURALIZED } = Enums.MetadataModules;
 const loads = new Map();
 
 async function register(series) {
@@ -88,10 +90,15 @@ export function loadSeries(series) {
   return loads.get(id);
 }
 
-/** Forgets a series that the user closed. */
+/** Forgets a series and its metadata, after its viewers are closed. */
 export function closeSeries(id) {
+  const { imageIds = [] } = displaySetRegistry.get(id) ?? {};
+
   loads.delete(id);
   displaySetRegistry.remove(id);
+  imageIds.forEach((imageId) =>
+    utilities.clearTypedCacheData(NATURALIZED, imageId)
+  );
 }
 ```
 
@@ -257,15 +264,15 @@ goes on, and is complete when the user comes back. To stop the load, call
 
 When the user closes the **study**, let go of its data:
 
-| What stays                                  | How to let go                                                                                    |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| The display set                             | `displaySetRegistry.remove(displaySetId)`, as in `closeSeries`                                   |
-| A volume                                    | `cache.removeVolumeLoadObject(volumeId)`                                                         |
-| Images                                      | Nothing to do. A full cache removes the oldest ones, but never an image of a volume in the cache |
-| Measurements                                | `annotation.state.removeAllAnnotations()`                                                        |
-| A segmentation, with its colors and history | `unload({ segmentationId })`                                                                     |
-| The mask volume that you made for it        | `cache.removeVolumeLoadObject(maskVolumeId)`, **after** `unload`                                 |
-| Files of the user                           | [Three places](../migration-guides/6x/for-humans/12-loading-and-memory.md#close-local-files)     |
+| What stays                                     | How to let go                                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| The display set and the metadata of its images | `closeSeries` above                                                                              |
+| A volume                                       | `cache.removeVolumeLoadObject(volumeId)`                                                         |
+| Images                                         | Nothing to do. A full cache removes the oldest ones, but never an image of a volume in the cache |
+| Measurements                                   | `annotation.state.removeAllAnnotations()`                                                        |
+| A segmentation, with its colors and history    | `unload({ segmentationId })`                                                                     |
+| The mask volume that you made for it           | `cache.removeVolumeLoadObject(maskVolumeId)`, **after** `unload`                                 |
+| Files of the user                              | [Three places](../migration-guides/6x/for-humans/12-loading-and-memory.md#close-local-files)     |
 
 The mask volume is the one that is easy to forget. Without that line, the next
 `createAndCacheDerivedLabelmapVolume` with the same id throws
