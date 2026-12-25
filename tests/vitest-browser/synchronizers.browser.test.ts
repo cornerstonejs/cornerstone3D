@@ -348,47 +348,46 @@ describe('synchronizers', () => {
       });
       await voiOnB;
 
-      const aRange = a.viewport.getDisplaySetAppearance(a.displaySetId)
-        ?.voiRange;
-      const bRange = b.viewport.getDisplaySetAppearance(b.displaySetId)
-        ?.voiRange;
+      const aRange = a.viewport.getDisplaySetAppearance(
+        a.displaySetId
+      )?.voiRange;
+      const bRange = b.viewport.getDisplaySetAppearance(
+        b.displaySetId
+      )?.voiRange;
 
       expect(bRange).toEqual(targetRange);
       expect(bRange).toEqual(aRange);
     });
 
-    test(
-      'syncs the invert flag with syncInvertState on',
-      async () => {
-        const { a, b } = await setupPair('voi-invert');
-        const syncId = trackSynchronizer(uniqueId('voi-invert-sync'));
-        const sync = createVOISynchronizer(syncId, {
-          syncInvertState: true,
-          syncColormap: true,
-        });
-        sync.add(toViewportId(a));
-        sync.add(toViewportId(b));
+    test('syncs the invert flag with syncInvertState on', async () => {
+      const { a, b } = await setupPair('voi-invert');
+      const syncId = trackSynchronizer(uniqueId('voi-invert-sync'));
+      const sync = createVOISynchronizer(syncId, {
+        syncInvertState: true,
+        syncColormap: true,
+      });
+      sync.add(toViewportId(a));
+      sync.add(toViewportId(b));
 
-        const beforeInvertB = b.viewport.getDisplaySetAppearance(
-          b.displaySetId
-        )?.invert;
-        expect(beforeInvertB).toBeFalsy();
+      const beforeInvertB = b.viewport.getDisplaySetAppearance(
+        b.displaySetId
+      )?.invert;
+      expect(beforeInvertB).toBeFalsy();
 
-        const voiOnB = waitForEventOn(
-          b.element,
-          Events.DISPLAY_SET_APPEARANCE_CHANGED
-        );
-        a.viewport.setDisplaySetAppearance(a.displaySetId, {
-          voiRange: { lower: 1, upper: 2 },
-          invert: true,
-        });
-        await voiOnB;
+      const voiOnB = waitForEventOn(
+        b.element,
+        Events.DISPLAY_SET_APPEARANCE_CHANGED
+      );
+      a.viewport.setDisplaySetAppearance(a.displaySetId, {
+        voiRange: { lower: 1, upper: 2 },
+        invert: true,
+      });
+      await voiOnB;
 
-        expect(
-          b.viewport.getDisplaySetAppearance(b.displaySetId)?.invert
-        ).toBe(true);
-      }
-    );
+      expect(b.viewport.getDisplaySetAppearance(b.displaySetId)?.invert).toBe(
+        true
+      );
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -561,7 +560,13 @@ describe('synchronizers', () => {
       const { a, b } = await setupPair('custom-callback');
       const syncId = trackSynchronizer(uniqueId('custom-callback-sync'));
 
-      type CallArgs = [unknown, Types.IViewportId, Types.IViewportId, Event, unknown?];
+      type CallArgs = [
+        unknown,
+        Types.IViewportId,
+        Types.IViewportId,
+        Event,
+        unknown?,
+      ];
       const calls: CallArgs[] = [];
 
       function callbackSpy(
