@@ -104,6 +104,24 @@ describe('The rendered status of a direct next whole slide viewport', () => {
     expect(setRendered).toHaveBeenCalledTimes(1);
   });
 
+  it('has no data once the slide is removed, and after another one that fails to open', async () => {
+    const { viewport, map } = await mount();
+
+    map.dispatch('rendercomplete');
+    viewport.removeDisplaySet(viewport.getDisplaySets()[0].displaySetId);
+
+    expect(viewport.viewportStatus).toBe(ViewportStatus.NO_DATA);
+
+    const next = await mount();
+
+    next.map.dispatch('rendercomplete');
+    await expect(
+      next.viewport.setDisplaySets({ displaySetId: 'not registered' })
+    ).rejects.toThrow();
+
+    expect(next.viewport.viewportStatus).toBe(ViewportStatus.NO_DATA);
+  });
+
   it('no longer listens to the map once the viewport is destroyed', async () => {
     const { viewport, element, map } = await mount();
     const frames = [];

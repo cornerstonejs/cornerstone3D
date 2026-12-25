@@ -268,6 +268,15 @@ export default class WSIViewport extends BaseViewport<
     return bound;
   }
 
+  /** An empty viewport has no data, as an empty planar viewport. */
+  protected override removeDisplaySetBinding(displaySetId: string): void {
+    super.removeDisplaySetBinding(displaySetId);
+
+    if (!this.bindings.size) {
+      this.viewportStatus = ViewportStatus.NO_DATA;
+    }
+  }
+
   /**
    * The display sets that the viewport shows, in mount order, each with the
    * options of its mount: the role that it has now. `appearance` is not
