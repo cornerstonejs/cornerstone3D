@@ -5032,7 +5032,10 @@ angle.
   [3D viewports](#3d-viewports)), so a 3D pane that joins a group takes the
   camera of the group at its mount.
   A pair of other families (a video, a whole slide, an ECG viewport) takes
-  the view reference of the source and its zoom and pan against the fit.
+  the view reference of the source and its zoom and pan against the fit. One
+  of them that gets another size takes those of the first other viewport in
+  step with it that shows data, and writes no other; in the 6.0 betas a video
+  gave the group its own.
 
   The camera position synchronizer has no option for the other behaviour,
   each pane at the same zoom against its own fit. The zoom and pan
