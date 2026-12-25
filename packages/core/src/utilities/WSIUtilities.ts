@@ -24,6 +24,7 @@ export interface WSIImageMetadataSource {
     Value?: string[];
   };
   ['00200052']?: {
+    vr?: string;
     Value?: string[];
   };
   isMultiframe?: unknown;
@@ -286,9 +287,12 @@ export async function loadWSIData(args: {
     const imageFrameOfReference = imageMetadata['00200052']?.Value?.[0];
 
     if (!frameOfReferenceUID) {
-      frameOfReferenceUID = imageFrameOfReference;
+      frameOfReferenceUID = imageFrameOfReference ?? null;
     } else if (imageFrameOfReference !== frameOfReferenceUID) {
-      imageMetadata['00200052'].Value = [frameOfReferenceUID];
+      imageMetadata['00200052'] = {
+        vr: 'UI',
+        Value: [frameOfReferenceUID],
+      };
     }
 
     return imageMetadata;
