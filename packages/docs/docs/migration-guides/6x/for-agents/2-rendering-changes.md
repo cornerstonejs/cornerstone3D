@@ -4243,7 +4243,8 @@ angle.
   slide that is not turned. A framing gives the same place back at any angle.
   The microscopy viewer shows no border of a turned slide, so at the fit it
   shows it larger. With the turn back, or a reset, the slide is as large as
-  before; in the 6.0 betas it stayed large.
+  before, unless the element got another size meanwhile; in the 6.0 betas it
+  stayed large.
 - **Annotations saved on a legacy whole slide viewport show.** Their
   references carry a view plane normal and a plane restriction, which the next
   viewport of 5.x rejected.
