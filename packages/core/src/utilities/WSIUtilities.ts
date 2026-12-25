@@ -102,6 +102,8 @@ export interface WSIViewerLike {
   getAffine(): unknown;
   getMap(): WSIMapLike;
   render(args: { container: HTMLElement }): void;
+  /** Fits the map and its overview to the size of the container. */
+  resize?(): void;
 }
 
 export interface WSITransformUtilitiesLike {

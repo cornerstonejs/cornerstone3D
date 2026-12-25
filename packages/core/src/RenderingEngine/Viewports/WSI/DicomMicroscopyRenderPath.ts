@@ -240,13 +240,30 @@ export class DicomMicroscopyRenderPath
         map.render?.();
       },
       resize: () => {
-        map.updateSize?.();
-        map.render?.();
+        this.resize(rendering, ctx);
       },
       removeData: () => {
         this.removeData(rendering);
       },
     };
+  }
+
+  /**
+   * Gives the map the size of the element, and the overview a size that suits
+   * it: the viewer measures the overview by the map. In a hidden element the
+   * overview would get no size, so it waits for the element to show.
+   */
+  private resize(
+    { viewer, map }: WSIRendering,
+    { element }: WSIViewportRenderContext
+  ): void {
+    if (viewer.resize && element.clientWidth && element.clientHeight) {
+      viewer.resize();
+    } else {
+      map.updateSize?.();
+    }
+
+    map.render?.();
   }
 
   /**

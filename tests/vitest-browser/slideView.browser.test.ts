@@ -236,6 +236,43 @@ describe('the view of a slide', () => {
       .toMatch(/\(0\.(49|50)\d*, 0\.(49|50)\d*\)/);
   });
 
+  test('gives the overview a size that suits the pane, also after a resize and in a pane that was hidden', async () => {
+    const overviewWidth = () =>
+      element.querySelector('.ol-overviewmap-map').getBoundingClientRect()
+        .width;
+
+    await openSlide();
+
+    const large = overviewWidth();
+
+    resizeTo(240, 200);
+
+    const small = overviewWidth();
+
+    expect(small).toBeLessThan(large * 0.6);
+    engine.disableElement('pane');
+    await openSlide();
+    expect(overviewWidth()).toBe(small);
+    engine.disableElement('pane');
+
+    element.style.display = 'none';
+    engine.enableElement({
+      viewportId: 'pane',
+      type: ViewportType.WHOLE_SLIDE,
+      element,
+    });
+
+    const viewport = engine.getViewport('pane') as unknown as WSIViewport;
+
+    await viewport.setDisplaySets({ displaySetId: 'slide' });
+    engine.resize(true, true);
+    element.style.display = '';
+    resizeTo(WIDTH, HEIGHT);
+    await isRendered(viewport);
+    expect(overviewWidth()).toBe(large);
+    expectClose(slideBox(viewport), [40, 0, 440, 400]);
+  });
+
   test('stops at the edges of the slide', async () => {
     const viewport = await openSlide();
 
