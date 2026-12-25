@@ -41,6 +41,8 @@ export interface WSIClientLike {
 }
 
 export interface WSIMapViewLike {
+  /** Ends the zoom that the wheel or the end of a pinch started. */
+  cancelAnimations?(): void;
   /** Shows an extent of the map as large as a size allows. */
   fit?(extent: number[], options?: { size?: number[] }): void;
   getCenter(): [number, number];

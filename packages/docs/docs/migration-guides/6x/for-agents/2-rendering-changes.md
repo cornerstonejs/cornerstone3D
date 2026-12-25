@@ -4174,8 +4174,20 @@ angle.
   next viewport of 5.x set the rotation of the map to 0, so a slide could show
   turned by a quarter against the legacy viewport. The rotation of the view
   state is now a rotation on top of the orientation of the slide: 0 shows the
-  slide as the legacy viewport does. `resetViewState()` takes a rotation back
-  to 0, keeps the zoom and the centre, and fires `CAMERA_RESET`.
+  slide as the legacy viewport does.
+- **A reset shows the whole slide again.** `resetViewState()` and `reset()` take
+  the zoom, the pan and the rotation back to those that the slide opens with,
+  as on the other viewport types, and fire one `CAMERA_MODIFIED` and then
+  `CAMERA_RESET`. The options `resetPan`, `resetZoom` and `resetRotation` mean
+  what they mean on a planar viewport: each is true unless you give false.
+  `renderingEngine.resize(immediate, false)` resets a slide too, so it fits the
+  new size. The legacy viewport did nothing on a reset, and the 6.0 betas up to
+  beta.35 took back the rotation alone. For that:
+
+  ```ts
+  viewport.resetViewState({ resetPan: false, resetZoom: false });
+  ```
+
 - **The rotation is in degrees,** as on a planar viewport. It was in radians.
   This holds for `setViewState({ rotation })`, for the `rotation` of a view
   framing and for `getRotation()`, which now gives the rotation of the
@@ -4242,9 +4254,9 @@ angle.
 - **The zoom of a turned slide** in a framing counts against the fit of the
   slide that is not turned. A framing gives the same place back at any angle.
   The microscopy viewer shows no border of a turned slide, so at the fit it
-  shows it larger. With the turn back, or a reset, the slide is as large as
-  before, unless the element got another size meanwhile; in the 6.0 betas it
-  stayed large.
+  shows it larger. With the turn back the slide is as large as before, unless
+  the element got another size meanwhile; in the 6.0 betas it stayed large. A
+  reset always gives the whole slide.
 - **Annotations saved on a legacy whole slide viewport show.** Their
   references carry a view plane normal and a plane restriction, which the next
   viewport of 5.x rejected.

@@ -68,6 +68,8 @@ work in Safari now.
 - **A saved view comes back at the same place,** at any rotation. The zoom counts
   against the slide before it is turned, so a zoom that you saved on a turned
   slide in a 6.0 beta can look different.
+- **A reset shows the whole slide again,** as on every other viewport. In 5.x it
+  did nothing.
 - **Linked viewports follow every move of a slide,** also a zoom with the mouse
   wheel or two fingers, and a drag in the overview.
 - **One gesture does one thing.** If your zoom tool is on the wheel, a slide no

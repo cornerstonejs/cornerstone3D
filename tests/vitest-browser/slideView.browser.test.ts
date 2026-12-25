@@ -333,19 +333,97 @@ describe('the view of a slide', () => {
     expectClose(slideBox(viewport), [0, 0, 490, 490]);
   });
 
-  test('turns back to the slide as it is with a reset', async () => {
+  test('a slide that was turned at the fit is whole again with the turn back', async () => {
     const viewport = await openSlide();
 
-    viewport.setViewFraming({ zoom: 3, rotation: 40 });
-    viewport.resetViewState();
-    expect(viewport.getRotation()).toBeCloseTo(0, 6);
-
-    // A turned slide has no border, so at the fit it shows larger meanwhile.
-    viewport.setViewFraming({ zoom: 1, pan: [0, 0] });
     viewport.setViewFraming({ rotation: 45 });
+    await isRendered(viewport);
     expect(viewport.getViewFraming().zoom).toBeGreaterThan(1.4);
-    viewport.resetViewState();
+    viewport.setViewFraming({ rotation: 0 });
+    await isRendered(viewport);
     expectClose(slideBox(viewport), [40, 0, 440, 400]);
+  });
+
+  describe('goes back to the whole slide with a reset', () => {
+    /** The view that the slide opened with, and the camera events after it. */
+    async function openAndRecord() {
+      const viewport = await openSlide();
+      const poseOf = () => {
+        const map = viewport.getView();
+
+        return [...map.getCenter(), map.getResolution(), map.getRotation()];
+      };
+
+      return {
+        viewport,
+        opened: poseOf(),
+        poseOf,
+        events: recordEvents(element, [
+          Events.CAMERA_MODIFIED,
+          Events.CAMERA_RESET,
+        ]),
+      };
+    }
+
+    test('from any zoom, pan and rotation, with one event', async () => {
+      const { viewport, opened, poseOf, events } = await openAndRecord();
+
+      viewport.setViewFraming({ zoom: 13, pan: [40, -25], rotation: 40 });
+      await isRendered(viewport);
+      events.clear();
+      viewport.resetViewState();
+      expectClose(poseOf(), opened, 1e-6);
+      expectClose(slideBox(viewport), [40, 0, 440, 400]);
+      await isRendered(viewport);
+      expect(events.events.map(({ type }) => type)).toEqual([
+        Events.CAMERA_MODIFIED,
+        Events.CAMERA_RESET,
+      ]);
+    });
+
+    test('from the larger size of a turned slide, also after a resize', async () => {
+      const { viewport } = await openAndRecord();
+
+      // A turned slide has no border, so at the fit it shows larger meanwhile.
+      viewport.setViewFraming({ rotation: 45 });
+      expect(viewport.getViewFraming().zoom).toBeGreaterThan(1.4);
+      resizeTo(400, 300);
+      viewport.resetViewState();
+      expectClose(slideBox(viewport), [50, 0, 350, 300]);
+      expect(viewport.getRotation()).toBeCloseTo(0, 6);
+    });
+
+    test('in a viewport that opened hidden and has no size yet', async () => {
+      element.style.display = 'none';
+      engine.enableElement({
+        viewportId: 'pane',
+        type: ViewportType.WHOLE_SLIDE,
+        element,
+      });
+
+      const viewport = engine.getViewport('pane') as unknown as WSIViewport;
+
+      await viewport.setDisplaySets({ displaySetId: 'slide' });
+      viewport.setViewState({ rotation: 30 });
+      viewport.resetViewState();
+      element.style.display = '';
+      resizeTo(WIDTH, HEIGHT);
+      await isRendered(viewport);
+      expectClose(slideBox(viewport), [40, 0, 440, 400]);
+      expect(viewport.getRotation()).toBeCloseTo(0, 6);
+    });
+
+    test('while it is hidden, for the size that it shows with', async () => {
+      const { viewport } = await openAndRecord();
+
+      viewport.setViewFraming({ zoom: 13, pan: [40, -25], rotation: 40 });
+      element.style.display = 'none';
+      engine.resize(true, true);
+      viewport.resetViewState();
+      element.style.display = '';
+      resizeTo(300, 340);
+      expectClose(slideBox(viewport), [0, 20, 300, 320]);
+    });
   });
 });
 

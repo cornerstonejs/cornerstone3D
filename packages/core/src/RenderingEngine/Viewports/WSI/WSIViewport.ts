@@ -29,6 +29,7 @@ import type {
   WSIDisplaySetAppearance,
   WSIMountOptions,
   WSIPayload,
+  WSIResetViewStateOptions,
   WSIViewState,
   WSIViewportRenderContext,
   WSIViewportInput,
@@ -519,15 +520,37 @@ export default class WSIViewport extends BaseViewport<
   }
 
   /**
-   * Turns the view back to the orientation that the microscopy viewer gives
-   * the slide and fires CAMERA_RESET. The zoom and the centre stay as they
-   * are.
+   * Shows the whole slide again, in the orientation of its file: the zoom, the
+   * pan and the rotation go back to those that the slide opens with, and one
+   * CAMERA_MODIFIED and then CAMERA_RESET fire. The options keep a part of the
+   * view, as those of a planar viewport do. The map shows no border of a turned
+   * slide, so with `resetRotation: false` it shows a turned slide as large as
+   * it needs to be to fill the canvas.
+   *
+   * It goes through the framing, so a reset of a hidden viewport fits the slide
+   * to the size that the viewport shows with. In a viewport without a slide it
+   * drops the view that was set for the next one.
+   *
+   * @param options - Which parts of the view are reset, by default all.
+   * @returns Always true.
    */
-  resetViewState(): boolean {
-    this.syncCameraFromView();
+  resetViewState(options: WSIResetViewStateOptions = {}): boolean {
+    const { resetPan = true, resetZoom = true, resetRotation = true } = options;
+    const view = this.getView();
 
-    if (this.viewState.rotation) {
-      this.setViewState({ rotation: 0 });
+    if (view) {
+      view.cancelAnimations?.();
+      this.setViewFraming({
+        ...(resetPan && { pan: [0, 0] }),
+        ...(resetZoom && { zoom: 1 }),
+        ...(resetRotation && { rotation: 0 }),
+      });
+    } else {
+      this.setViewState({
+        ...(resetPan && { centerIndex: undefined }),
+        ...(resetZoom && { zoom: undefined, resolution: undefined }),
+        ...(resetRotation && { rotation: 0 }),
+      });
     }
 
     this.triggerCameraResetEvent();

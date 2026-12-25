@@ -98,7 +98,7 @@ describe('The framing of a direct next whole slide viewport across sizes', () =>
     expectClose(centreOf(back), startCentre, 'centre back');
   });
 
-  it('keeps the resolution of the map and the slide point at the centre through a resize with keepCamera false, which turns the view back to the rotation of the slide and fits nothing', async () => {
+  it('keeps the resolution of the map and the slide point at the centre through a resize with keepCamera true', async () => {
     const first = await mountOfSize(WIDTH, HEIGHT);
 
     first.viewport.setViewFraming(FRAMING);
@@ -108,15 +108,10 @@ describe('The framing of a direct next whole slide viewport across sizes', () =>
     const startCentre = centreOf(first);
 
     setSize(first.element, WIDTH / 2, HEIGHT / 2);
-    first.viewport.resizeForRenderingEngine({ keepCamera: false });
+    first.viewport.resizeForRenderingEngine({ keepCamera: true });
 
     expect(first.view.getResolution()).toBeCloseTo(resolution, 6);
     expect(first.viewport.getViewFraming().zoom).toBeCloseTo(start.zoom * 2, 6);
     expectClose(centreOf(first), startCentre, 'centre after the resize');
-
-    first.viewport.setViewState({ rotation: 30 });
-    first.viewport.resizeForRenderingEngine({ keepCamera: false });
-
-    expect(first.viewport.getViewState().rotation).toBe(0);
   });
 });

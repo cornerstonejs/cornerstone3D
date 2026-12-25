@@ -386,6 +386,14 @@ describe.runIf(server.browser === 'chromium')('a slide', () => {
         await zoomed(() => ZOOMS['a pinch on a trackpad'](pane), other);
         await atRest();
         expectInStep();
+
+        const events = recordEvents(element, [Events.CAMERA_MODIFIED]);
+
+        other.resetViewState();
+        await atRest();
+        expect(zoomOf()).toBeCloseTo(1, 4);
+        expectInStep();
+        expect(events.count(Events.CAMERA_MODIFIED)).toBe(1);
       } finally {
         SynchronizerManager.destroySynchronizer('link');
         engine.disableElement('other');
@@ -458,6 +466,16 @@ describe.runIf(server.browser === 'chromium')('a slide', () => {
         document.body.style.minHeight = minHeight;
       }
     });
+  });
+
+  test('stays on the whole slide after a reset that comes before the wheel zoom ends', async () => {
+    // One event, so that no second zoom starts after the reset.
+    await wheel(element, AT, -300);
+    await until(() => zoomOf() > 1.1);
+    viewport.resetViewState();
+    await atRest();
+    expect(zoomOf()).toBeCloseTo(1, 6);
+    expect(Math.hypot(...viewport.getPan())).toBeLessThan(1);
   });
 
   test('fires one resize for another size, and none for a frame that shows the same', async () => {

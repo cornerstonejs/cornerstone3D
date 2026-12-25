@@ -55,7 +55,7 @@ describe.each(Object.entries(TURNS))('A turn with %s', (_, turn) => {
     expect(viewOf(viewport)).toEqual(before);
 
     turn(viewport, 45);
-    viewport.resetViewState();
+    viewport.resetViewState({ resetPan: false, resetZoom: false });
     expect(viewOf(viewport)).toEqual(before);
   });
 

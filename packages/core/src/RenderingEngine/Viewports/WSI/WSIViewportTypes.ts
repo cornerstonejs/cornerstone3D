@@ -65,6 +65,16 @@ export interface WSIViewState extends ViewportCameraBase<[number, number]> {
   rotation?: number;
 }
 
+/**
+ * Options of `WSIViewport.resetViewState`: which parts of the view go back to
+ * the whole slide. Each defaults to true, as on a planar viewport.
+ */
+export interface WSIResetViewStateOptions {
+  resetPan?: boolean;
+  resetZoom?: boolean;
+  resetRotation?: boolean;
+}
+
 export type WSICamera = WSIViewState & ICamera;
 
 export interface WSIProperties {

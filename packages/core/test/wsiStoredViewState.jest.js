@@ -91,7 +91,7 @@ describe.each(MAPS)('A stored view state on %s', (_map, prepare) => {
       expectPose(view, pose);
     });
 
-    it('keeps its scale when the view is turned, reset and given its own zoom', async () => {
+    it('keeps its scale when the view is turned, turned back and given its own zoom', async () => {
       const { viewport, view } = await mount();
 
       prepare(view);
@@ -99,7 +99,7 @@ describe.each(MAPS)('A stored view state on %s', (_map, prepare) => {
 
       viewport.setViewState({ rotation: 30 });
       expect(view.getResolution()).toBeCloseTo(resolution, 9);
-      viewport.resetViewState();
+      viewport.setViewState({ rotation: 0 });
       expect(view.getResolution()).toBeCloseTo(resolution, 9);
       viewport.setZoom(viewport.getZoom());
       expect(view.getResolution()).toBeCloseTo(resolution, 9);
