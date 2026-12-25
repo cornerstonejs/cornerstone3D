@@ -303,6 +303,14 @@ export async function loadWSIData(args: {
     }
   });
 
+  if (!volumeImages.length) {
+    throw new Error(
+      `The slide of ${imageIds[0]} has no VOLUME or THUMBNAIL image to show, only ${metadataDicomweb
+        .map((metadata) => metadata['00080008']?.Value?.[2] ?? 'unnamed')
+        .join(', ')}`
+    );
+  }
+
   return {
     volumeImages,
     metadataDicomweb,
