@@ -29,10 +29,8 @@ The end-to-end flow has three stages:
 3. **Consume** each display set — render it on a viewport, and/or cache it in the
    metadata layer so downstream code can resolve it by image id.
 
-For examples, the demo helper `splitDisplaySetsFromImageIds(imageIds)` performs
-stages 1–2 for you (it normalizes frame image ids to their base form, dedupes to
-one instance per SOP, and re-attaches the frame-level image ids). Under the hood
-it is just:
+The rules read the metadata of each instance, so load these first, for example with
+the `createImageIds` function of [Load Images](../../tutorials/load-images.md):
 
 ```ts
 import {
@@ -44,25 +42,51 @@ import {
   type NaturalizedInstance,
 } from '@cornerstonejs/metadata';
 
-// Resolve one (base) imageId to its naturalized DICOM instance. In a real app
-// this reads the metadata cache, e.g. metaData.get('instance', imageId), with
-// the imageId normalized to its base (frame 1) form.
+/** The metadata of one instance, by the image id of its first frame. */
 function getNaturalizedInstance(
   imageId: string
 ): NaturalizedInstance | undefined {
-  return metaData.get('instance', imageId) as NaturalizedInstance | undefined;
+  const instance = metaData.get('naturalized', imageId);
+
+  return (
+    instance && {
+      ...instance,
+      ...metaData.get('instance', imageId),
+      imageId,
+    }
+  );
 }
 
-const groups = splitImageIdsBySplitRules(seriesImageIds, {
-  getNaturalizedInstance,
-  splitRules: compiledDisplaySetRules,
-});
+const sopInstanceUIDOf = (imageId: string) =>
+  metaData.get('naturalized', imageId)?.SOPInstanceUID;
 
-// The split number keeps the id of each group of one series unique.
-const displaySets: IDisplaySet[] = groups.map((group, splitNumber) =>
-  createDisplaySetFromGroup(group, { splitNumber })
-);
+function createDisplaySets(imageIds: string[]): IDisplaySet[] {
+  const groups = splitImageIdsBySplitRules(
+    // The rules need each instance once, not each frame
+    imageIds.filter((imageId) => !/\/frames\/(?!1$)/.test(imageId)),
+    { getNaturalizedInstance, splitRules: compiledDisplaySetRules }
+  );
+
+  return groups.map((group, splitNumber) => {
+    const uids = new Set(group.instances.map((i) => i.SOPInstanceUID));
+
+    return createDisplaySetFromGroup(group, {
+      // Keeps the ids of the groups of one series apart
+      splitNumber,
+      // Every frame of these instances
+      imageIds: imageIds.filter((id) => uids.has(sopInstanceUIDOf(id))),
+    });
+  });
+}
 ```
+
+Two details matter in `getNaturalizedInstance`:
+
+- **It returns the `imageId` too.** A display set takes its image ids from the
+  instances, so without it `displaySet.imageIds` is empty.
+- **It copies the attributes.** The rules read an object's own properties only. In
+  the `instance` of a multi-frame file most attributes are inherited, and the rules
+  would not see them.
 
 ## Driving a viewport from a display set
 
