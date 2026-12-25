@@ -32,7 +32,7 @@ Using `@cornerstonejs/core` and its accompanying libraries such as `@cornerstone
 
 ### Rendering
 
-Using the new `Cornerstone3D` rendering engine and its planar viewport (for a stack of images or a volume) and 3D viewport, you can:
+With the `Cornerstone3D` rendering engine and its planar viewport (for a stack of images or a volume) and 3D viewport, you can:
 
 - Render all transfer syntaxes including various compressed formats such as JPEG2000, JPEG Lossless
 - Stream the slices of a volume and view them in real-time as they are being loaded
@@ -89,16 +89,26 @@ You can:
 
 ### Synchronization
 
-`Cornerstone3D` supports synchronization between multiple viewports. Currently, there
-are two implemented synchronizers and we are working on more.
+`Cornerstone3D` links viewports with [synchronizers](../concepts/cornerstone-tools/synchronizers.md): the
+position in space, the slice, zoom and pan, the slab thickness, or the window. You can write your own.
 
-- WindowLevel synchronizer: synchronizes the window level of the source and target viewports
-- Camera synchronizer: synchronizes the camera of the source and target viewports
+### Video, slides and waveforms
 
-For viewport integrations, camera-style synchronization is modeled
-as `ViewState` plus viewport projection: tools can read the portable framing
-with `viewportProjection.getFraming(...)` and apply the translated native
-state through `setViewState(...)`.
+Besides CT, MR and PET, there are viewports for DICOM video, whole slide images and ECG.
+
+### Reading and writing DICOM
+
+The adapters package reads and writes segmentations (SEG), measurements (SR) and structure sets (RTSTRUCT).
+
+## Start here
+
+1. [Install the packages](./installation.md).
+2. [Set up a project](../tutorials/intro.md), and [load images](../tutorials/load-images.md).
+3. Follow the [tutorials](/docs/category/tutorials): planes, tools, measurements, segmentation.
+4. In React, Vue, Angular or Next.js, read [what your bundler needs](./vue-angular-react-vite.md) and how to
+   [open and close a viewer](../how-to-guides/open-and-close-a-viewer.md).
+
+Coming from 5.x? Read the [upgrade guide](../migration-guides/6x/index.md).
 
 ## About this documentation
 
@@ -106,7 +116,7 @@ Our documentation can be broken down into the following sections:
 
 - [**Getting Started**](/docs/category/getting-started): covers the scope of the project, related libraries and other relevant information, and installation instructions
 - [**Tutorials**](/docs/category/tutorials): provides a series of tutorials for different tasks such as rendering, tools, segmentation
-- [**How-to-Guides**](/docs/category/how-to-guides): provides guides for more advanced tasks such as custom loaders, custom metadata providers
+- [**How-to-Guides**](/docs/category/how-to-guides): guides for tasks of an application, such as closing a viewer, saving a segmentation or writing a loader
 - [**Concepts**](/docs/category/concepts): explains an in-depth look at various technical concepts that are used in the library
 - [**Contributing**](/docs/category/contributing/): explains how to contribute to the project and how to report bugs
 - [**Migration Guides**](../migration-guides/6x/index.md): how to upgrade an application to 6.0, and the guides of earlier versions
