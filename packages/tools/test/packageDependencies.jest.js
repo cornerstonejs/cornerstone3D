@@ -50,8 +50,9 @@ describe('the packages that an installer without peers leaves out', () => {
     join(packages, 'docs/docs/getting-started/installation.md'),
     'utf8'
   );
+  // Without the tag or the version, as in `@cornerstonejs/core@beta`
   const named = [...page.matchAll(/^yarn add (.+)$/gm)].flatMap(([, list]) =>
-    list.split(' ')
+    list.split(' ').map((name) => name.replace(/(.)@[^@/]+$/, '$1'))
   );
   const core = manifest('core');
 
