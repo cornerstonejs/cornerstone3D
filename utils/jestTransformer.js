@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
 const babelJest = require('babel-jest').default;
@@ -39,6 +40,16 @@ const setup = hash(
   JSON.stringify(JSON.parse(read('package.json')).browserslist),
   process.version
 );
+
+/**
+ * Where the compiled files are kept. In CI it is the cache folder of Jest,
+ * which the workflow saves. Elsewhere it is one folder for all checkouts, also
+ * for a run that has a cache folder of its own.
+ */
+const folderOf = (options) =>
+  process.env.CI
+    ? path.join(options.config.cacheDirectory, 'every-project')
+    : path.join(os.tmpdir(), 'cornerstone3D-jest');
 
 /** The options without what belongs to one project. */
 const forAnyProject = (options) => ({
@@ -85,11 +96,7 @@ module.exports = {
   getCacheKey,
   process(source, filename, options) {
     const key = getCacheKey(source, filename, options);
-    const folder = path.join(
-      options.config.cacheDirectory,
-      'every-project',
-      key.slice(0, 2)
-    );
+    const folder = path.join(folderOf(options), key.slice(0, 2));
     const file = path.join(folder, key);
 
     try {
