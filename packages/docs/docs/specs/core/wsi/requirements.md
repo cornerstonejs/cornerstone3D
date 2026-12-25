@@ -52,6 +52,10 @@ change a requirement.
   is larger than the slide, the slide grows to the fit. A viewport that is
   hidden and shown again has the view that it had.
 
+- **WSI-U-14** A viewport that is linked to a slide follows it, whichever way the
+  clinician moves the slide: with a tool, the mouse wheel, a trackpad, the
+  fingers or the overview.
+
 ## Stored views
 
 - **WSI-U-9** The application can store the view of a slide, with its place, zoom

@@ -122,6 +122,11 @@ export interface WSIViewportRenderContext extends BaseViewportRenderContext {
    * `rendercomplete` of the map: the viewport is then rendered.
    */
   markRendered(): void;
+  /**
+   * Tells the viewport that the map of a slide draws a frame, before the
+   * IMAGE_RENDERED of that frame: the map can have changed its view by itself.
+   */
+  onMapFrame(displaySetId: string): void;
 }
 
 /** @internal */

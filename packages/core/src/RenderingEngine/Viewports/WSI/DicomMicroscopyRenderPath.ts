@@ -77,6 +77,7 @@ export class DicomMicroscopyRenderPath
     );
     const slideRotation = map.getView()?.getRotation() ?? 0;
     const postrenderHandler = () => {
+      ctx.onMapFrame(data.id);
       triggerEvent(ctx.element, EVENTS.IMAGE_RENDERED, {
         element: ctx.element,
         viewportId: ctx.viewportId,

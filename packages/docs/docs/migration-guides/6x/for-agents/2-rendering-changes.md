@@ -4202,6 +4202,13 @@ angle.
   in the overview. `getViewState()`, `getViewFraming()` and
   `getResolvedView()` read the map, so a pan, a rotation or a zoom set after
   that keeps the rest of the view. Before, it brought the older view back.
+- **Every move of the slide fires `CAMERA_MODIFIED`,** also a move that the
+  microscopy viewer makes by itself: its own mouse wheel and pinch zoom, its
+  zoom to a box and rotation with Shift, and a drag in the overview. It fires
+  once for each frame of the map that shows another view, before the
+  `IMAGE_RENDERED` of that frame, so a linked viewport follows. Another size of
+  the element fires it once with the cause `'resize'`. The legacy viewport and
+  the 6.0 betas fired none for these.
 - **A stored view state comes back as it was,** also through JSON and at the
   coarsest zoom level. `getViewState()` gives the `resolution` of the map and
   its `zoom` level. `setViewState()` takes the resolution, unless the zoom is

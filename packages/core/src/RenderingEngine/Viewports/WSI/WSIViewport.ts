@@ -5,6 +5,7 @@ import {
 import { ViewportType } from '../../../enums';
 import type {
   CPUIImageData,
+  ICamera,
   Point2,
   Point3,
   ViewReference,
@@ -15,6 +16,7 @@ import type {
   WSIMapViewLike,
   WSIViewerLike,
 } from '../../../utilities/WSIUtilities';
+import type * as EventTypes from '../../../types/EventTypes';
 import type { BindingRole, LoadedData } from '../ViewportArchitectureTypes';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import BaseViewport from '../BaseViewport';
@@ -39,6 +41,16 @@ import {
 } from './wsiTransformUtils';
 import WSIResolvedView from './WSIResolvedView';
 
+/** A view of the map that a camera event told of. */
+type ToldMapView = {
+  map: WSIMapLike;
+  /** The centre, the resolution and the rotation of the map. */
+  pose: number[];
+  /** The size of the map, or the last one while it has none. */
+  size?: number[];
+  camera: ICamera;
+};
+
 export default class WSIViewport extends BaseViewport<
   WSIViewState,
   WSIDisplaySetAppearance,
@@ -56,6 +68,12 @@ export default class WSIViewport extends BaseViewport<
   readonly canvas: HTMLCanvasElement;
 
   protected renderContext: WSIViewportRenderContext;
+
+  /**
+   * The view that the last camera event told of, or the one that the slide
+   * opened with: what the map shows is compared with it (`tellMapView`).
+   */
+  private toldView?: ToldMapView;
 
   static get useCustomRenderingPipeline(): boolean {
     return true;
@@ -82,6 +100,11 @@ export default class WSIViewport extends BaseViewport<
       element: this.element,
       canvas: this.canvas,
       markRendered: () => this.markMapRendered(),
+      onMapFrame: (displaySetId) => {
+        if (displaySetId === this.getCurrentBinding()?.data.id) {
+          this.tellMapView();
+        }
+      },
     };
     this.viewState = {
       rotation: 0,
@@ -159,6 +182,7 @@ export default class WSIViewport extends BaseViewport<
     }
 
     this.syncCameraFromView();
+    this.tellMapView();
     this.triggerDisplaySetsChanged(
       entries.map(({ displaySetId }) => displaySetId)
     );
@@ -196,6 +220,7 @@ export default class WSIViewport extends BaseViewport<
       }
 
       this.syncCameraFromView();
+      this.tellMapView();
       this.triggerDisplaySetsChanged([displaySetId]);
     });
   }
@@ -289,6 +314,7 @@ export default class WSIViewport extends BaseViewport<
    * was read and given another zoom takes the zoom.
    */
   setViewState(cameraPatch: Partial<WSIViewState>): void {
+    this.tellMapView();
     this.syncCameraFromView();
 
     const view = this.getView();
@@ -470,6 +496,12 @@ export default class WSIViewport extends BaseViewport<
     return 1;
   }
 
+  /**
+   * Gives the map the size of the element. The map keeps its resolution and
+   * its centre as far as the edges of the slide allow, and one CAMERA_MODIFIED
+   * fires with the cause `'resize'`: the zoom and the pan against the fit
+   * change with the size.
+   */
   resize(): void {
     if (this.isDestroyed) {
       return;
@@ -479,6 +511,7 @@ export default class WSIViewport extends BaseViewport<
 
     this.resizeBindings();
     this.render();
+    this.tellMapView();
     this.applyPendingViewFraming(pending);
   }
 
@@ -736,6 +769,76 @@ export default class WSIViewport extends BaseViewport<
     ];
   }
 
+  /**
+   * Fires CAMERA_MODIFIED when the map shows another view than the last event
+   * told of. The microscopy viewer moves its map by itself: with its own wheel
+   * and pinch zoom, its box zoom and rotation, a drag in the overview, and
+   * when it gets another size. The viewport asks at each frame of the map, so
+   * a linked viewport follows such a move as it follows a tool, with one event
+   * for each frame that shows another view and none for the others. The view
+   * that a slide opens with is no move. A map without a size, as in a hidden
+   * element, shows no view.
+   */
+  private tellMapView(): void {
+    const { toldView } = this;
+    const now = this.readMapView();
+
+    if (!now?.size) {
+      return;
+    }
+
+    if (toldView?.map !== now.map) {
+      this.toldView = { ...now, camera: this.getCameraForEvent() };
+      return;
+    }
+
+    const isResized = !isSameList(toldView.size, now.size);
+
+    if (isResized || !isSameList(toldView.pose, now.pose)) {
+      this.triggerCameraModifiedEvent(
+        toldView.camera,
+        isResized ? 'resize' : 'view'
+      );
+    }
+  }
+
+  /** The view of the map now, and its size when it has one. */
+  private readMapView(): Omit<ToldMapView, 'camera'> | undefined {
+    const view = this.getView();
+    const map = this.getWSIRendering()?.map;
+
+    if (!view || !map) {
+      return;
+    }
+
+    const size = map.getSize ? map.getSize() : [0, 0];
+    const hasSize = !map.getSize || Boolean(size?.[0] && size[1]);
+
+    return {
+      map,
+      pose: [...view.getCenter(), view.getResolution(), view.getRotation()],
+      size: hasSize ? [...size] : undefined,
+    };
+  }
+
+  /** Keeps the view that the event tells of, so that no frame tells it again. */
+  protected override triggerCameraModifiedEvent(
+    previousCamera: ICamera,
+    cause?: EventTypes.CameraModifiedCause
+  ): void {
+    const now = this.readMapView();
+
+    if (now) {
+      this.toldView = {
+        ...now,
+        size: now.size ?? this.toldView?.size,
+        camera: this.getCameraForEvent(),
+      };
+    }
+
+    super.triggerCameraModifiedEvent(previousCamera, cause);
+  }
+
   /** Keeps the view state of the map as the one of the viewport. */
   private syncCameraFromView(): void {
     this.viewState = this.getViewState();
@@ -814,6 +917,10 @@ export default class WSIViewport extends BaseViewport<
 
     delete anyWindow.wsi;
   }
+}
+
+function isSameList(a: number[] = [], b: number[] = []): boolean {
+  return a.length === b.length && a.every((value, at) => value === b[at]);
 }
 
 function isWSIPayload(data: LoadedData): data is LoadedData<WSIPayload> {

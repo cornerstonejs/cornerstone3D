@@ -9,39 +9,126 @@ export const ROWS = 30000;
 export const ORIGIN = [10, 20, 0];
 export const FRAME_OF_REFERENCE_UID = '1.2.3';
 export const IMAGE_ID = 'wadors:https://server/studies/1/series/2/instances/3';
-const MAX_RESOLUTION = 32;
+/**
+ * The resolutions of the levels of the map: level 0 is the coarsest. A real map
+ * of this slide has its level 0 at a resolution of 156.25; the tests count from
+ * 32, so the fit of the slide, a resolution of 100, is at a level below 0.
+ */
+const LEVEL_0_RESOLUTION = 32;
+const EXTENT = [0, -ROWS, COLUMNS, 0];
+
+const clamp = (value, low, high) =>
+  low > high ? (low + high) / 2 : Math.min(Math.max(value, low), high);
 
 /**
  * A stand-in for the OpenLayers view that the microscopy viewer makes. It
- * starts at the rotation of the slide, as the viewer gives it, and keeps the
- * zoom and the resolution tied as OpenLayers does.
+ * starts at the rotation of the slide, as the viewer gives it, and does what
+ * OpenLayers does with what it is given:
+ *
+ * - the zoom level and the resolution are tied;
+ * - the resolution stops at `setMinZoom` and `setMaxZoom`, and the centre is
+ *   not corrected for that;
+ * - a change draws a frame of the map;
+ * - with `withinSlide`, as in a real map, the resolution stops at the one that
+ *   shows the whole slide, the centre stops where the canvas would show more
+ *   than the slide, and a slide smaller than the canvas is centred. It is off
+ *   for the tests of the arithmetic of the zoom and the pan, which ask for
+ *   views that a real map does not take.
+ *
+ * It has no animations and no interactions: the wheel zoom of the viewer takes
+ * several frames, and its pinch goes past the limits and comes back. The tests
+ * in `tests/vitest-browser/slideGestures.browser.test.ts` have the real map.
  */
-export function createView(slideRotation = 0) {
+export function createView(slideRotation = 0, { withinSlide = false } = {}) {
   const state = {
     center: [1000, -2000],
     resolution: 4,
     rotation: slideRotation,
   };
+  const limits = { finest: 0, coarsest: Infinity };
+  const target = { ...state };
+  let size = [WIDTH, HEIGHT];
+  let changed = () => {};
+
+  /** The size of the canvas along the axes of the slide. */
+  const turnedSize = (rotation) => {
+    const cos = Math.abs(Math.cos(rotation));
+    const sin = Math.abs(Math.sin(rotation));
+
+    return [size[0] * cos + size[1] * sin, size[0] * sin + size[1] * cos];
+  };
+  const constrain = (resolution, rotation = target.rotation) => {
+    const [width, height] = turnedSize(rotation);
+    const whole = withinSlide
+      ? Math.max(COLUMNS / width, ROWS / height)
+      : Infinity;
+
+    return Math.max(
+      Math.min(resolution, whole, limits.coarsest),
+      limits.finest
+    );
+  };
+  const apply = () => {
+    const before = JSON.stringify(state);
+    const resolution = constrain(target.resolution);
+    const [width, height] = turnedSize(target.rotation).map(
+      (length) => (length * resolution) / 2
+    );
+
+    Object.assign(state, {
+      resolution,
+      rotation: target.rotation,
+      center: withinSlide
+        ? [
+            clamp(target.center[0], EXTENT[0] + width, EXTENT[2] - width),
+            clamp(target.center[1], EXTENT[1] + height, EXTENT[3] - height),
+          ]
+        : [...target.center],
+    });
+
+    if (JSON.stringify(state) !== before) {
+      changed();
+    }
+  };
+  const set = (part) => {
+    Object.assign(target, part);
+    apply();
+  };
+  const resolutionOf = (zoom) => LEVEL_0_RESOLUTION / Math.pow(2, zoom);
 
   return {
     getCenter: () => [...state.center],
-    setCenter: (center) => {
-      state.center = [center[0], center[1]];
-    },
+    setCenter: (center) => set({ center: [center[0], center[1]] }),
     getResolution: () => state.resolution,
-    setResolution: (resolution) => {
-      state.resolution = resolution;
+    setResolution: (resolution) => set({ resolution }),
+    ...(withinSlide && {
+      getConstrainedResolution: (resolution) => constrain(resolution),
+    }),
+    getMinResolution: () => limits.finest,
+    getMaxResolution: () => limits.coarsest,
+    setMaxZoom: (zoom) => {
+      limits.finest = resolutionOf(zoom);
+      apply();
     },
-    getResolutionForZoom: (zoom) => MAX_RESOLUTION / Math.pow(2, zoom),
-    getZoom: () => Math.log2(MAX_RESOLUTION / state.resolution),
-    setZoom: (zoom) => {
-      state.resolution = MAX_RESOLUTION / Math.pow(2, zoom);
+    setMinZoom: (zoom) => {
+      limits.coarsest = resolutionOf(zoom);
+      apply();
     },
+    getResolutionForZoom: resolutionOf,
+    getZoom: () => Math.log2(LEVEL_0_RESOLUTION / state.resolution),
+    setZoom: (zoom) => set({ resolution: resolutionOf(zoom) }),
     getRotation: () => state.rotation,
-    setRotation: (rotation) => {
-      state.rotation = rotation;
+    setRotation: (rotation) => set({ rotation }),
+    getProjection: () => ({ getExtent: () => [...EXTENT] }),
+    /** Called by the map: OpenLayers applies the limits of the new size. */
+    setViewportSize: (next) => {
+      size = [...next];
+      Object.assign(target, state);
+      apply();
     },
-    getProjection: () => ({ getExtent: () => [0, -ROWS, COLUMNS, 0] }),
+    onChange: (listener) => {
+      changed = listener;
+    },
   };
 }
 
@@ -79,13 +166,31 @@ export function createClient() {
  * A stand-in for the OpenLayers map that the microscopy viewer makes. It
  * keeps the listeners of its events; `dispatch` calls them, as OpenLayers
  * does after a frame (`postrender`) and once the tiles of the view are
- * drawn (`rendercomplete`).
+ * drawn (`rendercomplete`). A change of its view, also one that the viewport
+ * did not make, draws one frame, in the next animation frame. A listener that
+ * gives false keeps an event from the interactions of the map: `dispatch` then
+ * gives false. `updateSize` reads the size of the element that the viewer
+ * renders in.
  */
 export function createMap(view) {
   const mapViewport = document.createElement('div');
   const listeners = new Map();
+  let size = [WIDTH, HEIGHT];
+  let element;
+  let frame;
+
+  view.onChange(() => {
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined;
+      (listeners.get('postrender') ?? []).forEach((handler) => handler());
+    });
+  });
 
   return {
+    setTarget: (target) => {
+      element = target;
+    },
+    getSize: () => [...size],
     getView: () => view,
     getViewport: () => mapViewport,
     on(eventName, handler) {
@@ -97,11 +202,20 @@ export function createMap(view) {
         (listeners.get(eventName) ?? []).filter((other) => other !== handler)
       );
     },
-    dispatch(eventName) {
-      (listeners.get(eventName) ?? []).forEach((handler) => handler());
+    dispatch(eventName, event) {
+      return (listeners.get(eventName) ?? []).every(
+        (handler) => handler(event) !== false
+      );
     },
     render() {},
-    updateSize() {},
+    updateSize() {
+      const pane = element?.closest('[data-viewport-uid]');
+
+      if (pane) {
+        size = [pane.clientWidth, pane.clientHeight];
+        view.setViewportSize(size);
+      }
+    },
   };
 }
 
@@ -110,17 +224,24 @@ export function createMap(view) {
  * whose view starts at the rotation of the slide, pushes the view into
  * `views` and the map into `maps`.
  */
-export function createMicroscopyViewerModule(slideRotation, views, maps = []) {
+export function createMicroscopyViewerModule(
+  slideRotation,
+  views,
+  maps = [],
+  viewOptions = {}
+) {
   class VolumeImageViewer {
     constructor() {
-      const view = createView(slideRotation);
+      const view = createView(slideRotation, viewOptions);
 
       views.push(view);
       this.map = createMap(view);
       maps.push(this.map);
     }
 
-    render() {}
+    render({ container }) {
+      this.map.setTarget(container);
+    }
 
     deactivateDragPanInteraction() {}
 
@@ -186,14 +307,19 @@ function createElement() {
  * Runs `mountFn` with the stand-in microscopy viewer as the peer import of
  * dicom-microscopy-viewer. The maps that the viewer makes go into `maps`.
  */
-export async function withMicroscopyViewer(slideRotation, mountFn, maps = []) {
+export async function withMicroscopyViewer(
+  slideRotation,
+  mountFn,
+  maps = [],
+  viewOptions = {}
+) {
   const views = [];
   const configuration = getConfiguration();
   const peerImport = configuration.peerImport;
 
   configuration.peerImport = async (moduleId) =>
     moduleId === 'dicom-microscopy-viewer'
-      ? createMicroscopyViewerModule(slideRotation, views, maps)
+      ? createMicroscopyViewerModule(slideRotation, views, maps, viewOptions)
       : peerImport(moduleId);
 
   try {
@@ -215,7 +341,12 @@ export async function withMicroscopyViewer(slideRotation, mountFn, maps = []) {
 export async function mountNext(
   ViewportClass,
   slideRotation = 0,
-  { withWebClient = true, withCanvas = true, defaultOptions } = {}
+  {
+    withWebClient = true,
+    withCanvas = true,
+    withinSlide = false,
+    defaultOptions,
+  } = {}
 ) {
   const { element, canvas } = createElement();
   const viewport = new ViewportClass({
@@ -238,7 +369,8 @@ export async function mountNext(
   const view = await withMicroscopyViewer(
     slideRotation,
     () => viewport.setDisplaySets({ displaySetId: IMAGE_ID }),
-    maps
+    maps,
+    { withinSlide }
   );
 
   return { viewport, element, view, map: maps[maps.length - 1] };

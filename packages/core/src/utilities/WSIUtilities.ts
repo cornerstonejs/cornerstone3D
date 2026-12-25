@@ -66,6 +66,8 @@ export interface WSIMapViewLike {
 export interface WSIMapLike {
   /** The element of the controls, as the OpenLayers map gives it. */
   getOverlayContainerStopEvent?(): HTMLElement;
+  /** The size of the map in CSS pixels, undefined before it has one. */
+  getSize?(): number[] | undefined;
   getView(): WSIMapViewLike;
   getViewport(): HTMLElement;
   on(eventName: string, handler: () => void): void;
