@@ -821,7 +821,11 @@ export default class WSIViewport extends BaseViewport<
     };
   }
 
-  /** Keeps the view that the event tells of, so that no frame tells it again. */
+  /**
+   * Keeps the view that the event tells of, so that no frame tells it again.
+   * The map has not drawn that view yet: the viewport is rendered again once
+   * its tiles are there (`markMapRendered`).
+   */
   protected override triggerCameraModifiedEvent(
     previousCamera: ICamera,
     cause?: EventTypes.CameraModifiedCause
@@ -834,6 +838,7 @@ export default class WSIViewport extends BaseViewport<
         size: now.size ?? this.toldView?.size,
         camera: this.getCameraForEvent(),
       };
+      this.setNeedsRender();
     }
 
     super.triggerCameraModifiedEvent(previousCamera, cause);

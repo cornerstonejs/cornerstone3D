@@ -62,6 +62,37 @@ describe('The rendered status of a direct next whole slide viewport', () => {
     expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
   });
 
+  it.each([
+    ['a call', ({ viewport }) => viewport.setZoom(viewport.getZoom() + 1)],
+    [
+      'the microscopy viewer',
+      ({ view, map }) => {
+        view.setResolution(view.getResolution() / 2);
+        map.dispatch('postrender');
+      },
+    ],
+  ])(
+    'waits for the tiles of a view that %s moved the map to',
+    async (_, move) => {
+      const made = await mount();
+      const { viewport, map } = made;
+
+      map.dispatch('rendercomplete');
+      move(made);
+
+      expect(viewport.viewportStatus).toBe(ViewportStatus.NEEDS_RENDER);
+
+      // A frame that draws what has come so far.
+      map.dispatch('postrender');
+
+      expect(viewport.viewportStatus).toBe(ViewportStatus.NEEDS_RENDER);
+
+      map.dispatch('rendercomplete');
+
+      expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
+    }
+  );
+
   it('keeps the canvas size of the framing as every family does when it has drawn', async () => {
     const setRendered = jest.spyOn(BaseViewport.prototype, 'setRendered');
     const { map } = await mount();
