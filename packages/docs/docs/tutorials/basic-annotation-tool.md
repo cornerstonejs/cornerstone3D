@@ -10,11 +10,8 @@ In this tutorial, you will learn how to use annotation tools to annotate.
 
 ## Preface
 
-In order to render a volume we need:
-
-- Initialize cornerstone and related libraries.
-- HTMLDivElements to render different orientation of the volume (e.g., one for Axial, one for Sagittal)
-- The path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
 
@@ -25,14 +22,12 @@ import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 
-await coreInit();
-await dicomImageLoaderInit();
-await cornerstoneToolsInit();
+coreInit();
+dicomImageLoaderInit();
+cornerstoneToolsInit();
 ```
 
-We have already stored images on a server for the purpose of this tutorial.
-
-First let's create two HTMLDivElements and style them to contain viewports.
+First let's create two elements and style them to contain viewports.
 
 ```js
 const content = document.getElementById('content');
@@ -181,7 +176,7 @@ import {
   addTool,
   BidirectionalTool,
 } from '@cornerstonejs/tools';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const { ViewportType } = Enums;
 
@@ -205,11 +200,11 @@ content.appendChild(element2);
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
-  await cornerstoneToolsInit();
+  coreInit();
+  dicomImageLoaderInit();
+  cornerstoneToolsInit();
 
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:

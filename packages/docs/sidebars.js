@@ -90,6 +90,7 @@ module.exports = {
       },
       items: [
         'tutorials/intro',
+        'tutorials/load-images',
         'tutorials/render-a-series',
         'tutorials/basic-video',
         'tutorials/basic-manipulation-tool',
@@ -109,7 +110,9 @@ module.exports = {
           'In this section you will find how-to guides for cornerstone3D',
       },
       items: [
+        'how-to-guides/open-and-close-a-viewer',
         'how-to-guides/configuration',
+        'how-to-guides/custom-tools',
         'how-to-guides/custom-image-loader',
         'how-to-guides/custom-metadata-provider',
         'how-to-guides/custom-volume-loading',
@@ -142,6 +145,8 @@ module.exports = {
             'concepts/cornerstone-core/volumeRenderStrategy',
             'concepts/cornerstone-core/volumeRenderSequences',
             'concepts/cornerstone-core/volumeLoader',
+            'concepts/streaming-image-volume/streaming',
+            'concepts/streaming-image-volume/re-order',
             'concepts/cornerstone-core/geometryLoader',
             'concepts/cornerstone-core/cache',
             'concepts/cornerstone-core/viewports',
@@ -163,6 +168,7 @@ module.exports = {
                 'concepts/cornerstone-core/generic-viewport/migration',
               ],
             },
+            'concepts/cornerstone-core/viewportReferencePresentation',
             'concepts/cornerstone-core/renderingEngine',
             'concepts/cornerstone-core/requestPoolManager',
             'concepts/cornerstone-core/webWorker',
@@ -235,6 +241,8 @@ module.exports = {
             'concepts/cornerstone-tools/tools',
             'concepts/cornerstone-tools/toolGroups',
             'concepts/cornerstone-tools/synchronizers',
+            'concepts/cornerstone-tools/state-management',
+            'concepts/cornerstone-tools/touchEvents',
             {
               type: 'category',
               label: 'Annotations',

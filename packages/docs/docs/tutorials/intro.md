@@ -1,64 +1,90 @@
 ---
 id: intro
-title: Introduction
-summary: Overview of tutorial components in Cornerstone3D, including instructions for running tutorials locally and explanation of image loaders and metadata providers
+title: Set Up a Project
+summary: Create a small Vite project with the Cornerstone3D packages from npm, in which the final code of every tutorial runs as it is
 ---
 
-# Introduction
+# Set Up a Project
 
-The purpose of this introduction is to give a proper overview of the components that tutorials _rely on_ in order to work properly.
-Tutorials are learning-oriented and is a great place for you to start trying out various features of our libraries, and we don't want you to
-get distracted or confused by the implementation details; therefore, we have isolated the learning part of the tutorials (without all the other necessary implementation details) so that you can focus on learning.
+Every tutorial ends with its final code, a complete `src/main.js`. This page
+makes the project in which that code runs: a web page with one `<div>`, the
+packages from npm, and [Vite](https://vite.dev) as the bundler.
 
-:::note Info
-Tutorials are wholly learning-oriented, and specifically, they are oriented towards _learning how_ rather than _learning that_. ([Documentation Philosophy for Cornerstone3D](https://documentation.divio.com/))
-:::
+You need Node.js 20.19 or later in version 20, or 22.12 or later. For another
+bundler or a framework, see
+[React, Vue, Angular, Next.js and bundlers](../getting-started/vue-angular-react-vite.md).
 
-## Running a Tutorial Locally
-
-We have included a `tutorial` example in the repo, which you can find at `packages/tools/examples/tutorial/index.ts`. This file contains all the necessary setup code (explained above) for running a tutorial locally. When you open the file, you will see a dedicated place for you to copy and paste and insert the code from the tutorial. So, this way, you don't have to worry about the setup code, and you can focus on the tutorial itself.
-
-How to run it?
+## 1. Create the project
 
 ```bash
-# from the root of the library
-corepack enable
-pnpm install --frozen-lockfile
-
-# run the tutorial example
-pnpm run example tutorial
+npm create vite@latest my-viewer -- --template vanilla
+cd my-viewer
+npm install @cornerstonejs/core@beta @cornerstonejs/metadata@beta @cornerstonejs/tools@beta @cornerstonejs/dicom-image-loader@beta
 ```
 
-:::danger
-In general run `pnpm install` with the `--frozen-lockfile` flag to help avoid
-supply chain attacks by enforcing reproducible dependencies. That is, if the
-`pnpm-lock.yaml` file is clean and does NOT reference compromised packages, then
-no compromised packages should land on your machine by using this flag.
-:::
+[Installation](../getting-started/installation.md) says what each package is for,
+and why `@beta` is there.
 
-Then open a new tab in your browser and navigate to `http://localhost:3000/`.
+## 2. Configure the development server
 
-🎉 Happy Learning 🎉
+Vite bundles each dependency before its development server serves it. The DICOM
+image loader does not work after that, because its worker and its decoders have to
+stay where they are. So leave it out, and name the CommonJS packages that the
+workers import:
 
-## Curious Learner
+```js title="vite.config.js"
+import { defineConfig } from 'vite';
 
-For curious learners, here are some components that are used (behind the scene) for each tutorial.
+const loader = '@cornerstonejs/dicom-image-loader';
+const vtk = '@cornerstonejs/tools > @kitware/vtk.js';
 
-### Image Loaders
+export default defineConfig({
+  optimizeDeps: {
+    exclude: [loader],
+    include: [
+      `${loader} > dicom-parser`,
+      `${loader} > @cornerstonejs/codec-charls/decodewasmjs`,
+      `${loader} > @cornerstonejs/codec-libjpeg-turbo-8bit/decodewasmjs`,
+      `${loader} > @cornerstonejs/codec-openjpeg/decodewasmjs`,
+      `${loader} > @cornerstonejs/codec-openjph/wasmjs`,
+      `${vtk} > fast-deep-equal`,
+      `${vtk} > seedrandom`,
+    ],
+  },
+});
+```
 
-`Cornerstone3D` does not deal with loading images. As we will learn later, `Cornerstone3D` also is capable of rendering `Volumes` in any orientation too.
-Therefore, proper image and volume loaders should be registered with `Cornerstone3D` so that it can work as intended. Examples of such loaders are
+A production build needs no setting.
 
-- imageLoader: `cornerstoneDICOMImageLoader`
-- volumeLoader: `cornerstoneStreamingImageVolumeLoader` for a 3D series, and `cornerstoneStreamingDynamicImageVolumeLoader` for a 4D one. `Cornerstone3D` registers both.
+## 3. Write the page
 
-### Metadata Providers
+```html title="index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>My viewer</title>
+  </head>
+  <body>
+    <div id="content"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
+```
 
-In order for `Cornerstone3D` to properly show the properties of an image such
-as voi, suv values, etc., it needs metadata (in addition to the image data itself).
-Therefore, proper metadata providers should be registered with `Cornerstone3D` so that it can work as intended. The DICOM image loader registers its own. See
-[Metadata Providers](../concepts/cornerstone-core/metadataProvider.md) for yours.
+## 4. Start it
 
-### Library Initialization
+```bash
+npm run dev
+```
 
-Both `Cornerstone3D` and `Cornerstone3DTools` need to be initialized by calling `.init()` methods.
+Open http://localhost:5173. The page is empty until you put the final code of a
+tutorial into `src/main.js`.
+
+Begin with [Load Images](./load-images.md). The other tutorials use the file
+`src/createImageIds.js` that you write there.
+
+## Look at a running example first
+
+Each [live example](/docs/examples) runs in the browser without any set-up. To run
+or change one on your computer, see [Examples](./examples.md).

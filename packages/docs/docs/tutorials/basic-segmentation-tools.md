@@ -11,11 +11,8 @@ change the segment from your own code.
 
 ## Preface
 
-In order to render a volume we need:
-
-- Initialize cornerstone and related libraries.
-- HTMLDivElements to render different orientation of the volume (e.g., one for Axial, one for Sagittal)
-- The path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
 
@@ -26,14 +23,12 @@ import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 
-await coreInit();
-await dicomImageLoaderInit();
-await cornerstoneToolsInit();
+coreInit();
+dicomImageLoaderInit();
+cornerstoneToolsInit();
 ```
 
-We have already stored images on a server for the purpose of this tutorial.
-
-First let's create three HTMLDivElements and style them to contain viewports for Axial, Sagittal, and Coronal views.
+First let's create three elements and style them to contain viewports for Axial, Sagittal, and Coronal views.
 
 ```js
 const content = document.getElementById('content');
@@ -92,8 +87,7 @@ Next, we can deal with volume loading. First, let's load the actual
 CT volume we are intending to use for rendering.
 
 ```js
-const volumeName = 'CT_VOLUME_ID';
-const volumeId = `${volumeName}`;
+const volumeId = 'CT_VOLUME_ID';
 
 // Define a volume in memory for CT
 const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -317,10 +311,7 @@ import {
   hotkeys,
   segmentation,
 } from '@cornerstonejs/tools';
-import {
-  addButtonToToolbar,
-  createImageIdsAndCacheMetaData,
-} from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const { ViewportType } = Enums;
 
@@ -350,17 +341,25 @@ viewportGrid.appendChild(element2);
 viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
+
+function addButton(title, onClick) {
+  const button = document.createElement('button');
+
+  button.textContent = title;
+  button.onclick = onClick;
+  content.insertBefore(button, viewportGrid);
+}
 // ============================= //
 
 /**
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
-  await cornerstoneToolsInit();
+  coreInit();
+  dicomImageLoaderInit();
+  cornerstoneToolsInit();
 
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
@@ -383,8 +382,7 @@ async function run() {
     bindings: [{ mouseButton: csToolsEnums.MouseBindings.Primary }],
   });
 
-  const volumeName = 'CT_VOLUME_ID';
-  const volumeId = `${volumeName}`;
+  const volumeId = 'CT_VOLUME_ID';
 
   // Define a volume in memory for CT
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -507,17 +505,11 @@ async function run() {
     );
   }
 
-  addButtonToToolbar({ title: 'Find bone', onClick: findBone });
-  addButtonToToolbar({
-    title: 'Accept',
-    onClick: () => segmentation.getPreview(viewport)?.accept(),
-  });
-  addButtonToToolbar({
-    title: 'Reject',
-    onClick: () => segmentation.getPreview(viewport)?.reject(),
-  });
-  addButtonToToolbar({ title: 'Undo', onClick: () => history.undo() });
-  addButtonToToolbar({ title: 'Redo', onClick: () => history.redo() });
+  addButton('Find bone', findBone);
+  addButton('Accept', () => segmentation.getPreview(viewport)?.accept());
+  addButton('Reject', () => segmentation.getPreview(viewport)?.reject());
+  addButton('Undo', () => history.undo());
+  addButton('Redo', () => history.redo());
 }
 
 run();

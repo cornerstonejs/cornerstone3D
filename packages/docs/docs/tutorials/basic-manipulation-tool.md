@@ -10,11 +10,8 @@ In this tutorial, you will learn how to add a zoom manipulation tool.
 
 ## Preface
 
-In order to render a volume we need:
-
-- init the libraries
-- A HTMLDivElement to render the viewport
-- The path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
 
@@ -25,14 +22,12 @@ import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 
-await coreInit();
-await dicomImageLoaderInit();
-await cornerstoneToolsInit();
+coreInit();
+dicomImageLoaderInit();
+cornerstoneToolsInit();
 ```
 
-We have already stored images on a server for the purpose of this tutorial.
-
-First let's create a HTMLDivElements and style it.
+First let's create an element and style it.
 
 ```js
 const content = document.getElementById('content');
@@ -151,7 +146,7 @@ import {
   Enums as csToolsEnums,
   addTool,
 } from '@cornerstonejs/tools';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const { ViewportType } = Enums;
 
@@ -171,11 +166,11 @@ content.appendChild(element);
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
-  await cornerstoneToolsInit();
+  coreInit();
+  dicomImageLoaderInit();
+  cornerstoneToolsInit();
 
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:

@@ -12,15 +12,10 @@ side.
 
 ## Preface
 
-In order to render a series we need:
-
-- run initializers for the libraries
-- an `element` (HTMLDivElement) for each viewport
-- the path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
-
-We have already stored images on a server for the purpose of this tutorial.
 
 ### Step 1: Initialize the libraries
 
@@ -28,8 +23,8 @@ We have already stored images on a server for the purpose of this tutorial.
 import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 
-await coreInit();
-await dicomImageLoaderInit();
+coreInit();
+dicomImageLoaderInit();
 ```
 
 ### Step 2: Create a viewport
@@ -49,8 +44,7 @@ content.appendChild(element);
 Next, we need a `renderingEngine`.
 
 ```js
-const renderingEngineId = 'myRenderingEngine';
-const renderingEngine = new RenderingEngine(renderingEngineId);
+const renderingEngine = new RenderingEngine('myRenderingEngine');
 ```
 
 We can then create a `viewport` inside the renderingEngine by using the
@@ -78,24 +72,17 @@ JavaScript, leave out `<PlanarViewport>`.
 
 A viewport shows display sets. We register the images of the series once as a
 display set, under an id that we choose, and then show that display set in the
-viewport.
-
-:::info
-The imageIds that we use here are generated using the `createImageIdsAndCacheMetaData` function.
+viewport. `createImageIds` gives the image ids of a CT on a public server.
 
 ```js
-const imageIds = await createImageIdsAndCacheMetaData({
+const imageIds = await createImageIds({
   StudyInstanceUID:
     '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
   SeriesInstanceUID:
     '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
   wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
 });
-```
 
-:::
-
-```js
 const displaySetId = 'ct';
 
 displaySetRegistry.add(displaySetId, { imageIds });
@@ -281,7 +268,7 @@ import {
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const content = document.getElementById('content');
 
@@ -309,11 +296,11 @@ content.appendChild(viewportGrid);
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
+  coreInit();
+  dicomImageLoaderInit();
 
   // Get Cornerstone imageIds and fetch metadata into RAM
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
