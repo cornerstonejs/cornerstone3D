@@ -860,13 +860,13 @@ export default class WSIViewport extends BaseViewport<
       return;
     }
 
-    const size = map.getSize ? map.getSize() : [0, 0];
-    const hasSize = !map.getSize || Boolean(size?.[0] && size[1]);
+    // A map that does not tell its size counts as one that keeps it.
+    const [width, height] = (map.getSize ? map.getSize() : [1, 1]) ?? [];
 
     return {
       map,
       pose: [...view.getCenter(), view.getResolution(), view.getRotation()],
-      size: hasSize ? [...size] : undefined,
+      size: width && height ? [width, height] : undefined,
     };
   }
 

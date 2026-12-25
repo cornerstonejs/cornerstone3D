@@ -68,6 +68,14 @@ work in Safari now.
 - **A saved view comes back at the same place,** at any rotation. The zoom counts
   against the slide before it is turned, so a zoom that you saved on a turned
   slide in a 6.0 beta can look different.
+- **Linked viewports follow every move of a slide,** also a zoom with the mouse
+  wheel or two fingers, and a drag in the overview.
+- **One gesture does one thing.** If your zoom tool is on the wheel, a slide no
+  longer zooms twice for each step.
+- **A click on a measurement in a list can show it:**
+  `viewport.setViewReference(annotation.metadata)` moves the slide there.
+- **A slide that does not load says so.** `viewportStatus` is `'loadFailed'`, and
+  `IMAGE_LOAD_FAILED` names each part that is missing.
 
 ## Play a clip
 
