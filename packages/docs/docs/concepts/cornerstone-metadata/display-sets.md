@@ -251,8 +251,8 @@ display set id keeps its own display set.
 A registration outlives `cache.purgeCache()` of `@cornerstonejs/core`, which
 removes images and volumes only. `utilities.clearCacheData()` of
 `@cornerstonejs/metadata` clears the whole metadata cache, registrations
-included; the DICOM image loader's `init` calls it, so register display sets
-after that `init`.
+included. The `init` of the DICOM image loader keeps the registrations, but it
+clears the metadata of the images. So load the images after that `init`.
 
 ## Split rules
 

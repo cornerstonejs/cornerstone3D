@@ -115,9 +115,9 @@ export function writeDisplaySet(
  * decide how (see `DisplaySetDescriptor`).
  *
  * A registration lives until it is removed, until `clear()`, or until the
- * metadata cache is cleared (`utilities.clearCacheData()`, which the DICOM
- * image loader's `init` also calls). `cache.purgeCache()` of
- * `@cornerstonejs/core` does not clear it.
+ * metadata cache is cleared (`utilities.clearCacheData()`).
+ * `cache.purgeCache()` of `@cornerstonejs/core` and the `init` of the DICOM
+ * image loader do not clear it.
  */
 export const displaySetRegistry = {
   /**
