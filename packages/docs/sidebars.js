@@ -96,6 +96,8 @@ module.exports = {
         'tutorials/basic-manipulation-tool',
         'tutorials/basic-annotation-tool',
         'tutorials/basic-segmentation-tools',
+        'tutorials/pet-ct-fusion',
+        'tutorials/volume-3d-and-surface',
         'tutorials/examples',
       ],
     },

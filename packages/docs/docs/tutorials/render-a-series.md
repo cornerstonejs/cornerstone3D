@@ -372,6 +372,7 @@ Learn more about:
 - [rendering engine](../concepts/cornerstone-core/renderingEngine.md)
 - [viewport](../concepts/cornerstone-core/viewports.md)
 - [volumes](../concepts/cornerstone-core/volumes.md)
+- [PET/CT fusion](./pet-ct-fusion.md), and a [3D volume](./volume-3d-and-surface.md)
 - [opening and closing a viewer](../how-to-guides/open-and-close-a-viewer.md) in a component
 - [loading and memory](../migration-guides/6x/for-humans/12-loading-and-memory.md): when a volume is complete, and what the cache keeps
 

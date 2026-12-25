@@ -63,7 +63,8 @@ While a stack loads the next image, the viewport keeps showing the image before.
 
 `VolumeViewport3D`, made with `ViewportType.VOLUME_3D`.
 
-- Suitable for actual 3D rendering of a volumetric data.
+- Suitable for actual 3D rendering of a volumetric data. See the tutorial
+  [3D Volume and Surface](../../tutorials/volume-3d-and-surface.md).
 - For having different types of presets such as Bone, Soft Tissue, Lung, etc.,
   as the `preset` key of the appearance.
 - A surface is a geometry display set of a 3D viewport.
