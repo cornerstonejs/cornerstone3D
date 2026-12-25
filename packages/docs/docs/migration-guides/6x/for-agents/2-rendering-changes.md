@@ -4244,7 +4244,15 @@ angle.
   `setZoom(zoom, canvasPoint)`. The legacy `scroll()` zoomed by a factor of
   1.1 for each step. `utilities.scroll` and the stack scroll tool do nothing
   on a whole slide viewport and do not throw, so the wheel of the stack
-  scroll tool no longer zooms a slide. Put the zoom tool on the wheel.
+  scroll tool no longer zooms a slide. The microscopy viewer zooms on the
+  wheel by itself then. Put the zoom tool on the wheel to zoom with it instead.
+- **One gesture does one thing.** The microscopy viewer has a mouse wheel and
+  a pinch zoom, a zoom to a box with Shift and a rotation with Alt and Shift.
+  A gesture that an active tool is bound to belongs to that tool, and a press
+  with Shift on an annotation to the annotation. Before, also in 5.x, both
+  acted: the zoom tool on the wheel zoomed twice, and a line drawn with Shift
+  also zoomed to its box. So a notch of the wheel with the zoom tool on it
+  zooms by less now, by the step of the tool.
 - **`suppressEvents`** in the options silences `CAMERA_MODIFIED` and
   `CAMERA_RESET`, as on the legacy viewport.
 - **`viewportStatus` is `'rendered'` once the map has drawn the tiles of its
@@ -4255,7 +4263,8 @@ angle.
   resolution (its `rendercomplete`), and again after each later complete
   draw, such as when the tiles of a zoom have come. A pass of the rendering
   engine only asks the map to draw, so after one the status is
-  `'needsRender'` until the map has drawn. The 5.x viewport reported
+  `'needsRender'` until the map has drawn, as after each move of the slide.
+  The 5.x viewport reported
   `'rendered'` after the first engine pass, even before a tile arrived.
 - **`addDisplaySet` mounts a slide.**
   `viewport.addDisplaySet(displaySetId, options)` takes the

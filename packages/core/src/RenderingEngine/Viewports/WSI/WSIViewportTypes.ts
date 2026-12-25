@@ -13,6 +13,7 @@ import type {
   WSIImageDataMetadata,
   WSIImageMetadataSource,
   WSIImageVolumeLike,
+  WSIMapEventLike,
   WSIMapLike,
   WSITransformUtilitiesLike,
   WSIViewerLike,
@@ -140,6 +141,7 @@ export type WSIRendering = MountedRendering<{
   transformUtils?: WSITransformUtilitiesLike;
   postrenderHandler: () => void;
   rendercompleteHandler: () => void;
+  gestureHandler: (event: WSIMapEventLike) => boolean;
   /**
    * The rotation in radians that the microscopy viewer gives the map view of
    * the slide. The rotation of the view state turns the map on top of it.

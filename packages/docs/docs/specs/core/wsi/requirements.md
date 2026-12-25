@@ -51,10 +51,11 @@ change a requirement.
   in the centre, and the tissue keeps its size on the screen. In a viewport that
   is larger than the slide, the slide grows to the fit. A viewport that is
   hidden and shown again has the view that it had.
-
 - **WSI-U-14** A viewport that is linked to a slide follows it, whichever way the
   clinician moves the slide: with a tool, the mouse wheel, a trackpad, the
   fingers or the overview.
+- **WSI-U-15** One gesture does one thing: a gesture that draws or measures does
+  not also move the slide, and a zoom does not count twice.
 
 ## Stored views
 

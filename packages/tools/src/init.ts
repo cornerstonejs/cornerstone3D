@@ -25,9 +25,12 @@ import dynamicVolumeDimensionGroupChangedListener from './eventListeners/segment
 import { registerBuiltInSegmentationRepresentationDisplays } from './tools/displayTools/registerBuiltInSegmentationRepresentationDisplays';
 
 import { installInteractionHistory } from './eventListeners/interactionHistory';
+import { takeViewerGestures } from '@cornerstonejs/core/utilities/viewerGestureBridge';
+import takesViewerGesture from './eventDispatchers/shared/takesViewerGesture';
 import { retainMaskImages } from './stateManagement/segmentation/labelmapModel/maskImageLifetime';
 let stopInteractionHistory: (() => void) | undefined;
 let stopRetainingMaskImages: (() => void) | undefined;
+let stopTakingViewerGestures: (() => void) | undefined;
 let csToolsInitialized = false;
 
 /**
@@ -50,6 +53,7 @@ export function init(defaultConfiguration = {} as Config): void {
 
   stopInteractionHistory = installInteractionHistory();
   stopRetainingMaskImages = retainMaskImages();
+  stopTakingViewerGestures = takeViewerGestures(takesViewerGesture);
   csToolsInitialized = true;
 }
 
@@ -61,6 +65,8 @@ export function init(defaultConfiguration = {} as Config): void {
 export function destroy(): void {
   stopInteractionHistory?.();
   stopInteractionHistory = undefined;
+  stopTakingViewerGestures?.();
+  stopTakingViewerGestures = undefined;
   _removeCornerstoneEventListeners();
   _removeCornerstoneToolsEventListeners();
 

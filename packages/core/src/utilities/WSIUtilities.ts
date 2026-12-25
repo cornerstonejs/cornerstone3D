@@ -65,6 +65,13 @@ export interface WSIMapViewLike {
   setZoom(zoom: number): void;
 }
 
+/** An event of the map: what OpenLayers gives the listeners of its map. */
+export interface WSIMapEventLike {
+  originalEvent?: Event;
+  /** The pointers that are down, for a press. */
+  activePointers?: PointerEvent[];
+}
+
 export interface WSIMapLike {
   /** The element of the controls, as the OpenLayers map gives it. */
   getOverlayContainerStopEvent?(): HTMLElement;
@@ -72,9 +79,16 @@ export interface WSIMapLike {
   getSize?(): number[] | undefined;
   getView(): WSIMapViewLike;
   getViewport(): HTMLElement;
-  on(eventName: string, handler: () => void): void;
+  /** A handler that gives false keeps the event from the map interactions. */
+  on(
+    eventName: string,
+    handler: (event?: WSIMapEventLike) => void | boolean
+  ): void;
   render(): void;
-  un(eventName: string, handler: () => void): void;
+  un(
+    eventName: string,
+    handler: (event?: WSIMapEventLike) => void | boolean
+  ): void;
   updateSize?(): void;
 }
 

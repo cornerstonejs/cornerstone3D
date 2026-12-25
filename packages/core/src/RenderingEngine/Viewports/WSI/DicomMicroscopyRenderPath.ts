@@ -1,6 +1,10 @@
 import { Events as EVENTS, ViewportType } from '../../../enums';
 import triggerEvent from '../../../utilities/triggerEvent';
-import { getDicomMicroscopyViewer } from '../../../utilities/WSIUtilities';
+import { isGestureTaken } from '../../../utilities/viewerGestureBridge';
+import {
+  getDicomMicroscopyViewer,
+  type WSIMapEventLike,
+} from '../../../utilities/WSIUtilities';
 import type {
   DataAddOptions,
   LoadedData,
@@ -21,6 +25,8 @@ import type {
 
 const EVENT_POSTRENDER = 'postrender';
 const EVENT_RENDERCOMPLETE = 'rendercomplete';
+/** The map events with which a gesture of the microscopy viewer starts. */
+const GESTURE_EVENTS = ['wheel', 'pointerdown'];
 /** The events with which an interaction starts. */
 const START_EVENTS = [
   'pointerdown',
@@ -93,6 +99,25 @@ export class DicomMicroscopyRenderPath
       ctx.markRendered();
     };
 
+    // A gesture that a tool takes does not also move the map: the map keeps an
+    // event for which a listener gives false from its interactions.
+    const gestureHandler = ({
+      originalEvent,
+      activePointers,
+    }: WSIMapEventLike) => {
+      const event = originalEvent as WheelEvent | PointerEvent;
+      const isTouch = (event as PointerEvent).pointerType === 'touch';
+
+      return !isGestureTaken({
+        element: ctx.element,
+        viewportId: ctx.viewportId,
+        renderingEngineId: ctx.renderingEngineId,
+        event,
+        touches: isTouch ? activePointers.length : undefined,
+      });
+    };
+
+    GESTURE_EVENTS.forEach((name) => map.on(name, gestureHandler));
     map.on(EVENT_POSTRENDER, postrenderHandler);
     map.on(EVENT_RENDERCOMPLETE, rendercompleteHandler);
     Object.assign(microscopyElement.style, {
@@ -112,6 +137,7 @@ export class DicomMicroscopyRenderPath
       transformUtils: DicomMicroscopyViewer.utils,
       postrenderHandler,
       rendercompleteHandler,
+      gestureHandler,
       slideRotation,
     };
 
@@ -209,8 +235,10 @@ export class DicomMicroscopyRenderPath
       viewer,
       postrenderHandler,
       rendercompleteHandler,
+      gestureHandler,
     } = rendering;
 
+    GESTURE_EVENTS.forEach((name) => map?.un?.(name, gestureHandler));
     map?.un?.(EVENT_POSTRENDER, postrenderHandler);
     map?.un?.(EVENT_RENDERCOMPLETE, rendercompleteHandler);
     viewer?.cleanup?.();
