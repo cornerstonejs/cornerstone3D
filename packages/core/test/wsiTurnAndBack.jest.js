@@ -76,8 +76,11 @@ it('does not go to a place outside the slide that a pan asked for', async () => 
   viewport.setPan([1e6, 0]);
 
   const [zoom, ...pan] = viewOf(viewport);
+  const { centerIndex } = viewport.getViewState();
 
+  // Turned, the canvas could show more of the slide at that side.
   viewport.setViewState({ rotation: 90 });
+  expect(viewport.getViewState().centerIndex).toEqual(centerIndex);
   viewport.setViewState({ rotation: 0 });
   expect(viewOf(viewport)).toEqual([zoom, ...pan]);
 });
