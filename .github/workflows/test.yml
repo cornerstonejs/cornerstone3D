@@ -69,7 +69,8 @@ jobs:
       # The coverage is not measured here, because nothing read it.
       # `pnpm run test:unit` measures it.
       - name: Run Jest
-        run: pnpm exec jest --ci --shard=${{ matrix.part }}/2 --cacheDirectory=.jest-cache
+        # An absolute path: Jest takes a relative one from each package.
+        run: pnpm exec jest --ci --shard=${{ matrix.part }}/2 --cacheDirectory="$GITHUB_WORKSPACE/.jest-cache"
 
   karma:
     name: Karma (${{ matrix.part }}/2)
