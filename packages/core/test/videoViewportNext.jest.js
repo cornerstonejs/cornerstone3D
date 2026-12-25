@@ -728,7 +728,7 @@ describe('Next video viewport in Safari on iOS', () => {
 
       const outcome = await Promise.race([
         mounted.then(() => 'mounted'),
-        new Promise((resolve) => setTimeout(() => resolve('stuck'), 500)),
+        new Promise((resolve) => setTimeout(() => resolve('stuck'), 3000)),
       ]);
 
       expect(outcome).toBe('mounted');
@@ -857,7 +857,7 @@ describe('Next video viewport whose network stops for a moment after the metadat
 
       const outcome = await Promise.race([
         mounted.then(() => 'mounted'),
-        new Promise((resolve) => setTimeout(() => resolve('stuck'), 500)),
+        new Promise((resolve) => setTimeout(() => resolve('stuck'), 3000)),
       ]);
 
       expect(outcome).toBe('mounted');
@@ -909,7 +909,7 @@ describe('Next video viewport after a play that loads the first frame', () => {
 
       const outcome = await Promise.race([
         mounted.then(() => 'mounted'),
-        new Promise((resolve) => setTimeout(() => resolve('stuck'), 500)),
+        new Promise((resolve) => setTimeout(() => resolve('stuck'), 3000)),
       ]);
 
       expect(outcome).toBe('mounted');

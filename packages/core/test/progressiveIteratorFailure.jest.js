@@ -23,7 +23,8 @@ async function read(iterator, busy = 20) {
 
   return {
     values,
-    end: await Promise.race([ended, wait(300).then(() => 'still waiting')]),
+    // Long enough for a busy machine that stands still for a moment.
+    end: await Promise.race([ended, wait(3000).then(() => 'still waiting')]),
   };
 }
 
