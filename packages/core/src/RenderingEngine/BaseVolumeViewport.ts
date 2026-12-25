@@ -2493,15 +2493,17 @@ abstract class BaseVolumeViewport extends Viewport {
   ): void {
     const actor = volumeActor.actor as vtkVolume;
     const voi = getDefaultVolumeVOISync(imageVolume);
+    const wasInverted = !!this.viewportProperties.invert;
 
     if (voi) {
       applyDefaultVolumeVOI(actor, voi);
     }
 
-    this._resetVolumeVOIChoices(volumeActor, volumeId);
+    const invertsByDefault = this._resetVolumeVOIChoices(volumeActor, volumeId);
+    const invertStateChanged = wasInverted !== !!this.viewportProperties.invert;
 
     if (voi) {
-      this._announceVolumeVOIReset(volumeId);
+      this._announceVolumeVOIReset(volumeId, invertStateChanged);
       return;
     }
 
@@ -2524,9 +2526,16 @@ abstract class BaseVolumeViewport extends Viewport {
         } else {
           applyDefaultVolumeVOI(actor, lateVOI);
           this._recordVolumeVOICurves([volumeActor]);
+
+          // A late curve is a new transfer function, which is not inverted.
+          const curve = actor.getProperty().getRGBTransferFunction(0);
+
+          if (invertsByDefault && isVolumeVOICurve(curve)) {
+            invertRgbTransferFunction(curve);
+          }
         }
 
-        this._announceVolumeVOIReset(volumeId);
+        this._announceVolumeVOIReset(volumeId, invertStateChanged);
       })
       .catch((error) => log.warn('The reset of the default VOI failed', error));
   }
@@ -2543,11 +2552,15 @@ abstract class BaseVolumeViewport extends Viewport {
     return count;
   }
 
-  /** The steps of a reset that do not need the default range. */
+  /**
+   * The steps of a reset that do not need the default range.
+   *
+   * @returns whether the reset inverted the transfer function by default
+   */
   private _resetVolumeVOIChoices(
     volumeActor: ActorEntry,
     volumeId: string
-  ): void {
+  ): boolean {
     const imageVolumeCount = this.getActors().filter(
       (actorEntry) => isImageActor(actorEntry) && !actorEntry.representationUID
     ).length;
@@ -2566,12 +2579,13 @@ abstract class BaseVolumeViewport extends Viewport {
     // Without a default colormap or preset, the restored transfer function is
     // not inverted. The invert flag is one value for the whole viewport, so a
     // fusion keeps it.
-    if (
+    const restoresInvert =
       imageVolumeCount <= 1 &&
       isImageActor(volumeActor) &&
       !defaults?.preset &&
-      !defaults?.colormap
-    ) {
+      !defaults?.colormap;
+
+    if (restoresInvert) {
       this.viewportProperties.invert = !!defaults?.invert;
 
       if (this.viewportProperties.invert) {
@@ -2598,15 +2612,22 @@ abstract class BaseVolumeViewport extends Viewport {
     ) {
       this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
     }
+
+    return restoresInvert && !!defaults?.invert;
   }
 
-  private _announceVolumeVOIReset(volumeId: string): void {
+  private _announceVolumeVOIReset(
+    volumeId: string,
+    invertStateChanged: boolean
+  ): void {
+    const eventDetail: VoiModifiedEventDetail = {
+      ...this.getVOIModifiedEventDetail(volumeId),
+      // voiSyncCallback copies the inversion only when this is true.
+      ...(invertStateChanged && { invertStateChanged }),
+    };
+
     this.render();
-    triggerEvent(
-      this.element,
-      Events.VOI_MODIFIED,
-      this.getVOIModifiedEventDetail(volumeId)
-    );
+    triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
   }
 
   /**

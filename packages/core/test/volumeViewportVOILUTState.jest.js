@@ -13,6 +13,7 @@ import VolumeViewport from '../src/RenderingEngine/VolumeViewport';
 import { createVolumeVOITransferFunction } from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import createSigmoidRGBTransferFunction from '../src/utilities/createSigmoidRGBTransferFunction';
 import cache from '../src/cache/cache';
+import { registerImageLoader } from '../src/loaders/imageLoader';
 import { Events } from '../src/enums';
 
 const volumeId = 'volume-1';
@@ -391,15 +392,53 @@ describe('VolumeViewport.resetProperties', () => {
 
       // The first properties become the defaults.
       viewport.setProperties({ invert: inverted });
+      const invertStateChanged = [];
+      viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+        invertStateChanged.push(!!evt.detail.invertStateChanged)
+      );
 
       // A reset with nothing changed, and a reset after the user inverts.
       for (const current of [inverted, !inverted]) {
         viewport.setProperties({ invert: current });
+        invertStateChanged.length = 0;
         viewport._resetVolumeVOI(entry, volumeId, cache.getVolume(volumeId));
 
+        // voiSyncCallback copies the inversion only when the event says so.
+        expect(invertStateChanged).toEqual([current !== inverted]);
         expect(redOfLowestValue()).toBe(inverted ? 1 : 0);
         expect(viewport.getProperties().invert).toBe(inverted);
       }
+    }
+  );
+
+  it.each([true, false])(
+    'keeps the default inversion (%s) on a curve that loads late',
+    async (inverted) => {
+      // The sequence of the file is known only when the middle slice loads.
+      let image;
+      jest.spyOn(cache, 'getImage').mockImplementation(() => image);
+      registerImageLoader('late', () => {
+        const voxelManager = { getMinMax: () => ({ min: 0, max: 2 }) };
+        image = { voiLUT, voxelManager };
+        return { promise: Promise.resolve(image) };
+      });
+      cache.getVolume.mockImplementation((id) => ({
+        ...cachedVolume(id),
+        imageIds: ['late:1'],
+        loadStatus: { loaded: !!image },
+      }));
+      const viewport = legacyViewport({}, []);
+      await viewport.setVolumes([{ volumeId }], false, true);
+      const [entry] = viewport.getActors();
+      viewport.setProperties({ invert: inverted });
+
+      viewport._resetVolumeVOI(entry, volumeId, cache.getVolume(volumeId));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const node = [];
+      entry.actor.getProperty().getRGBTransferFunction(0).getNodeValue(0, node);
+      expect(viewport.volumeVOICurveApplied.get(volumeId)).toBe('sequence');
+      expect(node[1]).toBe(inverted ? 1 : 0);
     }
   );
 });
