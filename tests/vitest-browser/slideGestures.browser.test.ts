@@ -363,13 +363,15 @@ describe.runIf(server.browser === 'chromium')('a slide', () => {
         link.add({ renderingEngineId: 'slides', viewportId })
       );
 
+      // A synchronizer does not write a zoom or a pan that differs by less than
+      // 1e-5 of it, as the last step of a wheel zoom can.
       const expectInStep = () => {
         const { zoom, pan } = viewport.getViewFraming();
         const framing = other.getViewFraming();
 
-        expect(framing.zoom).toBeCloseTo(zoom, 6);
-        expect(framing.pan[0]).toBeCloseTo(pan[0], 3);
-        expect(framing.pan[1]).toBeCloseTo(pan[1], 3);
+        expect(framing.zoom).toBeCloseTo(zoom, 4);
+        expect(framing.pan[0]).toBeCloseTo(pan[0], 2);
+        expect(framing.pan[1]).toBeCloseTo(pan[1], 2);
       };
 
       try {
