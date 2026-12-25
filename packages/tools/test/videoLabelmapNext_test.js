@@ -249,6 +249,12 @@ function mouseEventAt(element, type, canvasPoint) {
   });
 }
 
+/**
+ * A press that does not move starts its tool after 400 ms, when no second
+ * press made it a double click (DOUBLE_CLICK_TOLERANCE_MS of the mouse).
+ */
+const DOUBLE_CLICK_WAIT_MS = 400;
+
 /** Drags the active tool from one video point to another, in steps. */
 async function strokeBetween(next, from, to, steps = 4) {
   const { element } = next;
@@ -268,7 +274,8 @@ async function strokeBetween(next, from, to, steps = 4) {
   }
 
   document.dispatchEvent(mouseEventAt(element, 'mouseup', toCanvas(to)));
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // Set after the timer of the press and as long, so it always ends later.
+  await new Promise((resolve) => setTimeout(resolve, DOUBLE_CLICK_WAIT_MS));
   await animationFrames(4);
 }
 
