@@ -2476,7 +2476,8 @@ abstract class BaseVolumeViewport extends Viewport {
    * range waits for the middle slice, as before. The reset does the rest at
    * once. When the slice loads, the range, the record, the render and the event
    * follow, unless the viewport was disabled, the volume left it, or a VOI
-   * change or another reset came during the wait: the newer change wins.
+   * change or another reset came during the wait: the newer change wins. A
+   * changed inversion does not wait: it fires its own event at once.
    *
    * The VOI LUT Function and the useVOILUTSequence choice are one value for the
    * whole viewport. Thus the reset drops them only when the viewport holds one
@@ -2493,16 +2494,24 @@ abstract class BaseVolumeViewport extends Viewport {
   ): void {
     const actor = volumeActor.actor as vtkVolume;
     const voi = getDefaultVolumeVOISync(imageVolume);
+    const wasInverted = !!this.viewportProperties.invert;
 
     if (voi) {
       applyDefaultVolumeVOI(actor, voi);
     }
 
-    this._resetVolumeVOIChoices(volumeActor, volumeId);
+    const invertsByDefault = this._resetVolumeVOIChoices(volumeActor, volumeId);
+    const invertStateChanged = wasInverted !== !!this.viewportProperties.invert;
 
     if (voi) {
-      this._announceVolumeVOIReset(volumeId);
+      this._announceVolumeVOIReset(volumeId, invertStateChanged);
       return;
+    }
+
+    if (invertStateChanged) {
+      // The inversion is back already, and a newer VOI change can cancel the
+      // late event.
+      this._announceVolumeVOIReset(volumeId, invertStateChanged);
     }
 
     const change = this._countVOIChange(volumeId);
@@ -2524,6 +2533,13 @@ abstract class BaseVolumeViewport extends Viewport {
         } else {
           applyDefaultVolumeVOI(actor, lateVOI);
           this._recordVolumeVOICurves([volumeActor]);
+
+          // A late curve is a new transfer function, which is not inverted.
+          const curve = actor.getProperty().getRGBTransferFunction(0);
+
+          if (invertsByDefault && isVolumeVOICurve(curve)) {
+            invertRgbTransferFunction(curve);
+          }
         }
 
         this._announceVolumeVOIReset(volumeId);
@@ -2543,11 +2559,15 @@ abstract class BaseVolumeViewport extends Viewport {
     return count;
   }
 
-  /** The steps of a reset that do not need the default range. */
+  /**
+   * The steps of a reset that do not need the default range.
+   *
+   * @returns whether the reset inverted the transfer function by default
+   */
   private _resetVolumeVOIChoices(
     volumeActor: ActorEntry,
     volumeId: string
-  ): void {
+  ): boolean {
     const imageVolumeCount = this.getActors().filter(
       (actorEntry) => isImageActor(actorEntry) && !actorEntry.representationUID
     ).length;
@@ -2562,6 +2582,28 @@ abstract class BaseVolumeViewport extends Viewport {
     this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
 
     const defaults = this.getDefaultProperties(volumeId);
+
+    // Without a default colormap or preset, the restored transfer function is
+    // not inverted. The invert flag is one value for the whole viewport, so a
+    // fusion keeps it.
+    const restoresInvert =
+      imageVolumeCount <= 1 &&
+      isImageActor(volumeActor) &&
+      !defaults?.preset &&
+      !defaults?.colormap;
+
+    if (restoresInvert) {
+      this.viewportProperties.invert = !!defaults?.invert;
+
+      if (this.viewportProperties.invert) {
+        invertRgbTransferFunction(
+          (volumeActor.actor as ImageActor)
+            .getProperty()
+            .getRGBTransferFunction(0)
+        );
+      }
+    }
+
     const choicesKept =
       this.voiLUTFunctionSetByUser || this.useVOILUTSequence !== undefined;
     const curveInvolved =
@@ -2577,15 +2619,22 @@ abstract class BaseVolumeViewport extends Viewport {
     ) {
       this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
     }
+
+    return restoresInvert && !!defaults?.invert;
   }
 
-  private _announceVolumeVOIReset(volumeId: string): void {
+  private _announceVolumeVOIReset(
+    volumeId: string,
+    invertStateChanged = false
+  ): void {
+    const eventDetail: VoiModifiedEventDetail = {
+      ...this.getVOIModifiedEventDetail(volumeId),
+      // voiSyncCallback copies the inversion only when this is true.
+      ...(invertStateChanged && { invertStateChanged }),
+    };
+
     this.render();
-    triggerEvent(
-      this.element,
-      Events.VOI_MODIFIED,
-      this.getVOIModifiedEventDetail(volumeId)
-    );
+    triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
   }
 
   /**
