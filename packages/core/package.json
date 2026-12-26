@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/core",
-  "version": "6.0.0-beta.37",
+  "version": "6.0.0-beta.38",
   "description": "Cornerstone3D Core",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
@@ -87,18 +87,18 @@
     "prepublishOnly": "pnpm run build"
   },
   "dependencies": {
-    "@cornerstonejs/utils": "6.0.0-beta.37",
+    "@cornerstonejs/utils": "6.0.0-beta.38",
     "@kitware/vtk.js": "38.2.20",
     "comlink": "4.4.2",
     "gl-matrix": "3.4.3",
     "loglevel": "1.9.2"
   },
   "devDependencies": {
-    "@cornerstonejs/metadata": "6.0.0-beta.37"
+    "@cornerstonejs/metadata": "6.0.0-beta.38"
   },
   "peerDependencies": {
-    "@cornerstonejs/metadata": "6.0.0-beta.37",
-    "@cornerstonejs/utils": "6.0.0-beta.37"
+    "@cornerstonejs/metadata": "6.0.0-beta.38",
+    "@cornerstonejs/utils": "6.0.0-beta.38"
   },
   "contributors": [
     {
