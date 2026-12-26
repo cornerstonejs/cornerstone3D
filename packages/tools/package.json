@@ -11,12 +11,19 @@
   "directories": {
     "test": "test"
   },
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/esm/workers/computeWorker.js"
+  ],
   "exports": {
     ".": {
       "types": "./dist/esm/index.d.ts",
       "import": "./dist/esm/index.js",
       "default": "./dist/esm/index.js"
+    },
+    "./workers/compute": {
+      "types": "./dist/esm/workers/computeWorker.d.ts",
+      "import": "./dist/esm/workers/computeWorker.js",
+      "default": "./dist/esm/workers/computeWorker.js"
     },
     "./utilities": {
       "types": "./dist/esm/utilities/index.d.ts",

@@ -113,6 +113,10 @@ type AddOns = {
 };
 
 type ComputeWorkerConfig = {
+  /** Create a module worker from the application when its bundler (e.g.
+   * Angular) cannot discover a worker URL inside a dependency. The worker
+   * entry must import @cornerstonejs/tools/workers/compute. */
+  createWorker?: () => Worker;
   autoTerminateOnIdle?: {
     enabled: boolean;
     idleTimeThreshold?: number;
