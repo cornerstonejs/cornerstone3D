@@ -153,6 +153,22 @@ describe('ETDRSGridTool and LabelTool preventHandleOutsideImage', () => {
       expect(getAnnotation(second.annotationUID)).toBe(second);
     });
 
+    it('checks the handles against the target chosen for the annotation data', () => {
+      const tool = createTool(ToolClass);
+      const getTargetId = jest.fn(() => targetId);
+      tool.getTargetId = getTargetId;
+      const annotation = createAnnotation(
+        ToolClass.toolName,
+        inside,
+        `${name}-target-data`
+      );
+      addAnnotation(annotation, frameOfReferenceUID);
+
+      endEdit(tool, annotation, false);
+
+      expect(getTargetId).toHaveBeenCalledWith(viewport, annotation.data);
+    });
+
     // Guards: these pass before and after the fix.
 
     it('keeps an annotation inside the image', () => {

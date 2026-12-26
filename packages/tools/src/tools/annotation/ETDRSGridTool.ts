@@ -320,10 +320,7 @@ class ETDRSGridTool extends AnnotationTool {
     this.isDrawing = false;
 
     if (this.configuration.preventHandleOutsideImage) {
-      this.isHandleOutsideImage = this._isHandleOutsideImage(
-        viewport,
-        data.handles.points
-      );
+      this.isHandleOutsideImage = this._isHandleOutsideImage(viewport, data);
     }
 
     if (
@@ -341,14 +338,14 @@ class ETDRSGridTool extends AnnotationTool {
   };
 
   /**
-   * Returns true if one of the points is outside the image that the tool
-   * targets on the viewport.
+   * Returns true if one of the handles is outside the image that the tool
+   * targets on the viewport for this annotation data.
    */
   _isHandleOutsideImage(
     viewport: Types.IViewport,
-    points: Types.Point3[]
+    data: Annotation['data']
   ): boolean {
-    const targetId = this.getTargetId(viewport);
+    const targetId = this.getTargetId(viewport, data);
     const image = targetId && this.getTargetImageData(targetId);
     if (!image) {
       return false;
@@ -356,7 +353,7 @@ class ETDRSGridTool extends AnnotationTool {
     const { imageData, dimensions } = image;
     return !ETDRSGridTool.isInsideVolume(
       dimensions,
-      points.map((point) => imageData.worldToIndex(point))
+      data.handles.points.map((point) => imageData.worldToIndex(point))
     );
   }
 
