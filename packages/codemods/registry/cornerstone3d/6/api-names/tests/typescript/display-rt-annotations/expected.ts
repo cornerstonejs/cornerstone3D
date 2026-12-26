@@ -7,4 +7,4 @@ rt.Cornerstone3D.RTSS.generateRTSSFromAnnotations(rows, metadataProvider, DicomM
 rt.Cornerstone3D.RTSS.generateRTSSFromAnnotations(mask, rows);
 rt.Cornerstone3D.RTSS.generateRTSSFromAnnotations(getMask(), getRows(), options);
 other.Cornerstone3D.RTSS.generateRTSSFromAnnotations(mask, rows, options);
-function local(rt: any) { rt.Cornerstone3D.RTSS.generateRTSSFromAnnotations(mask, [a]); }
+function local(rt: { Cornerstone3D: { RTSS: { generateRTSSFromAnnotations(...args: unknown[]): void } } }) { rt.Cornerstone3D.RTSS.generateRTSSFromAnnotations(mask, [a]); }
