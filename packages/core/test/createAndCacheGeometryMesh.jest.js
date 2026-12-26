@@ -104,4 +104,14 @@ describe('createAndCacheGeometry with a mesh', () => {
     );
     expect(cache.getGeometryLoadObject('meshMaterial')).toBeUndefined();
   });
+
+  it('rejects an inherited property name as a mesh format', () => {
+    const options = stlOptions();
+    options.geometryData.format = 'toString';
+
+    expect(() => createAndCacheGeometry('meshMaterial', options)).toThrow(
+      /Mesh format must be one of/
+    );
+    expect(cache.getGeometryLoadObject('meshMaterial')).toBeUndefined();
+  });
 });
