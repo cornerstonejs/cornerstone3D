@@ -7,7 +7,8 @@ import addLabelToToolbar from './addLabelToToolbar';
 interface configSlider extends configElement {
   id?: string;
   title: string;
-  defaultValue: number;
+  /** Text gives a text field, a number gives a number field. */
+  defaultValue: number | string;
   container?: HTMLElement;
   onSelectedValueChange: (value: string) => void;
   updateLabelOnChange?: (value: string, label: HTMLElement) => void;
@@ -53,7 +54,7 @@ export default function addSliderToToolbar(config: configSlider): DeleteFn {
     merge: config,
     tag: 'input',
     attr: {
-      type: 'number',
+      type: typeof config.defaultValue === 'number' ? 'number' : 'text',
       name: config.title,
     },
     event: {

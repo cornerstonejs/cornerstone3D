@@ -1,118 +1,260 @@
 ---
 id: vue-angular-react-etc
-title: 'React, Vue, Angular, etc.'
-summary: Guide for integrating Cornerstone3D with popular frontend frameworks, including configuration examples for Vite and Webpack with troubleshooting tips
+title: 'React, Vue, Angular, Next.js and bundlers'
+summary: What Cornerstone3D needs from Vite, Angular, Next.js, webpack and Rspack, with its workers, WebAssembly files and add-ons, and example applications for each framework
 ---
 
-Here are some examples of how to use Cornerstone3D with React, Vue, Angular, and Vite-based frameworks.
+# React, Vue, Angular, Next.js and bundlers
 
-**Example repositories:**
+Cornerstone3D runs in any framework. Two things need your attention:
 
-- [Cornerstone3D with Vite + React](https://github.com/cornerstonejs/vite-react-cornerstone3d)
-- [Cornerstone3D with Vite + Vue](https://github.com/cornerstonejs/vue-cornerstone3d)
-- [Cornerstone3D with Angular](https://github.com/cornerstonejs/angular-cornerstone3d)
-  - [Community maintained project](https://github.com/yanqzsu/ng-cornerstone)
-- [Cornerstone3D with Next.js](https://github.com/cornerstonejs/nextjs-cornerstone3d)
+- **The bundler** has to find the workers and the WebAssembly files of the packages.
+  This page has the setting for each bundler.
+- **The component** has to open and close the viewer in the right order. See
+  [Open and Close a Viewer](../how-to-guides/open-and-close-a-viewer.md).
 
----
+| You use                                 | What you need                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------- |
+| Vite: React, Vue, Svelte, plain scripts | [One setting](#vite) for the development server. A build needs none                |
+| Next.js                                 | [A client component](#nextjs)                                                      |
+| Angular                                 | [Worker entries and copied codec files](#angular)                                  |
+| webpack 5, Rspack                       | [No special settings](#webpack-and-rspack)                                         |
+| Another bundler                         | Check its [workers](#workers) and its [codec files](#codec-wasm-location) yourself |
 
-## Setup and install
+## Examples
 
-### Prerequisites
+These repositories are small, complete applications. Their branch `beta` has
+Cornerstone3D 6.0:
 
-- **Node.js** (e.g. 18+ or 20+ depending on the template)
-- **npm** or **yarn**
+- [Next.js](https://github.com/cornerstonejs/nextjs-cornerstone3d/tree/beta): two
+  pages, one with tools and one with a brush and a 3D surface
+- [React](https://github.com/cornerstonejs/vite-react-cornerstone3d/tree/beta) with Vite,
+  for a DICOMweb series and a NIfTI file
+- [Vue](https://github.com/cornerstonejs/vue-cornerstone3d/tree/beta): one viewport
+  with tools
+- [Angular](https://github.com/cornerstonejs/angular-cornerstone3d/tree/beta): one
+  viewport with tools
 
-### Vue (Vite)
+```bash
+git clone --branch beta https://github.com/cornerstonejs/vue-cornerstone3d.git
+```
 
-1. Clone or create a Vite + Vue project and install dependencies:
+For React, start from [the component of the how-to guide](../how-to-guides/open-and-close-a-viewer.md#react).
 
-   ```bash
-   npm install
-   # or: yarn
+## Vite
+
+Take the `optimizeDeps` of
+[Set Up a Project](../tutorials/intro.md#2-configure-the-development-server), and put
+it next to the plugin of your framework:
+
+```js title="vite.config.js"
+export default defineConfig({
+  plugins: [vue()], // or react(), or svelte()
+  optimizeDeps: {
+    /* as in Set Up a Project */
+  },
+});
+```
+
+It is for the development server only. What goes wrong without a part of it:
+
+| Without                            | You see                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| `exclude` of the image loader      | `Worker failed`, and no image                                                 |
+| The decoders and `dicom-parser`    | `does not provide an export named 'default'`, and no image                    |
+| `fast-deep-equal` and `seedrandom` | The images show, but [segment statistics](#workers) fail with `Worker failed` |
+
+A production build finds all workers and WebAssembly files by itself, also those of
+the [add-ons](#add-ons). It needs no plugin and no `worker.format`.
+
+To serve the application under a sub path, use Vite's `base`, for example
+`vite build --base /viewer/`. The workers and the WebAssembly files follow it.
+
+Vite 8 needs Node.js 20.19 or later in version 20, or 22.12 or later.
+
+## Next.js
+
+Next.js 16 with the App Router needs no Cornerstone-specific bundler settings.
+Turbopack and webpack find the workers and WebAssembly files automatically.
+
+- **Client component.** Put the viewer into a component that starts with
+  `'use client'`, and call Cornerstone3D in an effect only. The packages can be
+  imported on the server, so `next build` can prerender the page. To keep them out of
+  the server, load the viewer with `next/dynamic` and `ssr: false`.
+- **Sub path.** Set `basePath`. The workers and the WebAssembly files follow it.
+
+## Angular
+
+This is for Angular 22 with `@angular/build`. Angular bundles the workers of an
+application, but not the workers inside a package. It also does not find the
+WebAssembly files of a package. So the application does both:
+
+1. **The decode worker.** Add a worker file, for example with
+   `ng generate web-worker`. It only imports the worker of the image loader, by its
+   path in `node_modules`:
+
+   ```ts title="src/app/decode-image-frame.worker.ts"
+   /// <reference lib="webworker" />
+   import '../../node_modules/@cornerstonejs/dicom-image-loader/dist/esm/decodeImageFrameWorker.js';
    ```
 
-2. **Required setup:**
-   - **Vite config:** Use `@originjs/vite-plugin-commonjs` for `dicom-parser`, set `optimizeDeps.exclude: ['@cornerstonejs/dicom-image-loader']`, `optimizeDeps.include: ['dicom-parser']`, and `worker: { format: 'es' }`. See [Vite basic setup](#basic-setup) below.
-   - **Subpath:** For running under a subpath (e.g. `/subpath/`), set `base` from `process.env.BASE_PATH` and use scripts like `dev:subpath` / `build:subpath` that set `BASE_PATH=/subpath/`. The Vue template uses `cross-env` for this.
-   - **Codec WASM:** Vite resolves the codec binaries on its own, so nothing is required here. Optionally set `init({ wasmBasePath })` to serve them from a location you choose, e.g. a CDN — see [Codec WASM location](#codec-wasm-location).
+2. **The codec files.** Copy the five files of [this table](#codec-wasm-location) with
+   the `assets` of `angular.json`. For one of them:
 
-3. **How to run:**
-   - **Dev (root):** `npm run dev` → open http://localhost:5173/
-   - **Build (root):** `npm run build` → output in `dist/`
-   - **Preview (root):** `npm run preview` → open http://localhost:4173/
-   - **Dev (subpath):** `npm run dev:subpath` → open http://localhost:5173/subpath/
-   - **Build (subpath):** `npm run build:subpath` then `npm run preview:subpath` (or use `npm run dev:subpath` to test).
-
-### Angular
-
-1. Install dependencies (this runs **postinstall** scripts that set up the build):
-
-   ```bash
-   npm install
+   ```json
+   {
+     "glob": "charlswasm_decode.wasm",
+     "input": "node_modules/@cornerstonejs/codec-charls/dist",
+     "output": "codecs"
+   }
    ```
 
-2. **Required setup:**
-   - **Postinstall / prebuild:** The project uses scripts to create Node stubs (`fs`/`path`) for the browser build and to bundle the DICOM image loader worker and copy codec WASM. These run on `npm install` and before `npm run build` (via `prebuild`). The **preview** script runs them before building so the production bundle has the worker and codecs.
-   - **Serve:** In development, `@cornerstonejs/dicom-image-loader` is excluded from prebundle so the worker loads correctly.
-   - **Codec WASM:** Required here, unlike the Vite templates — the `application` builder uses esbuild, which does not resolve the codecs' bare specifiers. Point the loader at the copied binaries with `init({ wasmBasePath })`; see [Codec WASM location](#codec-wasm-location).
-   - **Assets:** Codec `.wasm` files are copied from `node_modules` into the build via `angular.json` assets; the worker is generated into `public/cs-dicom-loader/` (and that folder is typically gitignored).
+3. **Start.** Tell the image loader about both:
 
-3. **How to run:**
-   - **Dev (root):** `npm start` or `npm run dev` → open http://localhost:4200/
-   - **Build (root):** `npm run build` → output in `dist/angular-vite-6/`
-   - **Preview (root):** `npm run preview` → builds then serves at http://localhost:4201/ (use this if the dev server doesn’t load images correctly).
-   - **Dev (subpath):** `npm run dev:subpath` → open http://localhost:4200/subpath/
-   - **Build (subpath):** `npm run build:subpath` → then run the preview script or serve `dist/angular-vite-6/browser` with the app under `/subpath/`.
-   - **Preview (subpath):** `npm run preview:subpath` → builds for subpath then serves at http://localhost:4202/.
+   ```ts
+   import { getWebWorkerManager, init as coreInit } from '@cornerstonejs/core';
+   import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 
-   For production, deploy the contents of `dist/angular-vite-6/browser` and serve it at `/` or at your subpath.
+   coreInit();
+   dicomImageLoaderInit({
+     wasmBasePath: new URL('codecs/', document.baseURI).href,
+   });
 
-### React (Vite)
-
-1. Install dependencies:
-
-   ```bash
-   npm install
-   # or: yarn
+   // Replaces the worker that the image loader has just registered
+   getWebWorkerManager().registerWorker(
+     'dicomImageLoader',
+     () =>
+       new Worker(new URL('./decode-image-frame.worker', import.meta.url), {
+         type: 'module',
+       }),
+     {
+       overwrite: true,
+       maxWorkerInstances: Math.ceil(navigator.hardwareConcurrency / 2),
+     }
+   );
    ```
 
-2. **Required setup:**
-   - **Vite config:** Same as Vue: CommonJS plugin for `dicom-parser`, exclude `@cornerstonejs/dicom-image-loader` from `optimizeDeps`, include `dicom-parser`, and `worker: { format: 'es' }`. Optionally use a Cornerstone WASM plugin or `base` for subpath.
-   - **Subpath:** Set `base: '/subpath/'` in `vite.config.ts` (or from env) for build/preview under a subpath.
-   - **Codec WASM:** Vite resolves the codec binaries on its own, so nothing is required here. Optionally set `init({ wasmBasePath })` to serve them from a location you choose, e.g. a CDN — see [Codec WASM location](#codec-wasm-location).
+4. **Segment statistics.** For `getStatistics` and other [compute tasks](#workers),
+   add a second worker entry next to the decode worker. The import starts the worker's
+   message handler.
 
-3. **How to run:**
-   - **Dev (root):** `npm run dev` → open http://localhost:5173/
-   - **Build:** `npm run build` → output in `dist/`
-   - **Preview (root):** `npm run preview` → open http://localhost:4173/
-   - **Subpath:** Set `base: '/subpath/'` in config, then build and preview (or run dev with that base) and open the app at `http://localhost:5173/subpath/` or the preview URL with `/subpath/`.
+   ```ts title="src/app/compute.worker.ts"
+   /// <reference lib="webworker" />
+   import '@cornerstonejs/tools/workers/compute';
+   ```
 
-**Quick reference:**
+   Pass its factory to your first call to the tools' `init`. Put the call in
+   the file next to the worker entry so Angular can resolve the URL.
 
-| Framework    | Install       | Dev (root)    | Build           | Preview / prod-like                    |
-| ------------ | ------------- | ------------- | --------------- | -------------------------------------- |
-| Vue (Vite)   | `npm install` | `npm run dev` | `npm run build` | `npm run preview`                      |
-| Angular      | `npm install` | `npm start`   | `npm run build` | `npm run preview` (builds then serves) |
-| React (Vite) | `npm install` | `npm run dev` | `npm run build` | `npm run preview`                      |
+   ```ts title="src/app/init-cornerstone.ts"
+   import { init as toolsInit } from '@cornerstonejs/tools';
 
-For subpath, use the `dev:subpath` / `build:subpath` / `preview:subpath` scripts where available (Vue, Angular) or set `base` in Vite config (React/Vue).
+   toolsInit({
+     computeWorker: {
+       createWorker: () =>
+         new Worker(new URL('./compute.worker', import.meta.url), {
+           type: 'module',
+         }),
+     },
+   });
+   ```
 
----
+   The worker starts on the first request. The tools can call the factory again
+   after the worker has been idle.
+
+5. **Lazy loading.** Load the page with the viewport lazily, with `loadComponent` in
+   its route. Cornerstone3D is larger than the budget that Angular sets for the first
+   bundle of a new application, and the production build stops at that budget.
+
+If you use an add-on, check its [worker](#workers) too.
+
+In an application with zone.js, call Cornerstone3D outside the zone. Otherwise each
+move of the mouse and each image that arrives starts a change detection.
+
+## webpack and Rspack
+
+Webpack 5 and Rspack find the worker entries and WebAssembly files of the
+image loader, tools and [add-ons](#add-ons) automatically. You can remove
+`resolve.fallback` entries for `fs` and `path` added solely for the image decoders.
+
+## Add-ons
+
+These packages need no setting of their own in Vite, Next.js, webpack and Rspack. For
+Angular, see [workers](#workers).
+
+### PolySeg
+
+PolySeg converts a segmentation between a labelmap, contours and a surface:
+
+```bash
+npm install @cornerstonejs/polymorphic-segmentation@beta
+```
+
+```js
+import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
+import { init } from '@cornerstonejs/tools';
+
+init({ addons: { polySeg } });
+```
+
+A viewport that asks for a representation that the segmentation does not have now gets
+it. The worker loads the WebAssembly file at the first conversion. If the browser
+cannot run WebAssembly SIMD, PolySeg uses the same algorithm without it.
+
+### Labelmap interpolation
+
+This package fills the gap between two drawn slices of a segment. See
+[its README](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/labelmap-interpolation#readme).
+
+```bash
+npm install @cornerstonejs/labelmap-interpolation@beta
+```
+
+At the first call it downloads its ITK files from a public CDN. To serve them yourself,
+copy the folder `dist/pipelines` of `@itk-wasm/morphological-contour-interpolation` to
+your public files, and pass its absolute URL as `configuration.pipelinesBaseUrl` to
+`interpolate`.
+
+## Workers
+
+Cornerstone3D has four workers. Each has a name in the
+[worker manager](../concepts/cornerstone-core/web-worker.md):
+
+| Name               | Does                                                                                      | File                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `dicomImageLoader` | Decodes images                                                                            | `@cornerstonejs/dicom-image-loader/dist/esm/decodeImageFrameWorker.js`          |
+| `compute`          | Segment statistics, the largest diameter of a segment, metabolic statistics, contour sets | `@cornerstonejs/tools/workers/compute`                                          |
+| `polySeg`          | Conversions of [PolySeg](#polyseg)                                                        | `@cornerstonejs/polymorphic-segmentation/dist/esm/workers/polySegConverters.js` |
+| `interpolation`    | [Labelmap interpolation](#labelmap-interpolation)                                         | `@cornerstonejs/labelmap-interpolation/dist/esm/workers/interpolationWorker.js` |
+
+A build can succeed without one of them. The first task then fails with `Worker failed`,
+and the network panel shows a 404 for the file. Without `compute`, for example, the images
+and the brush work, but `getStatistics` rejects.
+
+For the decode and compute workers, follow the [Angular example](#angular)
+if your bundler needs an entry point in the application. With a bundler
+that resolves package workers, keep the default factories.
+
+For an add-on whose worker is missing, import its worker file from an application
+worker and register that worker under the name in the table with
+`getWebWorkerManager().registerWorker` before the first task.
+
+The worker of PolySeg looks for its WebAssembly file at `generated/ICRPolySeg.wasm` next
+to itself. If your bundler does not put it there, copy it from
+`@cornerstonejs/polyseg-wasm/dist/esm/generated`.
 
 ## Codec WASM location
 
-Each decoder locates its WASM binary with a bare `@cornerstonejs/codec-...` specifier inside `new URL(..., import.meta.url)`. Whether that needs any setup from you depends on the bundler:
+The image loader has five decoders that need a WebAssembly file each. Whether you have
+to do something for them depends on the bundler:
 
-| Bundler               | Behavior                                                                                                       |
-| --------------------- | -------------------------------------------------------------------------------------------------------------- |
-| webpack 5             | Resolves the specifier through the package `exports` map and emits the binary as an asset. Nothing to do.      |
-| Vite / Rollup (build) | Same: resolves and emits the binary (or inlines it, when under the asset inline limit). Nothing to do.         |
-| esbuild               | Does **not** resolve it. `new URL(...)` is treated as ordinary code, so the bare specifier survives the build. |
+| Bundler                     | The files of the decoders                                     |
+| --------------------------- | ------------------------------------------------------------- |
+| Vite, webpack 5, Rspack     | Found and copied into the build. Nothing to do                |
+| Turbopack (Next.js)         | Found and copied into the build. Nothing to do                |
+| esbuild, and so **Angular** | Not found. Copy them, and pass their folder as `wasmBasePath` |
 
-Angular's `application` builder is esbuild-based, so Angular applications are the common case that needs configuration. In Vite, keep `@cornerstonejs/dicom-image-loader` out of dev-time dependency optimization (the `optimizeDeps.exclude` above), because prebundling runs esbuild — that is the same limitation seen from the dev server.
-
-When the specifier is not resolved, the request goes to a path that does not exist — usually answered by the SPA fallback, which surfaces as:
+When a file is not found, many servers answer with the page of the application. The console then shows:
 
 ```
 CompileError: WebAssembly.instantiate(): expected magic word 00 61 73 6d, found 3c 21 64 6f
@@ -120,7 +262,7 @@ CompileError: WebAssembly.instantiate(): expected magic word 00 61 73 6d, found 
 
 (`3c 21 64 6f` is `<!do` — the decoder received `index.html` instead of a binary.)
 
-Serve the binaries yourself and point the loader at them with `wasmBasePath`:
+To serve the files yourself, name their folder with `wasmBasePath`:
 
 ```js
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
@@ -130,9 +272,9 @@ dicomImageLoaderInit({
 });
 ```
 
-Reach for this when your bundler does not resolve the specifiers (esbuild, so Angular), or when you want the binaries served from a location you control — a CDN, or a path that suits a subpath deployment — regardless of bundler.
+Do this when your bundler does not find the files, or when you want to serve them from a place of your own, such as a CDN.
 
-That is a single root for every codec — there is no per-codec option. The directory must contain the four binaries under their published names, copied at build time out of the `dist` directory of each codec package:
+There is one folder for all codecs. The directory must contain these binaries under their published names, without subfolders. Copy them at build time out of the `dist` directory of each codec package. If one is missing, only the images of its codec fail:
 
 | File                           | Copy from                                 |
 | ------------------------------ | ----------------------------------------- |
@@ -140,6 +282,7 @@ That is a single root for every codec — there is no per-codec option. The dire
 | `libjpegturbowasm_decode.wasm` | `@cornerstonejs/codec-libjpeg-turbo-8bit` |
 | `openjpegwasm_decode.wasm`     | `@cornerstonejs/codec-openjpeg`           |
 | `openjphjs.wasm`               | `@cornerstonejs/codec-openjph`            |
+| `jpegxlwasm_decode.wasm`       | `@cornerstonejs/codec-libjxl`             |
 
 For a **subpath** deployment, include the base path. Deriving it from the document keeps one build working at any mount point:
 
@@ -155,233 +298,13 @@ The path is system-wide rather than loader-specific, so it is also where `@corne
 
 A **subpath** deployment therefore has to declare one of the two. `onnxruntime-web@1.17` exports only its JavaScript entry points, so its binaries cannot be located relative to the module that loads them the way the codecs' can — there is no base to derive and nothing to fall back to. Set `wasmBasePath`, or set `PUBLIC_URL` to where the application is mounted. Either way the location stops depending on the route the user happens to be on.
 
----
+## Core's WebAssembly module and a Content-Security-Policy
 
-## Vite
+Core contains a 3.4 KB WebAssembly SIMD module that speeds up slice sampling on the CPU, which the default plane path uses. It is embedded in the JavaScript, so there is no file to copy and `wasmBasePath` plays no part. Under a Content-Security-Policy, add `'wasm-unsafe-eval'` to `script-src`; it allows WebAssembly only, not JavaScript `eval`. Without it, or in a browser without WebAssembly SIMD (Safari before 16.4), the same pictures come from the JavaScript path, which can be slower, and the browser records one CSP violation. The module reserves 640 KiB of memory on first use.
 
-### Basic Setup
+## The Node modules `fs` and `path`
 
-The following is an example of a Vite configuration for a vite-based project that works with cornerstone3D.
-
-```javascript
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import { viteCommonjs } from '@originjs/vite-plugin-commonjs';
-
-export default defineConfig({
-  plugins: [
-    react(),
-    // for dicom-parser
-    viteCommonjs(),
-  ],
-  // seems like only required in dev mode
-  optimizeDeps: {
-    exclude: ['@cornerstonejs/dicom-image-loader'],
-    include: ['dicom-parser'],
-  },
-  worker: {
-    format: 'es',
-  },
-});
-```
-
-:::note
-This configuration is for basic usage of cornerstone3D tools, no polySeg and no labelmap interpolation
-:::
-
-### Advanced Setup
-
-#### PolySeg
-
-If you need to use polyseg to convert between segmentation representations, you can add the following as a dependency and initialize the cornerstoneTools with the following configuration:
-
-```bash
-yarn add @cornerstonejs/polymorphic-segmentation
-```
-
-```js
-import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
-import { init } from '@cornerstonejs/tools';
-
-initialize({
-  addons: {
-    polySeg,
-  },
-});
-```
-
-Next, you'll need to edit the Vite configuration to include the following. Keep in mind that we're including the WASM files in the build and excluding them from dependency optimization. There is an ongoing issue in vite with `import.meta.url` ([check their GitHub issue](https://github.com/vitejs/vite/issues/8427)), which force us to exclude the wasm files from optimization of dependencies.
-
-```js
-export default defineConfig({
-  assetsInclude: ['**/*.wasm'],
-  plugins: [
-    react(),
-    // for dicom-parser
-    viteCommonjs(),
-  ],
-  // seems like only required in dev mode
-  optimizeDeps: {
-    exclude: [
-      '@cornerstonejs/dicom-image-loader',
-      '@cornerstonejs/polymorphic-segmentation',
-    ],
-    include: ['dicom-parser'],
-  },
-  worker: {
-    format: 'es',
-  },
-});
-```
-
-#### Labelmap Interpolation
-
-you need to add the following to your vite config:
-
-```bash
-yarn add @cornerstonejs/labelmap-interpolation
-```
-
-and then you need to edit the vite config to include the following:
-
-```js
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import { viteCommonjs } from '@originjs/vite-plugin-commonjs';
-
-export default defineConfig({
-  assetsInclude: ['**/*.wasm'],
-  plugins: [
-    react(),
-    // for dicom-parser
-    viteCommonjs(),
-  ],
-  // seems like only required in dev mode
-  optimizeDeps: {
-    exclude: [
-      '@cornerstonejs/dicom-image-loader',
-      '@cornerstonejs/polymorphic-segmentation',
-      '@cornerstonejs/labelmap-interpolation',
-    ],
-    include: ['dicom-parser'],
-  },
-  worker: {
-    format: 'es',
-  },
-});
-```
-
-## Webpack
-
-### Basic Setup
-
-It should work out of the box with no configuration, so the following `nextjs.config.js` is the only thing you need to add.
-
-```js
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  webpack: (config) => {
-    // resolve fs for one of the dependencies
-    config.resolve.fallback = {
-      fs: false,
-    };
-
-    return config;
-  },
-};
-
-export default nextConfig;
-```
-
-### Advanced Setup (PolySeg & Labelmap Interpolation)
-
-You might need to add
-
-```js
-
-```
-
-## Troubleshooting
-
-### 1. Rollup Options
-
-By default, we don't include the `@icr/polyseg-wasm`, `itk-wasm`, and `@itk-wasm/morphological-contour-interpolation` libraries in our bundle to keep the size pretty small.
-Rollup **might** complain about these libraries, so you can add the following to the rollupOptions:
-
-```js
-worker: {
-    format: "es",
-    rollupOptions: {
-      external: ["@icr/polyseg-wasm"],
-    },
-  },
-```
-
-### 2. Path Resolution Issues with @cornerstonejs/core
-
-If you encounter the error "No known conditions for "./types" specifier in "@cornerstonejs/core" package" during build (while development works fine), add the following alias to your Vite configuration:
-
-```javascript
-resolve: {
-  alias: {
-    '@': fileURLToPath(new URL('./src', import.meta.url)),
-    '@root': fileURLToPath(new URL('./', import.meta.url)),
-    "@cornerstonejs/core": fileURLToPath(new URL('node_modules/@cornerstonejs/core/dist/esm', import.meta.url)),
-  },
-},
-```
-
-### 3. Tool Name Minification Issues
-
-If you experience issues with tool names being minified (e.g., LengthTool being registered as "FE"), you can prevent minification by adding:
-
-```javascript
-build: {
-  minify: false,
-}
-```
-
-:::note
-These solutions have been tested primarily on macOS but may also apply to other operating systems. If you're using Vuetify or other Vue frameworks, these configurations might need to be adjusted based on your specific setup.
-:::
-
-### 4. Webpack
-
-For webpack, simply install the cornerstone3D library and import it into your project.
-
-If you previously used
-
-`noParse: [/(codec)/],`
-
-to avoid parsing codecs in your webpack module, remove that line. The cornerstone3D library now includes the codecs as an ES module.
-
-Also since we are using wasm, you will need to add the following to your webpack configuration in the `module.rules` section:
-
-```javascript
-{
-  test: /\.wasm/,
-  type: 'asset/resource',
-},
-```
-
-### 5. Svelte + Vite
-
-Similar to the configuration above, use the CommonJS plugin converting commonjs to esm. Otherwise, it will be pending at `await viewport.setStack(stack);`, the image will not be rendered.
-
-```javascript
-import { defineConfig } from 'vite';
-import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { viteCommonjs } from '@originjs/vite-plugin-commonjs';
-
-export default defineConfig({
-  plugins: [svelte(), viteCommonjs()],
-  optimizeDeps: {
-    exclude: ['@cornerstonejs/dicom-image-loader'],
-    include: ['dicom-parser'],
-  },
-});
-```
-
-:::note Tip
-If you are using `sveltekit`, and config like `plugins: [ sveltekit(), viteCommonjs() ]`, `viteCommonjs()` may not work.
-Try replace `sveltekit` with `vite-plugin-svelte` and it will work.
+The decoders mark these modules as unavailable in browser bundles. When
+upgrading an application, remove any aliases or empty packages added only
+for the decoders. If the build still reports a missing Node module, check
+the lockfile for overrides that pin an older decoder.

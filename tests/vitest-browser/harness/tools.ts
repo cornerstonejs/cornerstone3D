@@ -2,7 +2,7 @@
 //
 // Factors the proven patterns from tests/vitest-browser/toolMeasurements.browser.test.ts
 // (do not modify that file) into reusable primitives: tool-group bootstrap on
-// top of the GenericViewport harness (./createPlanarViewport), and synthetic
+// top of the BaseViewport harness (./createPlanarViewport), and synthetic
 // pointer-event dispatch that mirrors the real DOM event flow @cornerstonejs/tools
 // depends on (see packages/tools/src/eventListeners/mouse/mouseDownListener.ts).
 //
@@ -17,6 +17,7 @@
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { utilities } from '@cornerstonejs/core';
+import { createWheelEvent } from '../../../utils/test/testUtilsMouseEvents';
 import {
   createPlanarViewport,
   type CreatePlanarViewportOptions,
@@ -48,7 +49,7 @@ export interface SetupToolsOptions {
 
 export interface ToolsContext extends PlanarViewportContext {
   /** The IToolGroup returned by ToolGroupManager.createToolGroup. */
-  toolGroup: unknown;
+  toolGroup: ReturnType<typeof ToolGroupManager.createToolGroup>;
   toolGroupId: string;
   /** Idempotent: safe to call more than once. */
   cleanup(): void;
@@ -186,7 +187,7 @@ function clientPointFromCanvasPoint(
   return [canvasPoint[0] + rect.left, canvasPoint[1] + rect.top];
 }
 
-function dispatchMouseDownOnElement(
+export function dispatchMouseDownOnElement(
   element: HTMLElement,
   canvasPoint: [number, number],
   buttons: number
@@ -204,7 +205,7 @@ function dispatchMouseDownOnElement(
   );
 }
 
-function dispatchMouseMoveOnDocument(
+export function dispatchMouseMoveOnDocument(
   element: HTMLElement,
   canvasPoint: [number, number],
   buttons: number
@@ -222,7 +223,7 @@ function dispatchMouseMoveOnDocument(
   );
 }
 
-function dispatchMouseUpOnDocument(
+export function dispatchMouseUpOnDocument(
   element: HTMLElement,
   canvasPoint: [number, number]
 ): void {
@@ -377,16 +378,15 @@ export function mouseWheel(
   const point = roundCanvasPoint(canvasPoint);
   const [clientX, clientY] = clientPointFromCanvasPoint(element, point);
 
-  element.dispatchEvent(
-    new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      deltaY,
-      clientX,
-      clientY,
-    })
-  );
+  const event = createWheelEvent({
+    bubbles: true,
+    cancelable: true,
+    view: window,
+    deltaY,
+    clientX,
+    clientY,
+  });
+  element.dispatchEvent(event);
 }
 
 /**

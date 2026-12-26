@@ -1,58 +1,44 @@
+import { utilities } from '@cornerstonejs/core';
 import type { InitializedOperationData } from '../BrushStrategy';
-import { triggerSegmentationDataModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import IslandRemoval from '../../../../utilities/segmentation/islandRemoval';
 
 /**
- * Removes external islands and fills internal islands.
- * External islands are areas of preview which are not connected via fill or
- * preview colours to the clicked/dragged over points.
- * Internal islands are areas of non-preview which are entirely surrounded by
- * colours connected to the clicked/dragged over points.
+ * Cleans the stroke up before it is stored or shown as a proposal.
+ * External islands are areas of the stroke that no path of the segment connects
+ * with the clicked/dragged over points. They leave the stroke, so whatever was
+ * there before stays there. Internal islands are areas without a segment that
+ * are entirely surrounded by voxels connected to those points. They are filled.
  */
 export default {
   [StrategyCallbacks.OnInteractionEnd]: (
     operationData: InitializedOperationData
   ) => {
-    const {
-      previewSegmentIndex,
-      segmentIndex,
-      labelValue,
-      viewport,
-      segmentationVoxelManager,
-      activeStrategy,
-      memo,
-    } = operationData;
-
+    const { segmentIndex, labelValue, viewport, activeStrategy, draft } =
+      operationData;
     if (
       activeStrategy !== 'THRESHOLD_INSIDE_SPHERE_WITH_ISLAND_REMOVAL' ||
-      segmentIndex === null
-    ) {
+      segmentIndex === null ||
+      !draft
+    )
       return;
-    }
 
+    const label = labelValue ?? segmentIndex;
+    const { view, memo } = draft;
+    const stroke = new utilities.VoxelManager<number>(view.dimensions, {
+      _get: memo.voxelManager.getAtIndex,
+      // Never erase what was stored before, and never fill another segment.
+      _set: (index, value) =>
+        value === label
+          ? draft.isEmpty(index) && view.setAtIndex(index, label) !== false
+          : draft.putBack(index),
+    });
+    stroke.sourceVoxelManager = view;
     const islandRemoval = new IslandRemoval();
-    const voxelManager = memo?.voxelManager || segmentationVoxelManager;
-    if (
-      !islandRemoval.initialize(viewport, voxelManager, {
-        previewSegmentIndex,
-        segmentIndex: labelValue ?? segmentIndex,
-      })
-    ) {
+    if (!islandRemoval.initialize(viewport, stroke, { segmentIndex: label }))
       return;
-    }
     islandRemoval.floodFillSegmentIsland();
     islandRemoval.removeExternalIslands();
     islandRemoval.removeInternalIslands();
-    const arrayOfSlices = voxelManager.getArrayOfModifiedSlices();
-    if (!arrayOfSlices) {
-      return;
-    }
-
-    triggerSegmentationDataModified(
-      operationData.segmentationId,
-      arrayOfSlices,
-      previewSegmentIndex
-    );
   },
 };

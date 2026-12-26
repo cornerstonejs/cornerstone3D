@@ -1,20 +1,47 @@
-import type { Types } from '@cornerstonejs/core';
-
-import { triggerSegmentationDataModified } from '../../../stateManagement/segmentation/triggerSegmentationEvents';
-import compositions from './compositions';
-import { getStrategyData } from './utils/getStrategyData';
-import { StrategyCallbacks } from '../../../enums';
-import type { LabelmapToolOperationDataAny } from '../../../types/LabelmapToolOperationData';
-import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import type { LabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
-import { memoAsStep } from '../../../utilities/segmentation/createLabelmapMemo';
+import { draftFor } from '../../../display/draft';
+import type { LabelmapDraft } from '../../../display/draft';
+import { check } from '../../../display/evaluation';
+import { editEntry, rejectChange } from '../../../stateManagement/records';
 import {
-  eraseCrossLayerOverwrites,
-  prepareOverlapOperationData,
-} from './utils/labelmapOverlap';
-import type { LabelmapEditTransaction } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
-import { shouldUseLazyLabelmapEditing } from '../utils/shouldUseLazyLabelmapEditing';
+  bindingForEdit,
+  resolveLabelmapForSegment,
+} from '../../../stateManagement/segmentation/labelmapModel';
+import { intersectedFrames } from '../../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
+import type { Segmentation } from '../../../types/SegmentationStateTypes';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
+import { Enums as CoreEnums } from '@cornerstonejs/core';
+
+import compositions from './compositions';
+import { getStrategyData, type StrategyData } from './utils/getStrategyData';
+import { StrategyCallbacks } from '../../../enums';
+import type {
+  LabelmapToolOperationDataAny,
+  LabelmapToolOperationDataStack,
+} from '../../../types/LabelmapToolOperationData';
+import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import { forFrame } from '../../../internal/frameStroke';
+import { policyOf } from '../../../internal/strokePolicy';
+import { resolveOverwritePolicy } from '../../../utilities/segmentation/overwritePolicy';
 import type { BrushVoxelSlabFill } from './utils/brushVoxelSlab';
+
+function otherBrushFrames(data: InitializedOperationData) {
+  const { imageId, brushVoxelSlabFill, viewport, strokePointsWorld } = data;
+  if (
+    !imageId ||
+    brushVoxelSlabFill?.depthCoverage !== 'overlapping' ||
+    viewport.type === CoreEnums.ViewportType.VIDEO
+  )
+    return [];
+  const mask = getSegmentation(data.segmentationId);
+  if (!mask) return [];
+  return intersectedFrames(
+    resolveLabelmapForSegment(mask, data.segmentIndex),
+    imageId,
+    strokePointsWorld?.length ? strokePointsWorld : [data.centerWorld],
+    brushVoxelSlabFill.thicknessWorld / 2
+  );
+}
 
 export type InitializedOperationData = LabelmapToolOperationDataAny & {
   // Allow initialization that is operation specific by keying on the name
@@ -23,13 +50,14 @@ export type InitializedOperationData = LabelmapToolOperationDataAny & {
   centerSegmentIndexInfo: {
     segmentIndex: number;
     hasSegmentIndex: boolean;
-    hasPreviewIndex: boolean;
-    changedIndices: number[];
   };
   // Additional data for performing the strategy
   enabledElement: Types.IEnabledElement;
   centerIJK?: Types.Point3;
   centerWorld: Types.Point3;
+  /** Moves a point of the pane onto the slice of voxels that the pane shows. A
+   * flat shape changes that slice, also when the plane lies between two. */
+  toShownSlice?: (point: Types.Point3) => Types.Point3;
   isInObject: (point: Types.Point3) => boolean;
   isInObjectBoundsIJK: Types.BoundsIJK;
   /**
@@ -39,14 +67,15 @@ export type InitializedOperationData = LabelmapToolOperationDataAny & {
    */
   brushVoxelSlabFill?: BrushVoxelSlabFill;
   viewport: Types.IViewport;
-  imageVoxelManager:
+  imageData?: vtkImageData;
+  imageVoxelManager?:
     | Types.IVoxelManager<number>
     | Types.IVoxelManager<Types.RGB>;
+  /** The stroke over the stored voxels while an operation edits. A write adds
+   * a mark to the stroke, and never changes a stored voxel. */
   segmentationVoxelManager: Types.IVoxelManager<number>;
   segmentationImageData: vtkImageData;
-  // The index to use for the preview segment.  Currently always undefined or 255
-  // but define it here for future expansion of LUT tables
-  previewSegmentIndex?: number;
+  draft?: LabelmapDraft;
   previewColor?: [number, number, number, number];
   brushStrategy: BrushStrategy;
   activeStrategy: string;
@@ -70,18 +99,18 @@ export type InitializedOperationData = LabelmapToolOperationDataAny & {
     segmentationId: string;
     segmentIndex: number;
     segmentColor: [number, number, number, number];
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     centerCanvas?: Array<number>;
     viewport: Types.IViewport;
   };
-  memo?: LabelmapMemo;
+  /** Writes into the same stroke. Its voxel manager gives the value that a mark
+   * replaced, and takes the mark back on null. */
+  memo?: LabelmapDraft['memo'];
   modified?: boolean;
   previewOnHover?: boolean;
   labelValue?: number;
   labelmapId?: string;
-  overwriteSegmentIndices?: number[];
   imageId?: string;
-  labelmapEditTransaction?: LabelmapEditTransaction;
 };
 
 export type StrategyFunction = (
@@ -89,8 +118,18 @@ export type StrategyFunction = (
   ...args
 ) => unknown;
 
+/** These two stack hooks prepare the voxel managers before initialization. */
+export type VolumePreparation = {
+  viewport?: PlanarViewport;
+  operationData: LabelmapToolOperationDataStack & Partial<StrategyData>;
+};
+
 export type CompositionInstance = {
-  [callback in StrategyCallbacks]?: StrategyFunction;
+  [callback in StrategyCallbacks]?: callback extends
+    | StrategyCallbacks.EnsureSegmentationVolumeFor3DManipulation
+    | StrategyCallbacks.EnsureImageVolumeFor3DManipulation
+    ? (data: VolumePreparation) => void
+    : StrategyFunction;
 };
 
 export type CompositionFunction = () => CompositionInstance;
@@ -123,6 +162,10 @@ export type Composition = CompositionFunction | CompositionInstance;
  */
 
 export default class BrushStrategy {
+  public ensureSegmentationVolumeFor3DManipulation?: (
+    data: VolumePreparation
+  ) => void;
+  public ensureImageVolumeFor3DManipulation?: (data: VolumePreparation) => void;
   /**
    * Provide some default initializers for various situations, mostly for
    * external use to allow defining new brushes
@@ -247,103 +290,45 @@ export default class BrushStrategy {
   }
 
   /**
-   * Performs a fill of the given region.
-   * Returns the preview data if the fill performs a preview, and otherwise
-   * returns null.
+   * Adds the given region to the stroke in progress and returns its data. The
+   * marks are drawn over the stored voxels and change none of them. A tool that
+   * keeps its stroke open stores it on release, or hands it to the user as a
+   * proposal. Any other caller gets the region stored right away, in one step.
    */
   public fill = (
     enabledElement: Types.IEnabledElement,
     operationData: LabelmapToolOperationDataAny
   ) => {
-    const initializedData = this.initialize(
+    const data = this.initialize(
       enabledElement,
       operationData,
       StrategyCallbacks.Fill
     );
+    if (!data?.draft) return;
 
-    if (!initializedData) {
-      return;
-    }
-
-    const isLazyLabelmapEditing = shouldUseLazyLabelmapEditing(
-      initializedData.viewport
-    );
-    const shouldPrepareOverlap =
-      !isLazyLabelmapEditing || !initializedData.previewOnHover;
-    const originalSegmentationVoxelManager =
-      initializedData.segmentationVoxelManager;
-    const originalSegmentationImageData = initializedData.segmentationImageData;
-
-    if (shouldPrepareOverlap) {
-      prepareOverlapOperationData(initializedData);
-    }
-
-    if (
-      initializedData.memo?.segmentationVoxelManager !==
-      initializedData.segmentationVoxelManager
-    ) {
-      // Mid-stroke voxel-manager swap (the segment moved to a private layer):
-      // commit the earlier same-stroke writes and ride them on the new memo so
-      // the whole stroke stays one undo/redo unit.
-      const previousMemo = initializedData.memo;
-      initializedData.memo = initializedData.createMemo(
-        initializedData.segmentationId,
-        initializedData.segmentationVoxelManager
-      );
-      if (
-        previousMemo &&
-        previousMemo !== initializedData.memo &&
-        previousMemo.commitMemo?.()
-      ) {
-        (initializedData.memo.priorSteps ||= []).push(memoAsStep(previousMemo));
+    const strokes = [data.draft];
+    try {
+      this._fill.forEach((func) => func(data));
+      for (const reference of otherBrushFrames(data)) {
+        const frame = this.initialize(
+          enabledElement,
+          forFrame(operationData, reference),
+          StrategyCallbacks.Fill
+        );
+        if (!frame?.draft) continue;
+        strokes.push(frame.draft);
+        this._fill.forEach((func) => func(frame));
       }
+    } catch (error) {
+      for (const stroke of strokes) stroke.cancelGesture();
+      throw error;
     }
-
-    // Record the segment move (layer registration + bulk voxel move + binding
-    // change) on the stroke's memo, so undo removes the private layer and
-    // returns the segment to its previous layer, and redo replays the move.
-    // The raw step doesn't fire events itself (keeps the labelmap model free
-    // of the event-layer import), so wrap it with the data-modified trigger.
-    const moveStep = initializedData.labelmapEditTransaction?.moveStep;
-    if (moveStep && initializedData.memo) {
-      const { segmentationId } = initializedData;
-      (initializedData.memo.priorSteps ||= []).push({
-        undo: () => {
-          moveStep.undo();
-          triggerSegmentationDataModified(segmentationId);
-        },
-        redo: () => {
-          moveStep.redo();
-          triggerSegmentationDataModified(segmentationId);
-        },
-      });
-    }
-
-    if (
-      initializedData.segmentationVoxelManager !==
-        originalSegmentationVoxelManager ||
-      initializedData.segmentationImageData !== originalSegmentationImageData
-    ) {
-      this._initialize.forEach((func) => func(initializedData));
-    }
-
-    this._fill.forEach((func) => func(initializedData));
-
-    const { segmentationVoxelManager, segmentIndex } = initializedData;
-    const crossLayerModifiedSlices = eraseCrossLayerOverwrites(initializedData);
-    const modifiedSlices = new Set<number>([
-      ...(segmentationVoxelManager.getArrayOfModifiedSlices() ?? []),
-      ...crossLayerModifiedSlices,
-    ]);
-
-    triggerSegmentationDataModified(
-      initializedData.segmentationId,
-      Array.from(modifiedSlices),
-      segmentIndex
-    );
-
-    // Use the original initialized data set to preserve preview info
-    return initializedData;
+    // A sphere can miss the image on display and still reach the next one.
+    data.draft = strokes.find((stroke) => stroke.active) ?? data.draft;
+    data.modified = data.draft.changes.size > 0;
+    if (data.draft.options.direct && !operationData.keepsStrokeOpen)
+      data.modified = data.draft.accept();
+    return data;
   };
 
   protected initialize(
@@ -353,11 +338,14 @@ export default class BrushStrategy {
   ): InitializedOperationData {
     const { viewport } = enabledElement;
 
-    const data = getStrategyData({ operationData, viewport, strategy: this });
+    const data = getStrategyData({
+      operationData,
+      viewport,
+      strategy: this,
+    });
 
     if (
       !data ||
-      !data.imageVoxelManager ||
       !data.segmentationVoxelManager ||
       !data.segmentationImageData
     ) {
@@ -370,29 +358,76 @@ export default class BrushStrategy {
       segmentationImageData,
     } = data;
 
-    const memo = operationData.createMemo(
-      operationData.segmentationId,
-      segmentationVoxelManager
-    );
+    const { segmentationId, segmentIndex } = operationData;
+    const target = { segmentationId, segmentIndex };
+    const entry = segmentationId && segmentIndex > 0 && editEntry(target);
+    const editing =
+      operationName !== StrategyCallbacks.GetStatistics &&
+      operationName !== StrategyCallbacks.RejectPreview &&
+      operationName !== StrategyCallbacks.AcceptPreview;
+    if (editing) {
+      const result = check(viewport, 'paint', entry ? target : undefined);
+      if ('reason' in result) {
+        if (!operationData.previewOnHover)
+          rejectChange(result.reason, entry ? target : undefined, viewport);
+        return null;
+      }
+    }
+    const binding =
+      entry &&
+      bindingForEdit(entry.parent.data() as Segmentation, segmentIndex);
+    if (editing && entry && !binding) {
+      // Every label is in use. A press adds a layer, and a hover never does.
+      if (!operationData.previewOnHover)
+        rejectChange('representation', target, viewport);
+      return null;
+    }
+    const draft = editing
+      ? draftFor({
+          viewport,
+          target,
+          pixels: segmentationVoxelManager,
+          imageId: data.imageId,
+          volumeId: data.volumeId,
+          color: operationData.previewColor,
+          hover: operationData.previewOnHover,
+          direct:
+            !operationData.previewEnabled &&
+            operationName !== StrategyCallbacks.AddPreview,
+          // A request for a preview begins here. Its result can come later.
+          policy:
+            entry && operationName === StrategyCallbacks.AddPreview
+              ? resolveOverwritePolicy(entry.parent, viewport)
+              : policyOf(operationData),
+        })
+      : undefined;
 
     // @ts-expect-error
     const initializedData: InitializedOperationData = {
       operationName,
       ...operationData,
+      imageId: data.imageId,
+      volumeId: data.volumeId,
       segmentIndex: operationData.segmentIndex,
       enabledElement,
       imageVoxelManager,
-      segmentationVoxelManager,
+      imageData: data.imageData,
+      segmentationVoxelManager: draft?.view ?? segmentationVoxelManager,
+      draft,
+      labelValue: binding?.labelValue ?? operationData.labelValue,
+      labelmapId: binding?.labelmapId ?? operationData.labelmapId,
       segmentationImageData,
+      toShownSlice: data.toShownSlice,
       viewport,
       centerWorld: null,
       isInObject: null,
       isInObjectBoundsIJK: null,
       brushStrategy: this,
-      memo,
+      memo: draft?.memo,
     };
 
     this._initialize.forEach((func) => func(initializedData));
+    if (draft) draft.everySegment = initializedData.segmentIndex === 0;
     return initializedData;
   }
 
@@ -405,13 +440,6 @@ export default class BrushStrategy {
     enabledElement: Types.IEnabledElement,
     operationData: LabelmapToolOperationDataAny
   ) => {
-    // const { preview } = operationData;
-    // Need to skip the init down if it has already occurred in teh preview
-    // That prevents resetting values which were used to determine the preview
-    // if (preview?.isPreviewFromHover) {
-    //   preview.isPreviewFromHover = false;
-    //   return;
-    // }
     const initializedData = this.initialize(enabledElement, operationData);
     if (!initializedData) {
       // Happens if there isn't a labelmap to apply to
@@ -524,6 +552,7 @@ function addListMethod(name: string, createInitialized?: string) {
             operationData,
             name
           );
+          if (!initializedData) return;
           let returnValue;
           brushStrategy[listName].forEach((func) => {
             const value = func.call(brushStrategy, initializedData, ...args);

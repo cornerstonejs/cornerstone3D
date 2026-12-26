@@ -7,9 +7,11 @@ import { Enums as csCoreEnums, type Types } from '@cornerstonejs/core';
 import { logging } from '@cornerstonejs/metadata';
 
 import createImage from '../createImage';
-import getPixelData from './getPixelData';
+import requestFrame from '../internal/requestFrame';
+import { streamRequestForDecode } from '../internal/streamRequest';
 import { loadImageFromCompressedFrameRegistry } from './loadImageFromRegistry';
 import { DEFAULT_MS_BETWEEN_DECODE } from '../internal/retrieveDefaults';
+import watchDownload from '../internal/watchDownload';
 import type { DICOMLoaderIImage, DICOMLoaderImageOptions } from '../../types';
 
 const log = logging.loaderLog.getLogger('wadors');
@@ -51,7 +53,8 @@ export function getTransferSyntaxForContentType(contentType: string): string {
 
     const value = parameterValues[1].trim().replace(/"/g, '');
 
-    params[parameterValues[0].trim()] = value;
+    // Parameter names are case-insensitive (RFC 9110 section 8.3.1).
+    params[parameterValues[0].trim().toLowerCase()] = value;
   });
 
   // This is useful if the PACS doesn't respond with a syntax
@@ -59,6 +62,9 @@ export function getTransferSyntaxForContentType(contentType: string): string {
   // http://dicom.nema.org/medical/dicom/current/output/chtml/part18/chapter_6.html#table_6.1.1.8-3b
   const defaultTransferSyntaxByType = {
     'image/jpeg': '1.2.840.10008.1.2.4.50',
+    // image/dicom-rle is the PS3.18 Table 8.7.3-5 name; image/x-dicom-rle is
+    // the experimental name it replaced, kept for servers that still send it.
+    'image/dicom-rle': '1.2.840.10008.1.2.5',
     'image/x-dicom-rle': '1.2.840.10008.1.2.5',
     'image/x-jls': '1.2.840.10008.1.2.4.80',
     'image/jls': '1.2.840.10008.1.2.4.80',
@@ -129,7 +135,7 @@ export interface CornerstoneWadoRsLoaderOptions
 // const mediaType = 'multipart/related; type="image/x-jls"';
 // const mediaType = 'multipart/related; type="application/octet-stream"; transfer-syntax="image/x-jls"';
 const mediaType =
-  'multipart/related; type=application/octet-stream; transfer-syntax=*';
+  'multipart/related; type="application/octet-stream"; transfer-syntax=*';
 
 function loadImage(
   imageId: string,
@@ -173,17 +179,40 @@ function loadImageFromNetwork(
   const uncompressedIterator = new ProgressiveIterator<DICOMLoaderIImage>(
     'decompress'
   );
+  /**
+   * Retrieves the frame, and decodes it as it arrives. The promise settles when
+   * the last byte is there or the request has failed, because the retrieval pool
+   * counts the request until then, or when its server is silent for too long. It
+   * does not wait for the decode, which the pool of the workers counts, and it
+   * never rejects: the image does.
+   */
   async function sendXHR(imageURI: string, imageId: string, mediaType: string) {
-    uncompressedIterator.generate(async (it) => {
+    const watch = watchDownload(imageURI);
+    let compressedIt;
+
+    try {
       // get the pixel data from the server
-      const compressedIt = ProgressiveIterator.as(
-        getPixelData(imageURI, imageId, mediaType, options)
+      compressedIt = ProgressiveIterator.as(
+        requestFrame(
+          imageURI,
+          imageId,
+          mediaType,
+          options,
+          streamRequestForDecode,
+          watch
+        )
       );
+    } catch (error) {
+      log.warn("Couldn't retrieve", error);
+      uncompressedIterator.reject(error as Error);
+      return;
+    }
+
+    uncompressedIterator.generate(async (it) => {
       let lastDecodeLevel = 10;
       let lastDecodeTime = 0;
       for await (const result of compressedIt) {
         const {
-          pixelData,
           imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION,
           percentComplete,
           done = true,
@@ -227,10 +256,12 @@ function loadImageFromNetwork(
           const useOptions = {
             ...options,
             decodeLevel,
+            // The request gives each decode bytes of its own.
+            transferPixelData: true,
           };
           const image = (await createImage(
             imageId,
-            pixelData,
+            result.readPixelData?.() ?? result.pixelData,
             transferSyntax,
             useOptions
           )) as DICOMLoaderIImage;
@@ -255,6 +286,8 @@ function loadImageFromNetwork(
         }
       }
     });
+
+    await watch.endOrSilence(compressedIt.getDonePromise());
   }
 
   const requestType =
@@ -267,7 +300,14 @@ function loadImageFromNetwork(
     sendXHR.bind(this, uri, imageId, mediaType),
     requestType,
     additionalDetails,
-    priority
+    priority,
+    () =>
+      uncompressedIterator.reject(
+        Object.assign(
+          new Error(`The request of ${imageId} was removed before it was sent`),
+          { name: 'AbortError' }
+        )
+      )
   );
 
   return {

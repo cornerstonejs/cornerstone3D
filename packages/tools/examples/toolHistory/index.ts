@@ -1,11 +1,11 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
   volumeLoader,
-  setVolumesForViewports,
   utilities as csUtils,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -29,15 +29,12 @@ console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  AnnotationTool,
-} = cornerstoneTools;
+const { ToolGroupManager, Enums: csToolsEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'CT_STACK';
+const displaySetId = 'toolHistory:ct';
 const labelmapSegmentationId = 'labelmapSegmentationId';
 const contourSegmentationId = 'contourSegmentationId';
 const defaultTool = 'ThresholdCircle';
@@ -75,24 +72,16 @@ content.appendChild(info);
 const instructions = document.createElement('p');
 instructions.innerText = `
 Left Click to use selected tool
-z to undo, y to redo
+Ctrl+Z or ⌘Z to undo, Ctrl+Y or ⇧⌘Z to redo
 `;
 info.appendChild(instructions);
+
+// Undo and Redo for the viewport that has the focus.
+cornerstoneTools.hotkeys.bind(content);
 
 // ============================= //
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
-
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
 
 addDropdownToToolbar({
   options: { map: toolMap, defaultValue: defaultTool },
@@ -116,10 +105,13 @@ addDropdownToToolbar({
     const isContour =
       data?.segmentationType ===
       csToolsEnums.SegmentationRepresentations.Contour;
-    segmentation.activeSegmentation.setActiveSegmentation(
-      viewportId,
-      isContour ? contourSegmentationId : labelmapSegmentationId
-    );
+    cornerstoneTools.context
+      .forViewport({ renderingEngineId, viewportId })
+      .configure({
+        activeSegmentationId: isContour
+          ? contourSegmentationId
+          : labelmapSegmentationId,
+      });
   },
 });
 
@@ -170,15 +162,11 @@ addButtonToToolbar({
     );
 
     if (annotation) {
-      // Note that delete needs to have a memo created for it, as the underlying
-      // state manager doesn't record this directly.
-      // The deleting flag is set to true meaning that this annotation is about
-      // to be deleted (but is NOT yet deleted).
-      AnnotationTool.createAnnotationMemo(element, annotation, {
-        deleting: true,
-      });
       cornerstoneTools.annotation.state.removeAnnotation(
-        annotation.annotationUID
+        annotation.annotationUID,
+        {
+          recordHistory: true,
+        }
       );
       getRenderingEngine(renderingEngineId).render();
     }
@@ -191,7 +179,8 @@ async function addSegmentationsToState() {
     volumeId: labelmapSegmentationId,
   });
 
-  // Add the segmentations to state
+  // The view matches the scope of both. With 'source', it uses the Labelmap and
+  // the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: labelmapSegmentationId,
@@ -218,8 +207,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Define a tool group, which defines how mouse events map to tool commands for
   // Any viewport using the group
@@ -248,9 +248,10 @@ async function run() {
   // Create a stack viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
+      orientation: Enums.OrientationAxis.AXIAL,
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
@@ -261,20 +262,23 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
+
+  // Two segmentations qualify, so choose the one the default brush edits.
+  const view = cornerstoneTools.context.forViewport(viewport);
+  view.configure({ activeSegmentationId: labelmapSegmentationId });
 
   // Render the image
   viewport.render();
-
-  await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-    { segmentationId: labelmapSegmentationId },
-  ]);
 }
 
 run();

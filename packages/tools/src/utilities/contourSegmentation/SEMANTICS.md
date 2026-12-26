@@ -79,7 +79,7 @@ These hold for every operation, cursor- or toolbar-driven.
 | I4  | Identical inputs collapse algebraically: `A−A=∅`, `A⊕A=∅`, `A∪A=A`, `A∩A=A`.                                                                                                                      |
 | I5  | Disjoint inputs do not interact: `∪={A,B}`, `−=A`, `∩=∅`, `⊕={A,B}`.                                                                                                                              |
 | I6  | Output windings are normalized: outers CW, holes CCW.                                                                                                                                             |
-| I7  | Annotation identity is not preserved through any boolean op — output polygons are fresh annotations; inputs are removed.                                                                          |
+| I7  | Keep the annotation UID for an unambiguous one-to-one edit. A split or merge creates new regions with new UIDs. Undo restores the input identities. |
 | I8  | Empty inputs short-circuit. `∅ op X` and `X op ∅` follow the algebra; Clipper is not invoked.                                                                                                     |
 | I9  | Outputs have pairwise non-overlapping solid areas within a segment per §1.2 — Clipper's `PolyTreeD` guarantees this.                                                                              |
 | I10 | Spatial nesting is unbounded. A polygon may sit inside another's hole, which itself sits inside a third's hole, etc., with no limit. Each remains a top-level polygon in the segment's flat list. |

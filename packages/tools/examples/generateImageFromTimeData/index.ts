@@ -1,18 +1,20 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
+  eventTarget,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetTransferFunctionForVolumeActor,
   addSliderToToolbar,
   addDropdownToToolbar,
   addButtonToToolbar,
+  addInputToToolbar,
   get4DVolumeImageIds,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -32,21 +34,22 @@ console.warn(
 );
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
-const viewportId1 = 'CT_SAGITTAL_STACK';
-const viewportId2 = 'COMPUTED_STACK';
-let dimensionGroups;
+const viewportId1 = 'SOURCE_4D';
+const viewportId2 = 'COMPUTED';
+let dimensionGroups = '1,2,3,4,5';
 
 const orientations = [
   Enums.OrientationAxis.AXIAL,
   Enums.OrientationAxis.SAGITTAL,
   Enums.OrientationAxis.CORONAL,
 ];
-const operations = ['SUM', 'AVERAGE', 'SUBTRACT'];
-let dataOperation = operations[0];
+const { SUM, AVERAGE, SUBTRACT } = Enums.GenerateImageType;
+const operations = [SUM, AVERAGE, SUBTRACT];
+let dataOperation = SUM;
 // ======== Set up page ======== //
 setTitleAndDescription(
   '3D Volume Generation From 4D Data',
-  'Generates a 3D volume using the SUM, AVERAGE, or SUBTRACT operators for a 4D time series.\nEnter the dimension group numbers to use separated by commas (ex: 0,1,3,4) then press "Set Dimension Groups". \nNote: the index for the dimension groups starts at 0'
+  'Computes the sum, the average or the difference of dimension groups of a dynamic PET series. The first group is number 1, and SUBTRACT takes two groups. The result waits until these groups have loaded.'
 );
 
 const size = '512px';
@@ -71,21 +74,70 @@ viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
 
 content.appendChild(viewportGrid);
+const status = document.createElement('p');
+status.id = 'status';
+status.setAttribute('role', 'status');
+content.appendChild(status);
 // ============================= //
-let volumeForButton;
-addButtonToToolbar({
-  title: 'Generate Image',
-  onClick: () => {
-    const dataInTime = csToolsUtilities.dynamicVolume.generateImageFromTimeData(
-      volumeForButton,
-      <Enums.GenerateImageType>dataOperation,
-      {
-        dimensionGroupNumbers: dimensionGroups,
-      }
+let volume: Types.IDynamicImageVolume;
+
+/**
+ * Resolves when the groups have loaded, or when the load ended without some of
+ * their images. Other groups can still be on their way.
+ */
+function groupsSettled(groups: number[]): Promise<void> {
+  const { Events } = Enums;
+  const events = [
+    Events.DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED,
+    Events.IMAGE_VOLUME_LOADING_COMPLETED,
+  ];
+  return new Promise((resolve) => {
+    function check() {
+      const loaded = groups.every((group) =>
+        volume.isDimensionGroupLoaded(group)
+      );
+      if (!loaded && volume.loadStatus.loading) return;
+      events.forEach((name) => eventTarget.removeEventListener(name, check));
+      resolve();
+    }
+    events.forEach((name) => eventTarget.addEventListener(name, check));
+    check();
+  });
+}
+
+async function generateImage() {
+  const groups = dimensionGroups.split(',').map(Number);
+  const operation = dataOperation;
+  const name = `${operation} of the groups ${groups.join(', ')}`;
+  try {
+    status.textContent = `${name}: waiting for the images`;
+    // A number that does not exist would never load. The calculation reports it.
+    await groupsSettled(
+      groups.filter((group) => group >= 1 && group <= volume.numDimensionGroups)
     );
-    createVolumeFromTimeData(dataInTime);
-  },
-});
+    // This throws when a group has no image of a slice, because the result would
+    // be wrong there. Leave that group out.
+    const result = csToolsUtilities.dynamicVolume.generateImageFromTimeData(
+      volume,
+      operation,
+      { dimensionGroupNumbers: groups }
+    );
+    // Show it with the window of the source. A sum is that much brighter, and a
+    // difference can be negative.
+    const { lower, upper } =
+      viewport.getEffectiveDisplaySetAppearance(displaySetId).voiRange;
+    const scale = operation === SUM ? groups.length : 1;
+    await showResult(result, {
+      lower: operation === SUBTRACT ? -upper : lower * scale,
+      upper: upper * scale,
+    });
+    status.textContent = `${name}: done`;
+  } catch (error) {
+    status.textContent = `${name}: ${(error as Error).message}`;
+  }
+}
+
+addButtonToToolbar({ title: 'Generate Image', onClick: generateImage });
 
 addDropdownToToolbar({
   options: {
@@ -93,7 +145,7 @@ addDropdownToToolbar({
     defaultValue: operations[0],
   },
   onSelectedValueChange: (selectedValue) => {
-    dataOperation = selectedValue as string;
+    dataOperation = selectedValue as Enums.GenerateImageType;
   },
 });
 
@@ -108,41 +160,23 @@ addDropdownToToolbar({
     if (!renderingEngine) {
       return;
     }
-    // Get the volume viewport
-    const viewport = <Types.IVolumeViewport>(
-      renderingEngine.getViewport(viewportId1)
-    );
+    // Get the source viewport
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
     viewport.setOrientation(<Enums.OrientationAxis>selectedValue);
     viewport.render();
   },
 });
 
-addButtonToToolbar({
-  title: 'Set Dimension Groups',
-  onClick: () => {
-    const input = document.getElementById('myText') as HTMLInputElement;
-    const x = input?.value.split(',') || [];
-    const dimensionGroupNumbers = x.map((val) => Number(val));
-    dimensionGroups = dimensionGroupNumbers;
+addInputToToolbar({
+  id: 'groups',
+  title: 'Dimension groups',
+  defaultValue: dimensionGroups,
+  onSelectedValueChange: (value) => {
+    dimensionGroups = String(value);
   },
 });
 
-function addTextInputBox() {
-  const id = 'myText';
-  const title = 'Enter dimension group numbers';
-  const textbox = document.createElement('input');
-  const value = '';
-  textbox.id = id;
-  textbox.innerHTML = title;
-  textbox.value = value;
-
-  const container = document.getElementById('demo-toolbar');
-  if (container) {
-    container.append(textbox);
-  }
-}
-
-function addDimensionGroupSlider(volume) {
+function addDimensionGroupSlider() {
   addSliderToToolbar({
     title: 'Dimension Group Number',
     range: [1, volume.numDimensionGroups],
@@ -162,34 +196,37 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 const computedVolumeName = 'PT_VOLUME_ID';
 const computedVolumeId = `cornerstoneStreamingImageVolume:${computedVolumeName}`; // VolumeId with loader id + volume id
 const toolGroupId = 'MY_TOOLGROUP_ID';
+const displaySetId = 'generateImageFromTimeData:pt';
+const computedDisplaySetId = 'generateImageFromTimeData:computed';
 let renderingEngine;
-let viewport;
-let viewport2;
-let computedVolume;
+let viewport: PlanarViewport;
+let viewport2: PlanarViewport;
+let computedVolume: Types.IImageVolume;
 
-async function createVolumeFromTimeData(dataInTime) {
-  // Fill the scalar data of the computed volume with the operation data
-  const computedVoxelManager = computedVolume.voxelManager;
-  for (let i = 0; i < dataInTime.length; i++) {
-    computedVoxelManager.setAtIndex(i, dataInTime[i]);
-  }
-
-  // The volume marks every texture set that it holds. The volume may hold no
-  // texture yet, so the example does not reach for one.
-  const { imageData } = computedVolume;
-  const numSlices = imageData.getDimensions()[2];
-  for (let i = 0; i < numSlices; i++) {
-    computedVolume.markFrameModified(i);
+async function showResult(result: Float32Array, voiRange: Types.VOIRange) {
+  const { voxelManager, dimensions, imageData } = computedVolume;
+  result.forEach((value, index) => voxelManager.setAtIndex(index, value));
+  // Tell the volume which slices changed.
+  for (let slice = 0; slice < dimensions[2]; slice++) {
+    computedVolume.markFrameModified(slice);
   }
   imageData.modified();
 
-  // Set computed volume to second viewport
-  viewport2.setVolumes([
-    {
-      volumeId: computedVolumeId,
-    },
-  ]);
+  await viewport2.setDisplaySets({ displaySetId: computedDisplaySetId });
+  viewport2.setDisplaySetAppearance(computedDisplaySetId, { voiRange });
+  showSameSlice();
+}
 
+/** Both volumes have the same grid, so a place in one is a place in the other. */
+function showSameSlice() {
+  const { cameraFocalPoint, viewPlaneNormal, viewUp, FrameOfReferenceUID } =
+    viewport.getViewReference();
+  viewport2.setViewReference({
+    cameraFocalPoint,
+    viewPlaneNormal,
+    viewUp,
+    FrameOfReferenceUID,
+  });
   viewport2.render();
 }
 
@@ -203,7 +240,6 @@ async function run() {
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(ZoomTool);
-  // Define tool groups to add the segmentation display tool to
   const toolGroup =
     cornerstoneTools.ToolGroupManager.createToolGroup(toolGroupId);
   toolGroup.addTool(PanTool.toolName);
@@ -244,7 +280,7 @@ async function run() {
   // Create a viewport
   const viewportInput1 = {
     viewportId: viewportId1,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element1,
     defaultOptions: {
       orientation: Enums.OrientationAxis.ACQUISITION,
@@ -253,7 +289,7 @@ async function run() {
   };
   const viewportInput2 = {
     viewportId: viewportId2,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element2,
     defaultOptions: {
       orientation: Enums.OrientationAxis.ACQUISITION,
@@ -266,28 +302,43 @@ async function run() {
   // Add viewport to toolGroup
   toolGroup.addViewport(viewportId1, renderingEngineId);
 
-  // Get the stack viewport that was created
-  viewport = <Types.IVolumeViewport>renderingEngine.getViewport(viewportId1);
-  viewport2 = <Types.IVolumeViewport>renderingEngine.getViewport(viewportId2);
+  // Get the viewports that were created
+  viewport = renderingEngine.getViewport(viewportId1);
+  viewport2 = renderingEngine.getViewport(viewportId2);
 
   // Define a volume in memory
-  const volume = await volumeLoader.createAndCacheVolume(volumeId, {
+  volume = (await volumeLoader.createAndCacheVolume(volumeId, {
     imageIds,
-  });
+  })) as Types.IDynamicImageVolume;
 
-  computedVolume = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
+  // One 3D volume on the same grid. A sum can be large, and a difference can be
+  // negative.
+  computedVolume = volumeLoader.createAndCacheDerivedVolume(volumeId, {
     volumeId: computedVolumeId,
+    targetBuffer: { type: 'Float32Array' },
   });
 
   // Set the volume to load
   volume.load();
 
-  volumeForButton = volume;
-  addTextInputBox();
-  addDimensionGroupSlider(volume);
+  addDimensionGroupSlider();
 
   // Set the volume on the viewport
-  viewport.setVolumes([{ volumeId }]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+  displaySetRegistry.add(computedDisplaySetId, {
+    imageIds: computedVolume.imageIds,
+    volumeId: computedVolumeId,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
+
+  // Follow the source once a result shows.
+  element1.addEventListener(Enums.Events.NEW_IMAGE, () => {
+    if (viewport2.getDisplaySets().length) showSameSlice();
+  });
 
   // Render the image
   viewport.render();

@@ -1,8 +1,18 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
 import { vec2, vec3 } from 'gl-matrix';
 import {
   getEnabledElement,
   utilities as csUtils,
-  getEnabledElementByViewportId,
   utilities,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -10,13 +20,9 @@ import type { Types } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -27,7 +33,7 @@ import {
 } from '../../drawingSvg';
 import { state } from '../../store/state';
 import { ChangeTypes, Events, MeasurementType } from '../../enums';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import * as lineSegment from '../../utilities/math/line';
 import {
   resetElementCursor,
@@ -44,7 +50,7 @@ import type {
 } from '../../types';
 import type { BidirectionalAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -91,10 +97,21 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 class BidirectionalTool extends AnnotationTool {
   static toolName = 'Bidirectional';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const length = finite(stats.length);
+    const width = finite(stats.width);
+    const unit = text(stats.unit);
+    if (length === undefined || width === undefined || unit === undefined)
+      return;
+    const values: ToolMeasurements['Bidirectional'] = { length, width, unit };
+    return values;
+  }
+
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox: boolean;
     newAnnotation?: boolean;
@@ -151,66 +168,40 @@ class BidirectionalTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   }
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     axis: [[Types.Point3, Types.Point3], [Types.Point3, Types.Point3]],
-    options?: {
-      annotationUID?: string;
-      toolInstance?: BidirectionalTool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): BidirectionalAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      instance,
-      viewport,
-    } = this.hydrateBase<BidirectionalTool>(
-      BidirectionalTool,
-      enabledElement,
-      axis[0],
-      options
-    );
-
-    const [majorAxis, minorAxis] = axis;
-    const [major0, major1] = majorAxis;
-    const [minor0, minor1] = minorAxis;
-    const points = [major0, major1, minor0, minor1];
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
+    options?: HydrateOptions<BidirectionalTool>
+  ): BidirectionalAnnotation | undefined => {
+    const points = axis.flat();
+    const base = this.hydrateBase(BidirectionalTool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation: BidirectionalAnnotation = {
       annotationUID: options?.annotationUID || utilities.uuidv4(),
       data: {
@@ -235,19 +226,11 @@ class BidirectionalTool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-
-    addAnnotation(annotation, viewport.element);
-    triggerAnnotationRenderForViewportIds([viewport.id]);
-
-    return annotation;
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as BidirectionalAnnotation;
   };
 
   /**
@@ -340,14 +323,14 @@ class BidirectionalTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
@@ -356,7 +339,7 @@ class BidirectionalTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     hideElementCursor(element);
 
@@ -393,7 +376,7 @@ class BidirectionalTool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -402,7 +385,7 @@ class BidirectionalTool extends AnnotationTool {
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
@@ -411,7 +394,7 @@ class BidirectionalTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -428,15 +411,18 @@ class BidirectionalTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
-      this.editData;
+    const {
+      annotation,
+      viewportsToRender,
+      newAnnotation,
+      hasMoved,
+      movingTextBox,
+    } = this.editData;
     const { data } = annotation;
 
     if (newAnnotation && !hasMoved) {
       return;
     }
-
-    this.doneEditMemo();
 
     data.handles.activeHandleIndex = null;
 
@@ -507,21 +493,23 @@ class BidirectionalTool extends AnnotationTool {
       }
     }
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
+    } else if (movingTextBox && hasMoved) {
+      triggerAnnotationModified(
+        annotation,
+        element,
+        ChangeTypes.HandlesUpdated
+      );
     }
 
     this.editData = null;
     this.isDrawing = false;
+    this.doneEditMemo();
   };
 
   /**
@@ -535,9 +523,9 @@ class BidirectionalTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
     const { worldToCanvas } = viewport;
-    const { annotation, viewportIdsToRender, handleIndex, newAnnotation } =
+    const { annotation, viewportsToRender, handleIndex, newAnnotation } =
       this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const { data } = annotation;
 
@@ -605,7 +593,7 @@ class BidirectionalTool extends AnnotationTool {
     data.handles.points[3] = viewport.canvasToWorld([endX, endY]);
 
     annotation.invalidated = true;
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     triggerAnnotationModified(annotation, element, ChangeTypes.HandlesUpdated);
     this.editData.hasMoved = true;
@@ -622,12 +610,12 @@ class BidirectionalTool extends AnnotationTool {
     const { element } = eventDetail;
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const { data } = annotation;
     if (movingTextBox) {
@@ -642,6 +630,7 @@ class BidirectionalTool extends AnnotationTool {
       worldPosition[2] += worldPosDelta[2];
 
       textBox.hasMoved = true;
+      this.editData.hasMoved = true;
     } else if (handleIndex === undefined) {
       // Moving tool
       const { deltaPoints } = eventDetail;
@@ -659,7 +648,7 @@ class BidirectionalTool extends AnnotationTool {
       annotation.invalidated = true;
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (annotation.invalidated) {
       triggerAnnotationModified(
@@ -932,30 +921,6 @@ class BidirectionalTool extends AnnotationTool {
    * Cancels an ongoing drawing of a bidirectional annotation
    * @param element - HTML Element
    */
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
-  };
 
   _activateDraw = (element) => {
     state.isInteractingWithTool = true;
@@ -1058,7 +1023,7 @@ class BidirectionalTool extends AnnotationTool {
     let renderStatus = true;
     const { viewport } = enabledElement;
     const { element } = viewport;
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -1080,6 +1045,7 @@ class BidirectionalTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -1124,10 +1090,6 @@ class BidirectionalTool extends AnnotationTool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&
@@ -1193,9 +1155,6 @@ class BidirectionalTool extends AnnotationTool {
       renderStatus = true;
 
       const textLines = this.configuration.getTextLines(data, targetId);
-      if (!textLines || textLines.length === 0) {
-        continue;
-      }
       if (
         !this.renderLinkedTextBoxAnnotation({
           enabledElement,
@@ -1261,6 +1220,7 @@ class BidirectionalTool extends AnnotationTool {
     const worldPos2 = data.handles.points[1];
     const worldPos3 = data.handles.points[2];
     const worldPos4 = data.handles.points[3];
+    const finishPass = startStatsPass(annotation);
 
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
@@ -1330,6 +1290,7 @@ class BidirectionalTool extends AnnotationTool {
         ],
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

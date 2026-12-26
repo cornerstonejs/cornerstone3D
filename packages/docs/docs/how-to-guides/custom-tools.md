@@ -11,13 +11,14 @@ by the `BaseTool` or `AnnotationTool` abstract classes. Creating a custom tool
 is as simple as:
 
 ```js
-import csTools3d, { AnnotationTool, BaseTool } from '@Tools`
+import { addTool, BaseTool } from '@cornerstonejs/tools';
 
 class MyCustomTool extends BaseTool {
+  static toolName = 'MyCustomTool';
   // ...
 }
 
-csTools3d.addTool(MyCustomTool, { /* Tool Options */ })
+addTool(MyCustomTool);
 ```
 
 ## BaseTool
@@ -52,9 +53,39 @@ create Annotations for the interaction. Example `AnnotationTool`s include:
 - RectangleROI
 - PlanarFreehandROI
 
+## React to a new image
+
+Give your tool a method `onNewImage(evt)` if it draws something that belongs to
+the slice, such as a line or a label. The library calls it when another image
+shows. `onCameraModified(evt)` comes earlier on a stack: when the image is asked
+for and the old one is still on the screen.
+
+```js
+import { BaseTool } from '@cornerstonejs/tools';
+
+class SliceLabelTool extends BaseTool {
+  static toolName = 'SliceLabel';
+
+  onNewImage = (evt) => {
+    const { cause, sliceIndex } = evt.detail;
+    // The same image, only sharper
+    if (cause === 'betterStage') return;
+    this.showLabel(sliceIndex + 1);
+  };
+}
+```
+
+## Edit a segment from a tool
+
+Do not write voxels yourself. Call
+[`segmentation.modifySegment`](../migration-guides/6x/for-humans/10-edit-segments.md)
+with the region that your tool found. Locks, overlap, previews and undo then
+work as with a brush.
+
 ## Next steps
 
 For next steps, you can:
 
-- [Check out the Usage documentation](#)
-- [Explore our example application's source code](#)
+- [Read how tools, tool groups and tool modes work](../concepts/cornerstone-tools/tools.md)
+- [Give a brush a shape of your own](../concepts/cornerstone-tools/segmentation/cursor-strategies.md)
+- [Explore the examples](pathname:///docs/examples)

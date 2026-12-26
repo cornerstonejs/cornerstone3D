@@ -1,36 +1,28 @@
-import type {
-  ActorEntry,
-  IGenericViewport,
-  IStackViewport,
-  IViewport,
-  IVolumeViewport,
-  ViewportContentMode,
-  VOIRange,
-} from '../types';
+import type { ActorEntry, IViewport, VOIRange } from '../types';
 
-export type ImageSliceViewport = IViewport &
-  Pick<
-    IStackViewport,
-    | 'getCurrentImageId'
-    | 'getCurrentImageIdIndex'
-    | 'getImageIds'
-    | 'hasImageURI'
-  >;
-
-export type StackCompatibilityViewport = ImageSliceViewport &
-  Pick<IStackViewport, 'setStack'>;
+/**
+ * A viewport that shows the images of a list of image ids: a planar, video,
+ * whole slide or ECG viewport.
+ */
+export type ImageSliceViewport = IViewport & {
+  getCurrentImageId(): string | undefined;
+  getCurrentImageIdIndex(): number;
+  getImageIds(): string[];
+};
 
 export type StackCalibrationViewport = ImageSliceViewport & {
   calibrateSpacing(imageId: string): void;
 };
 
-export type VolumeCompatibilityViewport = IViewport &
-  Pick<IVolumeViewport, 'addVolumes' | 'setVolumes'>;
+/** A viewport that can say whether it shows a volume: planar or 3D. */
+export type VolumeIdViewport = IViewport & {
+  hasVolumeId(volumeId: string): boolean;
+};
 
-export type VolumeIdViewport = IViewport & Pick<IVolumeViewport, 'hasVolumeId'>;
-
-export type VolumeURIViewport = IViewport &
-  Pick<IVolumeViewport, 'hasVolumeURI'>;
+/** A viewport that can say whether it shows the volume of a URI. */
+export type VolumeURIViewport = IViewport & {
+  hasVolumeURI(volumeURI: string): boolean;
+};
 
 export type VolumeActorViewport = VolumeIdViewport & {
   getActors(): ActorEntry[];
@@ -52,17 +44,27 @@ export function viewportSupportsImageSlices(
   return (
     viewportHasMethod(viewport, 'getCurrentImageId') &&
     viewportHasMethod(viewport, 'getCurrentImageIdIndex') &&
-    viewportHasMethod(viewport, 'getImageIds') &&
-    viewportHasMethod(viewport, 'hasImageURI')
+    viewportHasMethod(viewport, 'getImageIds')
   );
 }
 
-export function viewportSupportsStackCompatibility(
-  viewport: unknown
-): viewport is StackCompatibilityViewport {
-  return (
-    viewportSupportsImageSlices(viewport) &&
-    viewportHasMethod(viewport, 'setStack')
+/**
+ * Whether the viewport has the image of this URI, on the slice that it shows
+ * or on another one. A viewport with `hasImageURI` answers with it. A
+ * viewport without that member answers through its view references: the
+ * image is viewable after navigation.
+ */
+export function viewportHasImageURI(
+  viewport: IViewport,
+  imageURI: string
+): boolean {
+  if (viewportHasMethod(viewport, 'hasImageURI')) {
+    return Boolean(viewport.hasImageURI(imageURI));
+  }
+
+  return viewport.isReferenceViewable(
+    { referencedImageURI: imageURI },
+    { withNavigation: true }
   );
 }
 
@@ -72,15 +74,6 @@ export function viewportSupportsStackCalibration(
   return (
     viewportSupportsImageSlices(viewport) &&
     viewportHasMethod(viewport, 'calibrateSpacing')
-  );
-}
-
-export function viewportSupportsVolumeCompatibility(
-  viewport: unknown
-): viewport is VolumeCompatibilityViewport {
-  return (
-    viewportHasMethod(viewport, 'addVolumes') &&
-    viewportHasMethod(viewport, 'setVolumes')
   );
 }
 
@@ -105,45 +98,36 @@ export function viewportSupportsVolumeActors(
   );
 }
 
-/**
- * Narrows a viewport to the direct Generic ("next") viewport surface
- * (`setDisplaySets` / `setDisplaySetPresentation` / `setViewState` and the
- * related data/view-state APIs).
- *
- * Use this instead of `instanceof PlanarViewport` (or a `viewport.type` check)
- * when code needs the native-next API rather than the legacy stack/volume
- * method surface. A viewport created with a legacy compatibility adapter is
- * intentionally NOT matched: it exposes the legacy methods, not the direct
- * Generic surface.
- */
-export function isGenericViewport(
-  viewport: unknown
-): viewport is IGenericViewport {
+function viewportHasDisplaySetApi(viewport: unknown): viewport is IViewport {
   return (
     viewportHasMethod(viewport, 'setDisplaySets') &&
-    viewportHasMethod(viewport, 'setDisplaySetPresentation') &&
+    viewportHasMethod(viewport, 'setDisplaySetAppearance') &&
     viewportHasMethod(viewport, 'setViewState')
   );
 }
 
 /**
- * A Generic ("next") viewport that also exposes the per-display-set source/VOI
- * accessors. These live only on the `PlanarViewport` family (not video / WSI /
- * ECG / 3D), so they are gated by a focused guard rather than declared on
- * `IGenericViewport` — narrowing to this lets the VOI-region / livewire tools
- * read the bound dataId and its default VOI without an inline cast.
+ * A viewport that also exposes the per-display-set source/VOI accessors.
+ * These live only on the `PlanarViewport` family (not video / WSI / ECG /
+ * 3D), so they are gated by a focused guard rather than declared on
+ * `IViewport`; narrowing to this lets the VOI-region / livewire tools read
+ * the bound displaySetId and its default VOI without an inline cast.
+ *
+ * `getCurrentImageId` is a member of the planar family too. The guard does
+ * not test for it.
  */
-export type DisplaySetPresentationViewport = IGenericViewport & {
-  getSourceDataId(): string | undefined;
-  getDefaultVOIRange(dataId?: string): VOIRange | undefined;
+export type DisplaySetAppearanceViewport = IViewport & {
+  getSourceDisplaySetId(): string | undefined;
+  getDefaultVOIRange(displaySetId?: string): VOIRange | undefined;
+  getCurrentImageId(): string | undefined;
 };
 
-export function viewportSupportsDisplaySetPresentation(
+export function viewportSupportsDisplaySetAppearance(
   viewport: unknown
-): viewport is DisplaySetPresentationViewport {
+): viewport is DisplaySetAppearanceViewport {
   return (
-    isGenericViewport(viewport) &&
-    viewportHasMethod(viewport, 'getSourceDataId') &&
+    viewportHasDisplaySetApi(viewport) &&
+    viewportHasMethod(viewport, 'getSourceDisplaySetId') &&
     viewportHasMethod(viewport, 'getDefaultVOIRange')
   );
 }
@@ -160,9 +144,8 @@ export type WaveformViewport = IViewport & {
 /**
  * Returns `true` when the viewport exposes a waveform (ECG) API.
  *
- * Use this instead of `instanceof ECGViewport` or
- * `instanceof ECGGenericViewport` — it works for both the legacy and the
- * new Generic viewport family without importing concrete classes.
+ * Use this instead of `instanceof ECGViewport`: it works without
+ * importing the class.
  */
 export function viewportSupportsWaveform(
   viewport: unknown
@@ -171,40 +154,4 @@ export function viewportSupportsWaveform(
     viewportHasMethod(viewport, 'getWaveformData') &&
     viewportHasMethod(viewport, 'getImageData')
   );
-}
-
-/**
- * Returns the content-true mode of the viewport's bound source data when the
- * viewport can classify it (i.e. exposes `getCurrentMode`), otherwise
- * `undefined`.
- *
- * Unlike the capability guards above (which test method presence), this reports
- * what the viewport is actually showing — the question a `PLANAR_NEXT` viewport
- * cannot answer through `viewportSupportsImageSlices` /
- * `viewportSupportsVolumeId` alone, since it supports both regardless of
- * content. See {@link ViewportContentMode}.
- */
-export function getViewportContentMode(
-  viewport: unknown
-): ViewportContentMode | undefined {
-  return viewportHasMethod(viewport, 'getCurrentMode')
-    ? (viewport as IGenericViewport).getCurrentMode()
-    : undefined;
-}
-
-/**
- * Returns `true` when the viewport is currently rendering volume-backed content
- * (a volume slice or a 3D volume). Content-true; see {@link getViewportContentMode}.
- */
-export function viewportIsInVolumeMode(viewport: unknown): boolean {
-  const mode = getViewportContentMode(viewport);
-  return mode === 'volume' || mode === 'volume3d';
-}
-
-/**
- * Returns `true` when the viewport is currently rendering image-id stack
- * content. Content-true; see {@link getViewportContentMode}.
- */
-export function viewportIsInStackMode(viewport: unknown): boolean {
-  return getViewportContentMode(viewport) === 'stack';
 }

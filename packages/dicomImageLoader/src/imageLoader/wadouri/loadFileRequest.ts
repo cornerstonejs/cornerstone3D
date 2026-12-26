@@ -6,6 +6,14 @@ function loadFileRequest(uri: string): Promise<ArrayBuffer> {
   const fileIndex = parseInt(parsedImageId.url, 10);
   const file = fileManager.get(fileIndex);
 
+  if (!file) {
+    return Promise.reject(
+      new Error(
+        `There is no file for dicomfile:${fileIndex}. It was removed from the file manager.`
+      )
+    );
+  }
+
   return new Promise<ArrayBuffer>((resolve, reject) => {
     const fileReader = new FileReader();
 

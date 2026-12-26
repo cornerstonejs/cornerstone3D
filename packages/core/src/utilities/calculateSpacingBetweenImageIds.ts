@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 import { getConfiguration } from '../init';
+import { getOrientationAxes } from './imageFrame';
 import { coreLog } from './logger';
 
 const log = coreLog.getLogger('utilities', 'calculateSpacingBetweenImageIds');
@@ -62,7 +63,8 @@ export default function calculateSpacingBetweenImageIds(
     } = metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]);
 
     if (sliceThickness) return sliceThickness;
-    if (spacingBetweenSlices) return spacingBetweenSlices;
+    // A negative value states the slice order, not a distance.
+    if (spacingBetweenSlices > 0) return spacingBetweenSlices;
 
     const pixelSpacingValue = getPixelSpacingForCubicVoxel({
       columnPixelSpacing,
@@ -77,19 +79,11 @@ export default function calculateSpacingBetweenImageIds(
   }
 
   // Calculate scan axis normal from image orientation
-  const rowCosineVec = vec3.fromValues(
-    imageOrientationPatient[0],
-    imageOrientationPatient[1],
-    imageOrientationPatient[2]
+  const { rowCosines, columnCosines } = getOrientationAxes(
+    imageOrientationPatient
   );
-  const colCosineVec = vec3.fromValues(
-    imageOrientationPatient[3],
-    imageOrientationPatient[4],
-    imageOrientationPatient[5]
-  );
-
   const scanAxisNormal = vec3.create();
-  vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);
+  vec3.cross(scanAxisNormal, vec3.clone(rowCosines), vec3.clone(columnCosines));
 
   // Convert referenceImagePositionPatient to vec3
   const refIppVec = vec3.fromValues(
@@ -186,15 +180,15 @@ export default function calculateSpacingBetweenImageIds(
     pixelSpacing,
   } = metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]);
 
-  const { strictZSpacingForVolumeViewport } = getConfiguration().rendering;
+  const { strictSliceSpacing } = getConfiguration().rendering;
 
   // We implemented these lines for multiframe dicom files that does not have
   // position for each frame, leading to incorrect calculation of spacing = 0
   // If possible, we use the sliceThickness, but we warn about this dicom file
   // weirdness. If sliceThickness is not available, we use pixel spacing for
   // cubic voxel creation
-  if ((spacing === 0 || isNaN(spacing)) && !strictZSpacingForVolumeViewport) {
-    if (spacingBetweenSlices) {
+  if ((spacing === 0 || isNaN(spacing)) && !strictSliceSpacing) {
+    if (spacingBetweenSlices > 0) {
       log.debug('Could not calculate spacing. Using spacingBetweenSlices');
       spacing = spacingBetweenSlices;
     } else if (sliceThickness) {

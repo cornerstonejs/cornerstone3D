@@ -14,10 +14,12 @@ import addToggleButtonToToolbar from './addToggleButtonToToolbar';
 import addVideoTime from './addVideoTime';
 import annotationTools from './annotationTools';
 import camera, { createObliqueAngleController } from './camera';
+import clearSegmentations from './clearSegmentations';
 import contourSegmentationToolBindings from './contourSegmentationToolBindings';
 import contourTools from './contourTools';
 import createElement from './createElement';
 import createImageIdsAndCacheMetaData from './createImageIdsAndCacheMetaData';
+export { demoDicomWebRoot, loadDemoSeries } from './loadDemoSeries';
 export {
   splitDisplaySetsFromImageIds,
   createDisplaySets,
@@ -76,6 +78,7 @@ export {
   annotationTools,
   camera,
   createObliqueAngleController,
+  clearSegmentations,
   contourSegmentationToolBindings,
   contourTools,
   createElement,

@@ -214,7 +214,8 @@ approach appears, as long as the user requirements stay satisfied.
   kind (`contextLost`, `crash`, `outOfMemory`), the page total and the
   texture, the limit in force and its source, the successes and the failures
   at or above the bucket of the failure, the largest load that worked, the
-  suggested limit, `canCalibrate`, `mustReload` (a lost context),
+  suggested limit, `canCalibrate`, `mustReload` (always false here: a lost
+  context can still come back),
   `noGpuSizeWorks` (a failure at 128 MB or below), the end of a wait for
   WebGL, the rendering engine and context of a lost context, and the
   history. The suggested limit is:
@@ -234,7 +235,20 @@ approach appears, as long as the user requirements stay satisfied.
   `acknowledgeGpuMemoryFailure()`. A crash found at a start is reported once
   the detection ends, so an application that subscribes later reads it
   there. A lost context or an out of memory is kept for the page only.
-  (GPULIM-U-15, GPULIM-U-16)
+
+  A lost context that does not come back fires
+  `WEBGL_CONTEXT_RESTORE_TIMEOUT` once for its failure: the context is still
+  lost after ten seconds in which the page was visible and WebGL was
+  available to the site, counted from the start of the canvas fallback (two
+  seconds after the loss) or from the end of a wait for WebGL. A hidden page
+  or a new wait starts the ten seconds again. The detail is the failure with
+  its `at`, engine and context, a fresh history and suggestion, and
+  `mustReload: true`; the record does not count it again.
+  `getLastGpuMemoryFailure()` returns it before the event fires, also when
+  the first report was acknowledged, until it is acknowledged, a later
+  failure replaces it, or the context comes back or its engine goes; it then
+  returns what it returned before. A context that comes back later still
+  draws. (GPULIM-U-15, GPULIM-U-16, GPULIM-U-17)
 
 - **GPULIM-I-18** Outside Chromium, a large allocation reads every error that
   waits after the upload, because an earlier error can hide `OUT_OF_MEMORY`:
@@ -312,8 +326,11 @@ approach appears, as long as the user requirements stay satisfied.
   `runGpuMemoryCalibration()` allocates R8 3D textures of at most 256 MB in a
   context of its own, on a canvas outside the page, from 90 % of the failed
   size of the last failure, adding 10 % of the first step each step, up to
-  32 GB. Each step samples every texture in one frame and waits for the GPU;
-  a lost context or `OUT_OF_MEMORY` ends the run. Before each step, the run
+  twice the failed size and never above 32 GB. Each step samples every texture
+  in one frame and waits for the GPU; a lost context or `OUT_OF_MEMORY` ends
+  the run. A GPU that shares system memory can page instead of failing, so a
+  run with no failure ends at its largest step. An abort of `signal` ends the
+  run after its current step, with no result. Before each step, the run
   stores `cornerstone3D.gpuMemoryCalibration` (the tab, the page load, the
   step, the target and the last size that worked) and starts a `calibration`
   wait. The result goes in the history, and `GPU_MEMORY_CALIBRATED` fires. A

@@ -358,6 +358,76 @@ describe('pixelMath', () => {
       ]);
     });
 
+    it.each([
+      ['green', [0, 0, 0, 0], [0, 16448, 32896, 65535], [0, 0, 0, 0]],
+      ['blue', [0, 0, 0, 0], [0, 0, 0, 0], [0, 16448, 32896, 65535]],
+    ])(
+      'shifts a 16-bit LUT when only the %s values exceed 255',
+      (_channel, red, green, blue) => {
+        // 0>>8=0, 16448>>8=64, 32896>>8=128, 65535>>8=255
+        const imageFrame = {
+          columns: 4,
+          rows: 1,
+          pixelData: [0, 1, 2, 3],
+          redPaletteColorLookupTableData: red,
+          greenPaletteColorLookupTableData: green,
+          bluePaletteColorLookupTableData: blue,
+          redPaletteColorLookupTableDescriptor: [4, 0, 16],
+        };
+        const colorBuffer = new Uint8ClampedArray(12);
+        convertPaletteColor(imageFrame as any, colorBuffer, false);
+        expect(Array.from(colorBuffer)).toEqual(
+          [0, 1, 2, 3].flatMap((i) => [
+            red[i] >> 8,
+            green[i] >> 8,
+            blue[i] >> 8,
+          ])
+        );
+      }
+    );
+
+    it.each([
+      ['RGB', false, 3],
+      ['RGBA', true, 4],
+    ])(
+      'keeps all 256 steps of a 16-bit blue ramp in %s, for 16-bit indices from 1000',
+      (_layout, useRGBA, step) => {
+        const black = new Uint16Array(256);
+        const ramp = Uint16Array.from({ length: 256 }, (_, i) => i * 257);
+        const imageFrame = {
+          columns: 256,
+          rows: 1,
+          pixelData: Uint16Array.from({ length: 256 }, (_, i) => 1000 + i),
+          redPaletteColorLookupTableData: black,
+          greenPaletteColorLookupTableData: black,
+          bluePaletteColorLookupTableData: ramp,
+          redPaletteColorLookupTableDescriptor: [256, 1000, 16],
+        };
+        const colorBuffer = new Uint8ClampedArray(256 * step);
+        convertPaletteColor(imageFrame as any, colorBuffer, useRGBA);
+        const blue = Array.from({ length: 256 }, (_, i) => [
+          ...colorBuffer.subarray(i * step, i * step + 3),
+        ]);
+        expect(blue).toEqual(Array.from({ length: 256 }, (_, i) => [0, 0, i]));
+      }
+    );
+
+    it('leaves a table of bytes alone next to a table of 16-bit values', () => {
+      // Malformed, but a file loads like this when one table has byte entries
+      const imageFrame = {
+        columns: 2,
+        rows: 1,
+        pixelData: Uint8Array.of(0, 1),
+        redPaletteColorLookupTableData: Uint8Array.of(200, 10),
+        greenPaletteColorLookupTableData: Uint16Array.of(0x8000, 0x1000),
+        bluePaletteColorLookupTableData: Uint8Array.of(0, 255),
+        redPaletteColorLookupTableDescriptor: [2, 0, 16],
+      };
+      const colorBuffer = new Uint8ClampedArray(6);
+      convertPaletteColor(imageFrame as any, colorBuffer, false);
+      expect(Array.from(colorBuffer)).toEqual([200, 0x80, 0, 10, 0x10, 255]);
+    });
+
     it('honors a non-zero descriptor start value', () => {
       const imageFrame = {
         columns: 3,
@@ -567,41 +637,32 @@ describe('pixelMath', () => {
       expect(isColorConversionRequired(imageFrame)).toBe(true);
     });
 
-    it('applies the 420 length heuristic', () => {
-      // columns=4, rows=2:
-      // expected length = (3*ceil(4/2) + floor(4/2)) * rows
-      //                 = (3*2 + 2) * 2 = 8 * 2 = 16
-      const base = {
-        rows: 2,
-        columns: 4,
-        photometricInterpretation: 'YBR_PARTIAL_420',
-        planarConfiguration: 0,
-      };
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 16 })).toBe(
-        true
-      );
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 20 })).toBe(
-        false
-      );
-    });
+    it.each([
+      // Two pixels of a row share two color differences.
+      ['YBR_FULL_422', 4, 3, 24],
+      ['YBR_PARTIAL_422', 4, 3, 24],
+      ['YBR_FULL_422', 800, 555, 888000],
+      // Two pixels of every second row do.
+      ['YBR_PARTIAL_420', 4, 2, 12],
+      ['YBR_PARTIAL_420', 4, 3, 20],
+    ])(
+      'converts a %s frame of %i x %i only while its colors are subsampled',
+      (photometricInterpretation, columns, rows, pixelDataLength) => {
+        const frame = {
+          rows,
+          columns,
+          photometricInterpretation,
+          planarConfiguration: 0,
+        };
+        const isRequired = (length: number) =>
+          isColorConversionRequired({ ...frame, pixelDataLength: length });
 
-    it('applies the 422 length heuristic', () => {
-      // columns=4, rows=3:
-      // expected length = (3*ceil(4/2) + floor(4/2)) * ceil(3/2) + floor(3/2)*4
-      //                 = (3*2 + 2) * 2 + 1*4 = 8*2 + 4 = 20
-      const base = {
-        rows: 3,
-        columns: 4,
-        photometricInterpretation: 'YBR_PARTIAL_422',
-        planarConfiguration: 0,
-      };
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 20 })).toBe(
-        true
-      );
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 24 })).toBe(
-        false
-      );
-    });
+        expect(isRequired(pixelDataLength)).toBe(true);
+        // A decoder or a server gave RGB, or RGBA.
+        expect(isRequired(3 * columns * rows)).toBe(false);
+        expect(isRequired(4 * columns * rows)).toBe(false);
+      }
+    );
 
     it('falls through to the default branch based on PMI and planarConfiguration', () => {
       // columns=2, rows=2 -> RGBA guard length would be 16; use 12 so the
@@ -683,7 +744,7 @@ describe('pixelMath', () => {
   });
 
   // ---------------------------------------------------------------------
-  // shared/getMinMax and imageLoader/getMinMax (near-duplicate implementations)
+  // Both DICOM import paths expose the core pixel range calculation.
   // ---------------------------------------------------------------------
   describe.each([
     ['shared/getMinMax', getMinMaxShared],
@@ -749,8 +810,11 @@ describe('pixelMath', () => {
       expect(validatePixelDataType(0, 255, Uint8Array as any)).toBe(true);
     });
 
-    it('validatePixelDataType returns false for a non-matching type', () => {
-      expect(validatePixelDataType(0, 255, Uint16Array as any)).toBe(false);
+    it('accepts wider targets and rejects truncating or wrapping targets', () => {
+      expect(validatePixelDataType(0, 255, Uint16Array)).toBe(true);
+      expect(validatePixelDataType(-1, 255, Uint16Array)).toBe(false);
+      expect(validatePixelDataType(0, 256, Uint8Array)).toBe(false);
+      expect(validatePixelDataType(-1.5, 10, Int16Array)).toBe(false);
     });
   });
 
@@ -898,29 +962,64 @@ describe('pixelMath', () => {
       //   (1,0) = avg(0,10)=5      (0,1) = avg(0,20)=10   (2,1) = avg(10,30)=20
       //   (1,1) = avg(0,10,20,30)=15
       //   (1,2) = avg(20,30)=25
-      const src = { rows: 2, columns: 2, data: [0, 10, 20, 30] };
-      const dest = { rows: 3, columns: 3, data: new Array(9).fill(-1) };
+      const src = { rows: 2, columns: 2, pixelData: [0, 10, 20, 30] };
+      const dest = { rows: 3, columns: 3, pixelData: new Array(9).fill(-1) };
       const result = bilinear(src, dest);
       expect(result).toEqual([0, 5, 10, 10, 15, 20, 20, 25, 30]);
-      expect(result).toBe(dest.data); // writes into dest.data in place
+      expect(result).toBe(dest.pixelData); // writes into dest.pixelData in place
     });
 
     it('is a no-op copy when src and dest have the same dimensions', () => {
-      const src = { rows: 2, columns: 2, data: [1, 2, 3, 4] };
-      const dest = { rows: 2, columns: 2, data: new Array(4).fill(-1) };
+      const src = { rows: 2, columns: 2, pixelData: [1, 2, 3, 4] };
+      const dest = { rows: 2, columns: 2, pixelData: new Array(4).fill(-1) };
       bilinear(src, dest);
-      expect(dest.data).toEqual([1, 2, 3, 4]);
+      expect(dest.pixelData).toEqual([1, 2, 3, 4]);
     });
 
-    it('BUG: produces NaN when a destination dimension is 1 (division by zero in the offset formula)', () => {
-      // xSrc = (x * (srcColumns - 1)) / (columns - 1); when columns===1 this
-      // is 0/0 = NaN for every x (and symmetrically for rows). This looks
-      // like an unhandled edge case rather than intentional behavior -- see
-      // "suspected bugs" in the final report.
-      const src = { rows: 2, columns: 2, data: [0, 10, 20, 30] };
-      const dest = { rows: 1, columns: 1, data: [-1] };
-      bilinear(src, dest);
-      expect(Number.isNaN(dest.data[0])).toBe(true);
+    it('maps a destination dimension of 1 to the first source row/column', () => {
+      const src = { rows: 2, columns: 2, pixelData: [0, 10, 20, 30] };
+
+      const singleRow = {
+        rows: 1,
+        columns: 3,
+        pixelData: new Array(3).fill(-1),
+      };
+      bilinear(src, singleRow);
+      expect(singleRow.pixelData).toEqual([0, 5, 10]);
+
+      const singleColumn = {
+        rows: 3,
+        columns: 1,
+        pixelData: new Array(3).fill(-1),
+      };
+      bilinear(src, singleColumn);
+      expect(singleColumn.pixelData).toEqual([0, 10, 20]);
+    });
+
+    it('throws for a frame with more than one sample per pixel', () => {
+      // bilinear only interpolates one sample per pixel; a color frame must
+      // use replicate instead of silently mixing channels
+      const src = {
+        rows: 1,
+        columns: 2,
+        samplesPerPixel: 3,
+        pixelData: [10, 20, 30, 40, 50, 60],
+      };
+      const dest = { rows: 1, columns: 3, pixelData: new Array(9).fill(-1) };
+      expect(() => bilinear(src, dest)).toThrow(/samplesPerPixel/);
+      expect(dest.pixelData).toEqual(new Array(9).fill(-1));
+    });
+
+    it('throws for palette indices, whose mean is the index of another color', () => {
+      const src = {
+        rows: 1,
+        columns: 2,
+        samplesPerPixel: 1,
+        photometricInterpretation: 'PALETTE COLOR',
+        pixelData: [0, 10],
+      };
+      const dest = { rows: 1, columns: 3, pixelData: new Array(3).fill(-1) };
+      expect(() => bilinear(src, dest)).toThrow(/PALETTE COLOR/);
     });
   });
 
@@ -941,15 +1040,11 @@ describe('pixelMath', () => {
       expect(result).toBe(dest.pixelData);
     });
 
-    it('BUG: corrupts output when samplesPerPixel > 1 (RGB) because x/y offsets are not scaled by samplesPerPixel', () => {
+    it('replicates whole pixels when samplesPerPixel > 1 (RGB)', () => {
       // src is 2x2 RGB (samplesPerPixel=3): pixel(0,0)=[1,2,3],
       // pixel(0,1)=[4,5,6], pixel(1,0)=[7,8,9], pixel(1,1)=[10,11,12].
-      // Upscaling to 2x4 SHOULD replicate whole (r,g,b) triples, but the
-      // source computes `yOff = y * columns` (missing `* samplesPerPixel`)
-      // and indexes `pixelData[yOff + x + sample]` (missing `x *
-      // samplesPerPixel`), so writes for different x/sample combinations
-      // collide and overwrite each other. This regression-pins the CURRENT
-      // (incorrect) behavior; see "suspected bugs" in the final report.
+      // dest 2x4: columns 0,1,2 map to src column 0 and column 3 to src
+      // column 1, so each (r,g,b) triple is copied as a unit.
       const src = {
         rows: 2,
         columns: 2,
@@ -962,13 +1057,51 @@ describe('pixelMath', () => {
         pixelData: new Array(24).fill(-1),
       };
       replicate(src, dest);
-      // Only indices 0-9 ever get touched (should have been the full 24
-      // for a correctly-scaled 2x4x3 buffer), and several of those are
-      // overwritten multiple times by unrelated source samples.
-      expect(dest.pixelData.slice(0, 10)).toEqual([
-        1, 1, 1, 4, 7, 7, 7, 10, 11, 12,
+      expect(dest.pixelData).toEqual([
+        1, 2, 3, 1, 2, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 8, 9, 7, 8, 9, 10, 11,
+        12,
       ]);
-      expect(dest.pixelData.slice(10)).toEqual(new Array(14).fill(-1));
+    });
+
+    it('replicates each plane of a frame with planarConfiguration 1', () => {
+      // The image of the test above, stored as RR RR, GG GG, BB BB.
+      const src = {
+        rows: 2,
+        columns: 2,
+        samplesPerPixel: 3,
+        planarConfiguration: 1,
+        pixelData: [1, 4, 7, 10, 2, 5, 8, 11, 3, 6, 9, 12],
+      };
+      const dest = {
+        rows: 2,
+        columns: 4,
+        pixelData: new Array(24).fill(-1),
+      };
+      replicate(src, dest);
+      expect(dest.pixelData).toEqual([
+        1, 1, 1, 4, 7, 7, 7, 10, 2, 2, 2, 5, 8, 8, 8, 11, 3, 3, 3, 6, 9, 9, 9,
+        12,
+      ]);
+    });
+
+    it('maps a destination dimension of 1 to the first source row/column', () => {
+      const src = { rows: 2, columns: 2, pixelData: [0, 10, 20, 30] };
+
+      const singleRow = {
+        rows: 1,
+        columns: 4,
+        pixelData: new Array(4).fill(-1),
+      };
+      replicate(src, singleRow);
+      expect(singleRow.pixelData).toEqual([0, 0, 0, 10]);
+
+      const singleColumn = {
+        rows: 4,
+        columns: 1,
+        pixelData: new Array(4).fill(-1),
+      };
+      replicate(src, singleColumn);
+      expect(singleColumn.pixelData).toEqual([0, 0, 0, 20]);
     });
   });
 });

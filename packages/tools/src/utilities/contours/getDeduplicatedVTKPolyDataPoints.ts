@@ -24,38 +24,21 @@ export function getDeduplicatedVTKPolyDataPoints(polyData, bypass = false) {
     return { points: pointsArray, lines: linesArray };
   }
 
+  // A negative zero prints as 0, so equal coordinates share a key.
   const newPoints = [];
-  for (const [i, pt] of pointsArray.entries()) {
-    // Todo: This is an n^2 algorithm - consider using a Map<string,Point3>.
-    // Generates a reasonable amount of garbage, but I think the performance
-    //  of that is better than doing repeated compares across the entire array.
-    const index = newPoints.findIndex(
-      (point) => point[0] === pt[0] && point[1] === pt[1] && point[2] === pt[2]
-    );
-
-    if (index >= 0) {
-      linesArray.map((line) => {
-        if (line.a === i) {
-          line.a = index;
-        }
-        if (line.b === i) {
-          line.b = index;
-        }
-        return line;
-      });
-    } else {
-      const newIndex = newPoints.length;
-      newPoints.push(pt);
-      linesArray.map((line) => {
-        if (line.a === i) {
-          line.a = newIndex;
-        }
-        if (line.b === i) {
-          line.b = newIndex;
-        }
-        return line;
-      });
+  const indexByPoint = new Map();
+  const merged = pointsArray.map((point) => {
+    const key = point.join();
+    let index = indexByPoint.get(key);
+    if (index === undefined) {
+      index = newPoints.push(point) - 1;
+      indexByPoint.set(key, index);
     }
+    return index;
+  });
+  for (const line of linesArray) {
+    line.a = merged[line.a];
+    line.b = merged[line.b];
   }
 
   const newLines = linesArray.filter((line) => line.a !== line.b);

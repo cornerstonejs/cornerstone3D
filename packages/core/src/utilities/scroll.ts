@@ -1,34 +1,56 @@
-import { Events } from '../enums';
-import StackViewport from '../RenderingEngine/StackViewport';
-import VolumeViewport from '../RenderingEngine/VolumeViewport';
-import type {
-  ScrollOptions,
-  EventTypes,
-  IViewport,
-  IVideoViewport,
-  IStackViewport,
-} from '../types';
-import getVolumeViewportScrollInfo from './getVolumeViewportScrollInfo';
-import snapFocalPointToSlice from './snapFocalPointToSlice';
+import type { ScrollOptions, IViewport } from '../types';
+import scrollViewport from '../RenderingEngine/Viewports/viewportScroll';
 import getEnabledElement from '../getEnabledElement';
-import triggerEvent from './triggerEvent';
-import eventTarget from '../eventTarget';
-import { getViewportContentMode } from './viewportCapabilities';
+import { readContentMode } from '../internal/viewportContentMode';
 
 /**
- * It scrolls one slice in the Stack or Volume Viewport, it uses the options provided
- * to determine the slice to scroll to. For Stack Viewport, it scrolls in the 1 or -1
- * direction, for Volume Viewport, it uses the camera and focal point to determine the
- * slice to scroll to based on the spacings.
+ * A viewport that scrolls through the images of a list of image ids: a
+ * planar, video or ECG viewport.
+ */
+type ImageScrollViewport = IViewport & {
+  getImageIds(): string[];
+  getCurrentImageIdIndex(): number;
+  scroll(delta: number, ...args: unknown[]): unknown;
+};
+
+/**
+ * Scrolls a viewport by `options.delta` steps, with the scroll that
+ * `scroll()` of a planar and of a video viewport has (see
+ * `scrollViewport`): the same request gives the same position and the same
+ * event by either.
+ *
+ * - `delta` is a number of steps: an image of a stack, a slice of a volume
+ *   along the view in any orientation, or the `scrollStep` of a video.
+ * - `loop` wraps at both ends instead of stopping there.
+ * - `scrollSlabs` makes a step the slab thickness of the source in volume
+ *   mode. A stack has no slab: a step stays one image.
+ * - `volumeId` names another volume of the viewport whose spacing along the
+ *   view gives the step in volume mode.
+ * - `debounceLoading` is passed to a registered viewport that scrolls
+ *   itself. A planar and a video viewport do not read it.
+ *
+ * A fast scroll through a stack whose images are not loaded loads the image
+ * where the user stops first. An image waits while two before it are on their
+ * way, 40 ms at most, and is not loaded when the scroll has gone on by then.
+ *
+ * A scroll without `loop` that stops at the first or the last position fires
+ * SCROLL_OUT_OF_BOUNDS on the element of the viewport and on the
+ * eventTarget. An ECG viewport scrolls in time and has no such end. A
+ * viewport that has no index to scroll, as a 3D or a whole slide viewport,
+ * is left as it is.
+ *
+ * @returns For a stack, resolves when the image shows, when its load failed, or
+ * when a later scroll passed it by, with the ID of that image in each case:
+ * `getCurrentImageId()` of the viewport names the image on display. For a volume
+ * the ID of the image of the slice, if it shows a single one. Undefined for a
+ * viewport that is not planar.
  * @param viewport - The viewport in which to scroll
  * @param options - Options to use for scrolling, including direction, invert, and volumeId
- * @returns
  */
 export default function scroll(
-  viewport: IViewport | IVideoViewport,
+  viewport: IViewport,
   options: ScrollOptions
-): void {
-  // check if viewport is disabled then throw error
+): Promise<string | undefined> {
   const enabledElement = getEnabledElement(viewport.element);
 
   if (!enabledElement) {
@@ -36,120 +58,24 @@ export default function scroll(
   }
 
   if (
-    viewport instanceof StackViewport &&
-    viewport.getImageIds().length === 0
+    readContentMode(viewport) === 'stack' &&
+    (viewport as ImageScrollViewport).getImageIds().length === 0
   ) {
     throw new Error('Scroll::Stack Viewport has no images');
   }
 
-  const { volumeId, delta, scrollSlabs } = options;
-
-  if (viewport instanceof VolumeViewport) {
-    scrollVolume(viewport, volumeId, delta, scrollSlabs);
-  } else {
-    // An ECG scrolls in time, and has no slice bounds.
-    if (getViewportContentMode(viewport) === 'ecg') {
-      (viewport as unknown as IStackViewport).scroll(delta);
-      return;
-    }
-
-    if (
-      typeof (viewport as IStackViewport).getCurrentImageIdIndex !==
-        'function' ||
-      typeof (viewport as IStackViewport).scroll !== 'function'
-    ) {
-      // Viewports without index-based scrolling (e.g. Generic 3D volume
-      // rendering) ignore scroll requests instead of throwing.
-      return;
-    }
-
-    const imageIdIndex = viewport.getCurrentImageIdIndex();
-
-    if (
-      imageIdIndex + delta >
-        (viewport as IStackViewport).getImageIds().length - 1 ||
-      imageIdIndex + delta < 0
-    ) {
-      const eventData: EventTypes.StackScrollOutOfBoundsEventDetail = {
-        imageIdIndex,
-        direction: delta,
-      };
-      triggerEvent(eventTarget, Events.STACK_SCROLL_OUT_OF_BOUNDS, eventData);
-    }
-
-    (viewport as IStackViewport).scroll(
-      delta,
-      options.debounceLoading,
-      options.loop
-    );
+  if (readContentMode(viewport) === 'ecg') {
+    (viewport as ImageScrollViewport).scroll(options.delta);
+    return Promise.resolve(undefined);
   }
-}
-
-export function scrollVolume(
-  viewport: VolumeViewport,
-  volumeId: string,
-  delta: number,
-  scrollSlabs = false
-) {
-  const useSlabThickness = scrollSlabs;
-
-  const { numScrollSteps, currentStepIndex, sliceRangeInfo } =
-    getVolumeViewportScrollInfo(viewport, volumeId, useSlabThickness);
-
-  if (numScrollSteps === 0) return;
-
-  if (!sliceRangeInfo) {
-    return;
-  }
-
-  const { sliceRange, spacingInNormalDirection, camera } = sliceRangeInfo;
-  const { focalPoint, viewPlaneNormal, position } = camera;
-
-  const { newFocalPoint, newPosition } = snapFocalPointToSlice(
-    focalPoint,
-    position,
-    sliceRange,
-    viewPlaneNormal,
-    spacingInNormalDirection,
-    delta
-  );
-
-  viewport.setCamera({
-    focalPoint: newFocalPoint,
-    position: newPosition,
-  });
-  viewport.render();
-
-  const desiredStepIndex = currentStepIndex + delta;
-
-  const VolumeScrollEventDetail: EventTypes.VolumeScrollOutOfBoundsEventDetail =
-    {
-      volumeId,
-      viewport,
-      delta,
-      desiredStepIndex,
-      currentStepIndex,
-      numScrollSteps,
-      currentImageId: viewport.getCurrentImageId(),
-    };
 
   if (
-    (desiredStepIndex > numScrollSteps || desiredStepIndex < 0) &&
-    viewport.getCurrentImageId() // Check that we are in the plane of acquisition
+    typeof (viewport as ImageScrollViewport).getCurrentImageIdIndex !==
+      'function' ||
+    typeof (viewport as ImageScrollViewport).scroll !== 'function'
   ) {
-    // One common use case of this trigger might be to load the next
-    // volume in a time series or the next segment of a partially loaded volume.
-
-    triggerEvent(
-      eventTarget,
-      Events.VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS,
-      VolumeScrollEventDetail
-    );
-  } else {
-    triggerEvent(
-      eventTarget,
-      Events.VOLUME_VIEWPORT_SCROLL,
-      VolumeScrollEventDetail
-    );
+    return Promise.resolve(undefined);
   }
+
+  return scrollViewport(viewport, options);
 }

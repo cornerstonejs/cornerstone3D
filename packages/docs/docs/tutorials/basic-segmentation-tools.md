@@ -1,20 +1,18 @@
 ---
 id: basic-segmentation-tools
 title: Segmentation Tools
-summary: Comprehensive guide to implementing segmentation tools in Cornerstone3D, including brush tools, volume loading, and rendering segmentations across multiple viewports
+summary: Paint a labelmap with a brush in three planes, undo a stroke, and change a segment from your own code with a preview
 ---
 
 # Segmentation Tools
 
-In this tutorial, you will learn how to use the segmentation tools to draw and edit segmentations.
+In this tutorial, you will paint a segment with a brush, take a stroke back, and
+change the segment from your own code.
 
 ## Preface
 
-In order to render a volume we need:
-
-- Initialize cornerstone and related libraries.
-- HTMLDivElements to render different orientation of the volume (e.g., one for Axial, one for Sagittal)
-- The path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
 
@@ -25,14 +23,12 @@ import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 
-await coreInit();
-await dicomImageLoaderInit();
-await cornerstoneToolsInit();
+coreInit();
+dicomImageLoaderInit();
+cornerstoneToolsInit();
 ```
 
-We have already stored images on a server for the purpose of this tutorial.
-
-First let's create three HTMLDivElements and style them to contain viewports for Axial, Sagittal, and Coronal views.
+First let's create three elements and style them to contain viewports for Axial, Sagittal, and Coronal views.
 
 ```js
 const content = document.getElementById('content');
@@ -63,17 +59,16 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 ```
 
-For the brush tool, add the `BrushTool`. Both these tools should be added to the `Cornerstone3D` via the `addTool` API and the `ToolGroup`:
+Register the brush tool with Cornerstone and then add it to your tool group.
 
 ```js
 addTool(BrushTool);
 ```
 
-for the toolGroup:
+Create the group that handles painting in all three viewports.
 
 ```js
 const toolGroupId = 'CT_TOOLGROUP';
-// Define tool groups to add the segmentation display tool to
 const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
 // Segmentation Tools
@@ -92,8 +87,7 @@ Next, we can deal with volume loading. First, let's load the actual
 CT volume we are intending to use for rendering.
 
 ```js
-const volumeName = 'CT_VOLUME_ID';
-const volumeId = `${volumeName}`;
+const volumeId = 'CT_VOLUME_ID';
 
 // Define a volume in memory for CT
 const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -112,7 +106,7 @@ volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
 });
 ```
 
-Then, add the created segmentation to the `Cornerstone3DTools` segmentation state. This is done via the `addSegmentation` API:
+Then, add the created segmentation to the `Cornerstone3DTools` segmentation state. Use `segmentation.addSegmentations`.
 
 ```js
 // Add the segmentations to state. As seen the labelmap data
@@ -120,11 +114,11 @@ Then, add the created segmentation to the `Cornerstone3DTools` segmentation stat
 segmentation.addSegmentations([
   {
     segmentationId,
+    segments: { 1: { label: 'Bone' } },
     representation: {
       // The type of segmentation
       type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      // The actual segmentation data, in the case of labelmap this is a
-      // reference to the source volume of the segmentation.
+      // This ID identifies the derived mask, separate from the CT.
       data: {
         volumeId: segmentationId,
       },
@@ -133,10 +127,10 @@ segmentation.addSegmentations([
 ]);
 ```
 
-:::note Important
-Creation and addition of a segmentation to the `Cornerstone3DTools` segmentation state does not render it on the viewports. `Cornerstone3DTools` have decoupled `Segmentation` from a `Segmentation Representation`. In short, the `Segmentation` has the necessary data
-for rendering different `Segmentation Representation`s such as `Labelmap`, `Contour` (not supported yet, see roadmap). So you can have multiple `representation` of a single `Segmentation`. Read more at the end of this tutorial.
-:::
+This segmentation uses the `default` collection. Any compatible viewport
+showing this CT can display the labelmap. For editing, select the segmentation
+explicitly in each pane after mounting the CT. A pane can display the mask
+without having a brush target.
 
 Let's create a rendering engine and add viewports, and let the ToolGroup know about the viewports it is acting on:
 
@@ -153,7 +147,7 @@ const viewportId3 = 'CT_CORONAL';
 const viewportInputArray = [
   {
     viewportId: viewportId1,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element1,
     defaultOptions: {
       orientation: Enums.OrientationAxis.AXIAL,
@@ -161,7 +155,7 @@ const viewportInputArray = [
   },
   {
     viewportId: viewportId2,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element2,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -169,7 +163,7 @@ const viewportInputArray = [
   },
   {
     viewportId: viewportId3,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element3,
     defaultOptions: {
       orientation: Enums.OrientationAxis.CORONAL,
@@ -184,59 +178,113 @@ toolGroup.addViewport(viewportId2, renderingEngineId);
 toolGroup.addViewport(viewportId3, renderingEngineId);
 ```
 
-Let's set the volume to load and set it on the viewports
+Start the load, mount the volume in the three panes, then choose the brush target
+with `context.forViewport(viewport)` from `@cornerstonejs/tools`.
 
 ```js
-// Set the volume to load
-await volume.load();
+// Start the load. The panes draw each slice as it arrives.
+volume.load();
 
-// Set volumes on the viewports
-await setVolumesForViewports(
-  renderingEngine,
-  [
-    {
-      volumeId,
-      callback: ({ volumeActor }) => {
-        // set the windowLevel after the volumeActor is created
-        volumeActor
-          .getProperty()
-          .getRGBTransferFunction(0)
-          .setMappingRange(-180, 220);
-      },
-    },
-  ],
-  [viewportId1, viewportId2, viewportId3]
+// Register the volume once and show it on the viewports
+const displaySetId = 'ctVolume';
+
+displaySetRegistry.add(displaySetId, {
+  imageIds,
+  volumeId,
+});
+
+await Promise.all(
+  [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+    const viewport = renderingEngine.getViewport(viewportId);
+
+    await viewport.setDisplaySets({ displaySetId });
+    context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+    viewport.setDisplaySetAppearance(displaySetId, {
+      voiRange: { lower: -180, upper: 220 },
+    });
+  })
 );
 ```
 
-Finally, we create a labelmap representation of the segmentation and
-add it to the toolGroup
+All three viewports share this labelmap. Render the panes and paint on
+one slice. The other views will show the same edits at the intersection.
 
 ```js
-await segmentation.addLabelmapRepresentationToViewportMap({
-  [viewportId1]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  [viewportId2]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  [viewportId3]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-});
-
 // Render the image
 renderingEngine.render();
 ```
+
+## Undo a stroke
+
+Everything that the user does is a step on one list: a stroke, a measurement, a
+decision about a preview. One call gives the usual shortcuts for the viewport
+that has the focus: Ctrl or Cmd+Z, Redo, Enter to accept and Escape to cancel.
+
+```js
+hotkeys.bind(viewportGrid);
+```
+
+For buttons, call the list yourself:
+
+```js
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+
+history.undo();
+history.redo();
+```
+
+## Edit the segment from your code
+
+An algorithm, a server or a model gives you voxels. Pass them to
+`segmentation.modifySegment` with the live segment and the grid that they belong
+to. This is the editor of the brush, so locks, overlap, all viewports and Undo
+work alike.
+
+```js
+/** Mark everything above 300 HU, as a preview. */
+async function findBone(viewport) {
+  const [width, height, slices] = volume.dimensions;
+  const bone = segmentation.get(segmentationId).segment(1);
+  const data = new Uint8Array(width * height * slices);
+  // Your own code reads the voxels, so the CT has to be complete.
+  await new Promise((resolve) => volume.load(resolve));
+  if (!volume.loadStatus.loaded) throw new Error('An image did not load');
+  const voxels = volume.voxelManager.getCompleteScalarDataArray();
+  for (let i = 0; i < data.length; i++) data[i] = voxels[i] > 300 ? 1 : 0;
+
+  return segmentation.modifySegment(
+    bone,
+    'add', // or 'remove' or 'set'
+    { grid: volume, data },
+    { viewport, preview: true }
+  );
+}
+```
+
+- `'add'` keeps what the segment has, `'remove'` erases the marked voxels of this
+  segment only, and `'set'` replaces its whole shape.
+- The grid is compared with the mask. A result for another resolution is
+  rejected, and nothing is stored at a wrong place.
+- `false` means that nothing changed, or that the edit was refused, for example
+  by a lock.
+
+The preview shows in all three panes and is not stored yet. The user decides:
+
+```js
+acceptButton.onclick = () => segmentation.getPreview(viewport)?.accept();
+rejectButton.onclick = () => segmentation.getPreview(viewport)?.reject();
+```
+
+Accept is a step of its own. One Undo opens the preview again, and the next one
+takes it away.
+
+Without `preview: true` the voxels are stored at once, as one step. To keep the
+voxels of other segments under the new ones, pass `overwriteMode: 'none'`. For a
+model that runs for seconds, pass a function instead of `data`, so that it can be
+cancelled and never overwrites a newer stroke. See
+[Edit segments from your application](../migration-guides/6x/for-humans/10-edit-segments.md).
 
 ## Final code
 
@@ -249,7 +297,8 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
+  utilities,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import {
@@ -257,11 +306,12 @@ import {
   ToolGroupManager,
   Enums as csToolsEnums,
   addTool,
-  BidirectionalTool,
   BrushTool,
+  context,
+  hotkeys,
   segmentation,
 } from '@cornerstonejs/tools';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const { ViewportType } = Enums;
 
@@ -291,17 +341,25 @@ viewportGrid.appendChild(element2);
 viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
+
+function addButton(title, onClick) {
+  const button = document.createElement('button');
+
+  button.textContent = title;
+  button.onclick = onClick;
+  content.insertBefore(button, viewportGrid);
+}
 // ============================= //
 
 /**
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
-  await cornerstoneToolsInit();
+  coreInit();
+  dicomImageLoaderInit();
+  cornerstoneToolsInit();
 
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
@@ -315,7 +373,6 @@ async function run() {
   addTool(BrushTool);
 
   const toolGroupId = 'CT_TOOLGROUP';
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Segmentation Tools
@@ -325,8 +382,7 @@ async function run() {
     bindings: [{ mouseButton: csToolsEnums.MouseBindings.Primary }],
   });
 
-  const volumeName = 'CT_VOLUME_ID';
-  const volumeId = `${volumeName}`;
+  const volumeId = 'CT_VOLUME_ID';
 
   // Define a volume in memory for CT
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -343,11 +399,11 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: { 1: { label: 'Bone' } },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        // The actual segmentation data, in the case of labelmap this is a
-        // reference to the source volume of the segmentation.
+        // This ID identifies the derived mask, separate from the CT.
         data: {
           volumeId: segmentationId,
         },
@@ -363,7 +419,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -371,7 +427,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -379,7 +435,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -394,50 +450,66 @@ async function run() {
   toolGroup.addViewport(viewportId2, renderingEngineId);
   toolGroup.addViewport(viewportId3, renderingEngineId);
 
-  // Set the volume to load
-  await volume.load();
+  // Start the load. The panes draw each slice as it arrives.
+  volume.load();
 
-  // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId,
-        callback: ({ volumeActor }) => {
-          // set the windowLevel after the volumeActor is created
-          volumeActor
-            .getProperty()
-            .getRGBTransferFunction(0)
-            .setMappingRange(-180, 220);
-        },
-      },
-    ],
-    [viewportId1, viewportId2, viewportId3]
-  );
+  // Register the volume once and show it on the viewports
+  const displaySetId = 'ctVolume';
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
   });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      context.forViewport(viewport).configure({
+        activeSegmentationId: segmentationId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
+        voiRange: { lower: -180, upper: 220 },
+      });
+    })
+  );
 
   // Render the image
   renderingEngine.render();
+
+  // Undo, Redo, Enter to accept and Escape to cancel, for the focused pane
+  hotkeys.bind(viewportGrid);
+
+  const viewport = renderingEngine.getViewport(viewportId1);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+
+  /** Mark everything above 300 HU, as a preview. */
+  async function findBone() {
+    const [width, height, slices] = volume.dimensions;
+    const bone = segmentation.get(segmentationId).segment(1);
+    const data = new Uint8Array(width * height * slices);
+    // Your own code reads the voxels, so the CT has to be complete.
+    await new Promise((resolve) => volume.load(resolve));
+    if (!volume.loadStatus.loaded) throw new Error('An image did not load');
+    const voxels = volume.voxelManager.getCompleteScalarDataArray();
+    for (let i = 0; i < data.length; i++) data[i] = voxels[i] > 300 ? 1 : 0;
+
+    return segmentation.modifySegment(
+      bone,
+      'add',
+      { grid: volume, data },
+      { viewport, preview: true }
+    );
+  }
+
+  addButton('Find bone', findBone);
+  addButton('Accept', () => segmentation.getPreview(viewport)?.accept());
+  addButton('Reject', () => segmentation.getPreview(viewport)?.reject());
+  addButton('Undo', () => history.undo());
+  addButton('Redo', () => history.redo());
 }
 
 run();
@@ -445,7 +517,8 @@ run();
 
 </details>
 
-You should be able to draw segmentations with the brush tool
+You should be able to draw segmentations with the brush tool, take a stroke back
+with Undo, and accept or reject the bone that your code found.
 
 ![](../assets/basic-segmentation-tools.png)
 
@@ -455,10 +528,19 @@ Learn more about:
 
 - [Segmentation](../concepts/cornerstone-tools/segmentation/index.md)
 - [SegmentationTools](../concepts/cornerstone-tools/segmentation/segmentation-tools.md)
+- [Edit segments from your application](../migration-guides/6x/for-humans/10-edit-segments.md)
+- [Undo and previews](../migration-guides/6x/for-humans/11-undo-and-previews.md)
+- [Save and load a segmentation](../how-to-guides/save-and-load-a-segmentation.md), or its
+  [contours](../how-to-guides/save-and-load-contours.md)
+- [Show it as a surface in 3D](./volume-3d-and-surface.md)
+- [Open and close a viewer](../how-to-guides/open-and-close-a-viewer.md), and how to let go of a mask
+
+The <a href="/live-examples/editSegments.html" target="_blank">Edit Segments from Your Application</a>
+example has every operation, overlap, a model for two organs and Cancel.
 
 :::note Tip
 
-- Visit [Examples](examples.md#run-examples-locally) page to see how to run the examples locally.
-- Check how to debug examples in the [Debugging](examples.md#debugging) section.
+- Visit [Examples](/docs/tutorials/examples#run-examples-locally) page to see how to run the examples locally.
+- Check how to debug examples in the [Debugging](/docs/tutorials/examples#source-code-and-debugging) section.
 
 :::

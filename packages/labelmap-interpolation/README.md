@@ -1,59 +1,45 @@
-# Cornerstone Segmentation Labelmap Interpolation
+# Labelmap interpolation
 
-This package provides a utility for interpolating labelmaps in 3D medical imaging. It leverages the power of `itk-wasm` and `@itk-wasm/morphological-contour-interpolation` to perform morphological contour interpolation between segmented slices.
+Draw one segment on two or more slices with a gap between them. Use `interpolate` to fill that gap with the [ITK morphological contour interpolation](https://www.npmjs.com/package/@itk-wasm/morphological-contour-interpolation) worker.
 
-## Overview
-
-When creating segmentations in 3D medical imaging, it's often time-consuming to manually segment every slice. This package allows you to segment only a subset of slices and then automatically interpolate the segmentation between those slices, significantly reducing the time required for complete 3D segmentation.
-
-## Installation
-
-```bash
+```sh
 npm install @cornerstonejs/labelmap-interpolation
 ```
 
-## Usage
+## Apply an edit
 
-### Basic Usage
-
-```typescript
+```ts
 import { interpolate } from '@cornerstonejs/labelmap-interpolation';
 
-// Run interpolation on a specific segment
-interpolate({
-  segmentationId: 'MY_SEGMENTATION_ID',
-  segmentIndex: 1, // The segment index to interpolate
-});
+const target = { segmentationId: 'liver', segmentIndex: 7 };
+const changed = await interpolate({ ...target, viewport });
 ```
 
-### With Configuration Options
+The viewport selects the phase and checks that this segment is editable. Omit the viewport for a data operation, and pass `dimensionGroupNumber` for a 4D segmentation. A successful edit is always one undo step.
 
-```typescript
-import { interpolate } from '@cornerstonejs/labelmap-interpolation';
+The worker reads committed voxels of the selected segment. The result only fills empty voxels, so a segment between the drawn slices keeps its shape. It cannot overwrite a newer edit. A refused, stale, canceled or unchanged result returns `false`.
 
-// Run interpolation with custom configuration
-interpolate({
-  segmentationId: 'MY_SEGMENTATION_ID',
-  segmentIndex: 1,
-  configuration: {
-    axis: 2, // Axis along which to perform interpolation (0=X, 1=Y, 2=Z)
-    noHeuristicAlignment: false, // Whether to disable heuristic alignment
-    noUseDistanceTransform: false, // Whether to disable distance transform
-    useCustomSlicePositions: false, // Whether to use custom slice positions
-    preview: false, // Whether to preview the interpolation result
-  },
+## Review before applying
+
+```ts
+import { segmentation } from '@cornerstonejs/tools';
+
+const ready = await interpolate({
+  ...target,
+  viewport,
+  preview: true,
+  configuration: { axis: 2 },
 });
+
+acceptButton.disabled = rejectButton.disabled = !ready;
+// Ask for the preview on each click. Undo and Redo open another one.
+acceptButton.onclick = () => segmentation.getPreview(viewport)?.accept();
+rejectButton.onclick = () => segmentation.getPreview(viewport)?.reject();
 ```
 
-## How It Works
+Use an actual viewport for a preview. The preview is one undo step, and accepting it is another: undoing the acceptance opens the preview again. Rejecting leaves the stored mask alone. In 6.0 `preview` belongs beside `viewport`. The old nested flag under `configuration` did not create a preview.
 
-The interpolation process works by:
-
-1. Taking a segmentation volume with segments on non-adjacent slices
-2. Using morphological contour interpolation to fill in the missing slices
-3. Updating the segmentation volume with the interpolated data
-
-The package uses web workers to perform the interpolation in a background thread, preventing UI freezes during computation.
+The optional `configuration` object passes `axis`, `noHeuristicAlignment`, `noUseDistanceTransform` and `useCustomSlicePositions` to ITK. To run offline, serve the contents of the installed ITK interpolation package's `dist/pipelines` directory and pass its absolute URL as `configuration.pipelinesBaseUrl`.
 
 ## License
 

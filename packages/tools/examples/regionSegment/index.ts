@@ -1,19 +1,19 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  cache,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
-  createImageIdsAndCacheMetaData,
+  loadDemoSeries,
   setTitleAndDescription,
   createInfoSection,
   addManipulationBindings,
   addButtonToToolbar,
   addSliderToToolbar,
+  clearSegmentations,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -41,6 +41,7 @@ const viewportIdCoronal = 'CT_VOLUME_CORONAL';
 const viewportIdSagittal = 'CT_VOLUME_SAGITTAL';
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const displaySetId = 'regionSegment:pt';
 let toolGroup = null;
 
 // ======== Set up page ======== //
@@ -112,15 +113,7 @@ addButtonToToolbar({
 
 addButtonToToolbar({
   title: 'Clear segmentation',
-  onClick: async () => {
-    const labelmapVolume = cache.getVolume(segmentationId);
-    if (labelmapVolume?.voxelManager) {
-      labelmapVolume.voxelManager.clear();
-      segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-        segmentationId
-      );
-    }
-  },
+  onClick: () => clearSegmentations([segmentationId]),
 });
 
 addSliderToToolbar({
@@ -176,7 +169,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -195,8 +188,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(RegionSegmentTool);
@@ -221,12 +225,11 @@ async function run() {
   addManipulationBindings(toolGroup);
 
   // Get Cornerstone imageIds and fetch metadata into RAM
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await loadDemoSeries({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.871108593056125491804754960339',
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.780462962868572737240023906400',
-    wadoRsRoot: 'https://d33do7qe4w26qo.cloudfront.net/dicomweb',
   });
 
   // Define a volume in memory
@@ -243,7 +246,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportIdAxial,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elementAxial,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -252,7 +255,7 @@ async function run() {
     },
     {
       viewportId: viewportIdCoronal,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elementCoronal,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -261,7 +264,7 @@ async function run() {
     },
     {
       viewportId: viewportIdSagittal,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elementSagittal,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -274,14 +277,17 @@ async function run() {
 
   volume.load();
 
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId: volumeId,
-      },
-    ],
-    [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportIdAxial, viewportIdCoronal, viewportIdSagittal].map((viewportId) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId })
+    )
   );
 
   // Set the tool group on the viewport
@@ -291,21 +297,12 @@ async function run() {
 
   [viewportIdAxial, viewportIdCoronal, viewportIdSagittal].forEach(
     (viewportId) => {
-      const viewport = renderingEngine.getViewport(viewportId);
-      viewport.setProperties({
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+      viewport.setDisplaySetAppearance(displaySetId, {
         interpolationType: InterpolationType.NEAREST,
       });
     }
   );
-
-  const segMap = {
-    [viewportIdAxial]: [{ segmentationId }],
-    [viewportIdCoronal]: [{ segmentationId }],
-    [viewportIdSagittal]: [{ segmentationId }],
-  };
-
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
 }
 
 run();

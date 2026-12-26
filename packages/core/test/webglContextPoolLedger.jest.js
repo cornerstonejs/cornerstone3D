@@ -14,7 +14,7 @@ jest.mock('../src/RenderingEngine/vtkClasses', () => ({
 }));
 
 jest.mock('../src/RenderingEngine/helpers/attachWebGLContextEvents', () => ({
-  attachWebGLContextEvents: jest.fn(),
+  attachWebGLContextEvents: jest.fn(() => jest.fn()),
 }));
 
 /** The render buffer of one context holds 8 bytes for each pixel. */

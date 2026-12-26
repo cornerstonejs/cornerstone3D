@@ -20,7 +20,10 @@ jest.mock('@cornerstonejs/core', () => {
   };
 
   return {
+    Enums: jest.requireActual('../../core/src/enums'),
+    eventTarget: new EventTarget(),
     utilities: {
+      HistoryMemo: { DefaultHistoryMemo: { notify: jest.fn() } },
       logger: {
         toolsLog: {
           getLogger: jest.fn(() => toolsLogger),
@@ -32,8 +35,8 @@ jest.mock('@cornerstonejs/core', () => {
   };
 });
 
-jest.mock('../src/stateManagement/annotation/annotationState', () => ({
-  getAnnotations: jest.fn(),
+jest.mock('../src/stateManagement/annotation/toolAnnotations', () => ({
+  getToolCandidates: jest.fn(),
 }));
 
 jest.mock('../src/store/ToolGroupManager', () => ({
@@ -41,7 +44,7 @@ jest.mock('../src/store/ToolGroupManager', () => ({
 }));
 
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
-import { getAnnotations } from '../src/stateManagement/annotation/annotationState';
+import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
 import { getToolGroupForViewport } from '../src/store/ToolGroupManager';
 
 import filterToolsWithAnnotationsForElement from '../src/store/filterToolsWithAnnotationsForElement';
@@ -87,7 +90,7 @@ describe('store/filterToolsWithAnnotationsForElement', () => {
 
   it('excludes tools with no annotations for the element', () => {
     const tool = createFakeTool('ToolA');
-    getAnnotations.mockReturnValue([]);
+    getToolCandidates.mockReturnValue([]);
 
     const result = filterToolsWithAnnotationsForElement(element, [tool]);
 
@@ -96,7 +99,7 @@ describe('store/filterToolsWithAnnotationsForElement', () => {
 
   it('excludes tools whose annotations lookup returns undefined', () => {
     const tool = createFakeTool('ToolA');
-    getAnnotations.mockReturnValue(undefined);
+    getToolCandidates.mockReturnValue(undefined);
 
     const result = filterToolsWithAnnotationsForElement(element, [tool]);
 
@@ -109,7 +112,7 @@ describe('store/filterToolsWithAnnotationsForElement', () => {
     const annotationsA = [createFakeAnnotation({ uid: 'a1' })];
     const annotationsB = [createFakeAnnotation({ uid: 'b1' })];
 
-    getAnnotations.mockImplementation((toolName) =>
+    getToolCandidates.mockImplementation((toolName) =>
       toolName === 'ToolA' ? annotationsA : annotationsB
     );
 
@@ -123,14 +126,14 @@ describe('store/filterToolsWithAnnotationsForElement', () => {
       { tool: toolB, annotations: annotationsB },
     ]);
     // Called with (toolName, element) per tool.
-    expect(getAnnotations).toHaveBeenCalledWith('ToolA', element);
-    expect(getAnnotations).toHaveBeenCalledWith('ToolB', element);
+    expect(getToolCandidates).toHaveBeenCalledWith('ToolA', element);
+    expect(getToolCandidates).toHaveBeenCalledWith('ToolB', element);
   });
 
   it('skips undefined entries in the tools array without throwing', () => {
     const toolA = createFakeTool('ToolA');
     const annotationsA = [createFakeAnnotation()];
-    getAnnotations.mockReturnValue(annotationsA);
+    getToolCandidates.mockReturnValue(annotationsA);
 
     const result = filterToolsWithAnnotationsForElement(element, [
       undefined,
@@ -151,7 +154,7 @@ describe('store/filterToolsWithAnnotationsForElement', () => {
       createFakeAnnotation({ uid: 'kept' }),
       createFakeAnnotation({ uid: 'dropped' }),
     ];
-    getAnnotations.mockReturnValue(rawAnnotations);
+    getToolCandidates.mockReturnValue(rawAnnotations);
 
     const result = filterToolsWithAnnotationsForElement(element, [tool]);
 
@@ -166,7 +169,7 @@ describe('store/filterToolsWithAnnotationsForElement', () => {
     const tool = createFakeTool('ToolA', {
       filterInteractableAnnotationsForElement: jest.fn(() => []),
     });
-    getAnnotations.mockReturnValue([createFakeAnnotation()]);
+    getToolCandidates.mockReturnValue([createFakeAnnotation()]);
 
     const result = filterToolsWithAnnotationsForElement(element, [tool]);
 
@@ -396,7 +399,7 @@ describe('store/cancelActiveManipulations', () => {
 
     // Both tools need annotations on the element to be considered by
     // filterToolsWithAnnotationsForElement.
-    getAnnotations.mockReturnValue([createFakeAnnotation()]);
+    getToolCandidates.mockReturnValue([createFakeAnnotation()]);
 
     const result = cancelActiveManipulations(element);
 
@@ -421,7 +424,7 @@ describe('store/cancelActiveManipulations', () => {
       getToolInstance: (toolName) =>
         toolName === 'ToolA' ? toolInstanceA : toolInstanceB,
     });
-    getAnnotations.mockReturnValue([createFakeAnnotation()]);
+    getToolCandidates.mockReturnValue([createFakeAnnotation()]);
 
     const result = cancelActiveManipulations(element);
 
@@ -441,7 +444,7 @@ describe('store/cancelActiveManipulations', () => {
       },
       getToolInstance: () => toolInstance,
     });
-    getAnnotations.mockReturnValue([createFakeAnnotation()]);
+    getToolCandidates.mockReturnValue([createFakeAnnotation()]);
 
     const result = cancelActiveManipulations(element);
 

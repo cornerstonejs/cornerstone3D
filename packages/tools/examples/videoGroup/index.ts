@@ -1,4 +1,8 @@
-import type { Types } from '@cornerstonejs/core';
+import {
+  adjacentAnnotation,
+  showLists,
+} from '../../../../utils/demo/helpers/annotationLists';
+import type { Types, VideoViewport } from '@cornerstonejs/core';
 import { RenderingEngine, Enums, eventTarget } from '@cornerstonejs/core';
 import {
   addButtonToToolbar,
@@ -46,7 +50,7 @@ const toolGroupId = 'VIDEO_TOOL_GROUP_ID';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Annotation Grouping Tools',
-  'Show a video viewport with controls to allow it to be grouped and ranged'
+  'Draw annotations, switch groups, and share a selected annotation with both groups. Each group keeps its own navigation order.'
 );
 
 const content = document.getElementById('content');
@@ -59,9 +63,9 @@ selectionDiv.style.height = '3em';
 content.appendChild(selectionDiv);
 
 // Create two groupings of items
-const group1 = new cornerstoneTools.annotation.AnnotationGroup();
+const group1 = new Set<string>();
 
-const group2 = new cornerstoneTools.annotation.AnnotationGroup();
+const group2 = new Set<string>();
 
 // ************* Create the cornerstone element.
 const element = document.createElement('div');
@@ -80,10 +84,10 @@ rangeDiv.innerHTML =
 content.appendChild(rangeDiv);
 const rangeElement = document.getElementById('range') as HTMLInputElement;
 rangeElement.onchange = () => {
-  viewport.setTime(Number(rangeElement.value));
+  viewport.seek(Number(rangeElement.value));
 };
 rangeElement.oninput = () => {
-  viewport.setTime(Number(rangeElement.value));
+  viewport.seek(Number(rangeElement.value));
 };
 
 const instructions = document.createElement('p');
@@ -102,24 +106,20 @@ content.append(instructions);
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'videoViewportId';
-const baseEventDetail = {
-  viewportId,
-  renderingEngineId,
-};
-
-let viewport;
+let viewport: VideoViewport;
+let playing = false;
 
 const playButton = addButtonToToolbar({
   id: 'play',
   title: 'Pause',
-  onClick: (evt) => togglePlay(),
+  onClick: () => togglePlay(),
 });
 
 addButtonToToolbar({
   id: 'Clear',
   title: 'Clear Frame Range',
   onClick() {
-    viewport.setFrameRange(null);
+    viewport.setViewState({ frameRange: undefined });
     viewport.play();
   },
 });
@@ -146,21 +146,36 @@ const groupButton = addButtonToToolbar({
   id: 'Group',
   title: 'Group 1',
   onClick() {
-    activeGroup.setVisible(false, baseEventDetail);
+    const previous = activeGroup;
     activeGroup = activeGroup === group1 ? group2 : group1;
     groupButton.innerText = activeGroup === group1 ? 'Group 1' : 'Group 2';
-    activeGroup.setVisible(true, baseEventDetail);
+    showLists(viewport, [previous], [activeGroup]);
+  },
+});
+
+addButtonToToolbar({
+  id: 'Share',
+  title: 'Add selection to both groups',
+  onClick() {
+    const uid = getActiveAnnotation()?.annotationUID;
+    if (!uid) return;
+    group1.add(uid);
+    group2.add(uid);
+    updateAnnotationDiv(uid);
   },
 });
 
 function togglePlay(toggle = undefined) {
   if (toggle === undefined) {
-    toggle = viewport.togglePlayPause();
-  } else if (toggle === true) {
+    toggle = !playing;
+  }
+
+  if (toggle === true) {
     viewport.play();
   } else {
     viewport.pause();
   }
+  playing = toggle;
   playButton.innerText = toggle ? 'Play' : 'Pause';
 }
 
@@ -170,19 +185,7 @@ addButtonToToolbar({
   onClick() {
     const annotation = getActiveAnnotation();
     if (annotation) {
-      const rangeSelection = AnnotationMultiSlice.getFrameRange(annotation);
-      const frame = viewport.getFrameNumber();
-      const range = Array.isArray(rangeSelection)
-        ? rangeSelection
-        : [rangeSelection, viewport.numberOfFrames];
-      range[0] = frame;
-      range[1] = Math.max(frame, range[1]);
-      AnnotationMultiSlice.setFrameRange(
-        annotation,
-        range as [number, number],
-        baseEventDetail
-      );
-      viewport.setFrameRange(range);
+      AnnotationMultiSlice.setStartRange(viewport, annotation);
       viewport.render();
     }
   },
@@ -195,11 +198,7 @@ addButtonToToolbar({
     const annotation = getActiveAnnotation();
     if (annotation) {
       togglePlay(false);
-      AnnotationMultiSlice.setFrameRange(
-        annotation,
-        viewport.getFrameNumber(),
-        baseEventDetail
-      );
+      AnnotationMultiSlice.setSingle(viewport, annotation);
       viewport.render();
     }
   },
@@ -211,19 +210,7 @@ addButtonToToolbar({
   onClick() {
     const annotation = getActiveAnnotation();
     if (annotation) {
-      const rangeSelection = AnnotationMultiSlice.getFrameRange(annotation);
-      const frame = viewport.getFrameNumber();
-      const range = Array.isArray(rangeSelection)
-        ? rangeSelection
-        : [rangeSelection, viewport.getNumberOfSlices()];
-      range[1] = frame;
-      range[0] = Math.min(frame, range[0]);
-      AnnotationMultiSlice.setFrameRange(
-        annotation,
-        range as [number, number],
-        baseEventDetail
-      );
-      viewport.setFrameRange(range);
+      AnnotationMultiSlice.setEndRange(viewport, annotation);
       viewport.render();
     }
   },
@@ -253,11 +240,11 @@ function updateAnnotationDiv(uid) {
   const { toolName } = metadata;
   const range = AnnotationMultiSlice.getFrameRange(annotation);
   const rangeArr = Array.isArray(range) ? range : [range];
-  const { fps } = viewport;
+  const fps = viewport.getFrameRate();
   selectionDiv.innerHTML = `
     <b>${toolName} Annotation UID:</b>${uid} <b>Label:</b>${
       data.label || data.text
-    } ${annotation.isVisible ? 'visible' : 'not visible'}<br />
+    } ${cornerstoneTools.context.forViewport(viewport).inspect({ annotationUID: uid })?.visible ? 'visible' : 'not visible'}<br />
     <b>Range:</b> ${rangeArr.join('-')} Time ${rangeArr
       .map((it) => Math.round((it * 10) / fps) / 10)
       .join('-')} Groups: ${group1.has(uid) ? '1' : ''} ${
@@ -287,15 +274,17 @@ function addAnnotationListeners() {
   );
   eventTarget.addEventListener(toolsEvents.ANNOTATION_ADDED, (evt) => {
     const { detail } = evt;
-    activeGroup.add(detail.annotation?.annotationUID || detail.annotationUID);
+    activeGroup.add(detail.annotation.annotationUID);
+  });
+  eventTarget.addEventListener(toolsEvents.ANNOTATION_REMOVED, ({ detail }) => {
+    group1.delete(detail.annotation.annotationUID);
+    group2.delete(detail.annotation.annotationUID);
   });
 }
 
 function selectNextAnnotation(direction) {
   const uid = selectedAnnotation.annotationUID;
-  const nextUid =
-    activeGroup.findNearby(uid, direction) ||
-    activeGroup.findNearby(null, direction);
+  const nextUid = adjacentAnnotation(activeGroup, uid, direction);
   updateAnnotationDiv(nextUid);
   if (!nextUid) {
     return;
@@ -306,11 +295,11 @@ function selectNextAnnotation(direction) {
   }
   const range = AnnotationMultiSlice.getFrameRange(annotation);
   if (Array.isArray(range)) {
-    viewport.setFrameRange(range);
+    viewport.setViewState({ frameRange: range });
     togglePlay(true);
     viewport.setFrameNumber(range[0]);
   } else {
-    viewport.setFrameRange(null);
+    viewport.setViewState({ frameRange: undefined });
     togglePlay(false);
     viewport.setFrameNumber(range);
   }
@@ -465,7 +454,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  viewport = <Types.IVideoViewport>renderingEngine.getViewport(viewportId);
+  viewport = renderingEngine.getViewport<VideoViewport>(viewportId);
 
   toolGroup.addViewport(viewport.id, renderingEngineId);
 
@@ -478,6 +467,7 @@ async function run() {
   });
 
   viewport.play();
+  playing = true;
 
   const seconds = (time) => `${Math.round(time * 10) / 10} s`;
 

@@ -3,10 +3,10 @@ import type { Annotation } from '../../types';
 import getContourHolesDataWorld from './getContourHolesDataWorld';
 
 /**
- * Get the polylines for the child annotations (holes)
+ * Get the polylines for each inner boundary
  * @param annotation - Annotation
  * @param viewport - Viewport used to convert the points from world to canvas space
- * @returns An array that contains all child polylines
+ * @returns An array that contains all inner boundaries
  */
 export default function getContourHolesDataCanvas(
   annotation: Annotation,

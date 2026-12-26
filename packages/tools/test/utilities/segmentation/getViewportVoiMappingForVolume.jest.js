@@ -1,26 +1,44 @@
-import { describe, it, expect } from '@jest/globals';
+import { cache } from '@cornerstonejs/core';
 import { getViewportVoiMappingForVolume } from '../../../src/utilities/segmentation/growCut/getViewportVoiMappingForVolume';
 
 const voiLUT = { firstValueMapped: 0, numBitsPerEntry: 8, lut: [0, 64, 255] };
-
-function makeViewport(props) {
-  return {
-    getProperties: () => ({ voiRange: { lower: 0, upper: 2 }, ...props }),
-    getCornerstoneImage: () => ({ voiLUT }),
-  };
-}
+const voiRange = { lower: 0, upper: 2 };
 
 describe('getViewportVoiMappingForVolume', () => {
-  it('gives the VOI LUT Sequence only when the viewport shows it', () => {
-    const mapping = (props) =>
-      getViewportVoiMappingForVolume(makeViewport(props)).voiLUT;
+  afterEach(() => jest.restoreAllMocks());
 
-    expect(mapping({})).toBe(voiLUT);
-    expect(mapping({ useVOILUTSequence: false })).toBeUndefined();
-    expect(mapping({ voiLUTFunctionSetByUser: true })).toBeUndefined();
-    expect(
-      mapping({ voiLUTFunctionSetByUser: true, useVOILUTSequence: true })
-    ).toBe(voiLUT);
-    expect(mapping({ colormap: { name: 'hsv' } })).toBeUndefined();
+  it('uses the referenced image whenever the display set has an applied sequence', () => {
+    const read = jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
+    const viewport = {
+      setDisplaySets() {},
+      setViewState() {},
+      setDisplaySetAppearance() {},
+      getDefaultVOIRange: () => voiRange,
+      getEffectiveDisplaySetAppearance: () => ({ voiRange }),
+      getSourceDisplaySetId: () => 'ct',
+
+      getCurrentImageId: () => 'image',
+      getVOILUTState: jest.fn(() => ({
+        VOILUTFunction: 'LINEAR',
+        voiLUTSequenceApplied: true,
+      })),
+    };
+    const mapping = () => getViewportVoiMappingForVolume(viewport);
+    expect(mapping().voiLUT).toBe(voiLUT);
+    expect(viewport.getVOILUTState).toHaveBeenCalledWith('ct');
+    expect(read).toHaveBeenCalledWith('image');
+    viewport.getCurrentImageId = () => undefined;
+    expect(mapping().voiLUT).toBeUndefined();
+    viewport.getCurrentImageId = () => 'image';
+    viewport.getVOILUTState.mockReturnValue({
+      VOILUTFunction: 'SIGMOID',
+      voiLUTSequenceApplied: false,
+    });
+    expect(mapping()).toEqual({
+      voiRange,
+      VOILUTFunction: 'SIGMOID',
+      invert: false,
+    });
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

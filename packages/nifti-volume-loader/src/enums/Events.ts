@@ -3,8 +3,11 @@
  */
 enum Events {
   /**
-   * Event fired when a Nifti volume is loaded completely
-   *
+   * Event fired when the voxels of a Nifti file are downloaded, unpacked and
+   * scaled. It comes once for each download of a file, before the slices that
+   * wait for the voxels become images. The promise of
+   * `createNiftiImageIdsAndCacheMetadata` tells when the header is read, and
+   * `volume.load(callback)` when every slice of a volume is there.
    */
   NIFTI_VOLUME_LOADED = 'CORNERSTONE_NIFTI_VOLUME_LOADED',
   /**

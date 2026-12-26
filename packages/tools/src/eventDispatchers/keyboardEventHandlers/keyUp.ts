@@ -1,4 +1,3 @@
-import { resetModifierKey } from '../../eventListeners/keyboard/keyDownListener';
 import getActiveToolForKeyboardEvent from '../shared/getActiveToolForKeyboardEvent';
 import type { KeyDownEventType } from '../../types/EventTypes';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
@@ -19,9 +18,6 @@ export default function keyUp(evt: KeyDownEventType): void {
   const { renderingEngineId, viewportId } = evt.detail;
 
   const toolGroup = getToolGroupForViewport(viewportId, renderingEngineId);
-
-  // Reset the modifier key
-  resetModifierKey();
 
   const toolName = activeTool.getToolName();
   if (Object.keys(toolGroup.toolOptions).includes(toolName)) {

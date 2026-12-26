@@ -1,44 +1,37 @@
-import {
-  cache,
-  volumeLoader,
-  utilities as csUtils,
-  type Types,
-} from '@cornerstonejs/core';
+import { utilities as csUtils, type Types } from '@cornerstonejs/core';
+import { volumeForImages } from '../../internal/imageVolume';
 
 /**
- * Gets an existing image volume from cache or creates a new one from the provided image IDs
+ * Gets an existing image volume from cache or creates a new one from the provided image IDs.
+ * The volume id is the one that a planar viewport in volume mode and a 3D viewport give
+ * the same image ids (`utilities.getDefaultVolumeId`), so the tools and the viewports find
+ * one volume in the cache.
  * @param referencedImageIds - Array of image IDs to create the volume from
- * @returns The image volume or undefined if volume cannot be created
+ * @returns The image volume or undefined if volume cannot be created, as for the images of
+ * several dimension groups of a 4D series
  */
 function getOrCreateImageVolume(
   referencedImageIds: string[]
 ): Types.IImageVolume | undefined {
-  if (!referencedImageIds?.length) {
-    return;
+  if (
+    referencedImageIds?.length &&
+    csUtils.isValidVolume(referencedImageIds) &&
+    isOneDimensionGroup(referencedImageIds)
+  ) {
+    return volumeForImages(referencedImageIds);
   }
+}
 
-  const isValidVolume = csUtils.isValidVolume(referencedImageIds);
+/** The split of a multiframe file names all its frames, also those not given. */
+function isOneDimensionGroup(imageIds: string[]): boolean {
+  const given = new Set(imageIds);
+  const { imageIdGroups } = csUtils.splitImageIdsBy4DTags(imageIds);
 
-  if (!isValidVolume) {
-    return;
-  }
-
-  const volumeId = cache.generateVolumeId(referencedImageIds);
-
-  // Check if volume already exists in cache
-  let imageVolume = cache.getVolume(volumeId);
-
-  if (imageVolume) {
-    return imageVolume;
-  }
-
-  // Create and cache the volume if it doesn't exist
-  imageVolume = volumeLoader.createAndCacheVolumeFromImagesSync(
-    volumeId,
-    referencedImageIds
+  return (
+    imageIds.length === 1 ||
+    imageIdGroups.filter((group) => group.some((id) => given.has(id))).length <
+      2
   );
-
-  return imageVolume;
 }
 
 export default getOrCreateImageVolume;

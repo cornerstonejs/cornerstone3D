@@ -113,7 +113,8 @@ keeps Rule M, because the shape's own runs already bound the fill.
 
 :::caution
 A fill and the viewport must step by the same distance. The digital planes of
-Rule F are `T_v` apart, and `T_v` is the L1 measure. A volume viewport steps by
+Rule F are `T_v` apart, and `T_v` is the L1 measure. A viewport that cuts the slice
+from the volume of the images steps by
 `getSpacingInNormalDirection`, which is the L2 measure, and L2 is shorter than
 L1 for an oblique normal. Two consecutive oblique slices therefore fall inside
 one digital plane, and both slices show the same fill. The fill is correct in
@@ -151,6 +152,16 @@ conversion takes a depth of one voxel along the contour's own normal, and the
 coverage `'centerInside'`, which is Rule F. The contour plane comes from the
 annotation and never from the camera, so the same contour over the same volume
 writes the same voxels at any zoom, any pan and any slab thickness.
+
+The PolySeg add-on converts stored contours to a labelmap by the same rule:
+
+- **A contour on a slice of the grid, or parallel to one,** fills that slice
+  only, also when the series is tilted or turned.
+- **Any other plane** fills one layer, the voxels that the plane goes through.
+  The layer has no gaps, and contours one voxel apart fill a volume without a
+  hole or an overlap.
+- **Holes** only ever remove voxels. **An open contour** encloses nothing and
+  fills nothing.
 
 ## Where the code lives
 

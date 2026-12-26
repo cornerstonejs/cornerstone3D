@@ -13,7 +13,10 @@ if (!ohifDirArg) {
   process.exit(1);
 }
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..'
+);
 const ohifDir = path.resolve(process.cwd(), ohifDirArg);
 const nodeModulesRoot = path.join(ohifDir, 'node_modules', '@cornerstonejs');
 
@@ -36,6 +39,7 @@ const localPackages = {
   'labelmap-interpolation': 'packages/labelmap-interpolation',
   'nifti-volume-loader': 'packages/nifti-volume-loader',
   'polymorphic-segmentation': 'packages/polymorphic-segmentation',
+  'polyseg-wasm': 'packages/polyseg-wasm',
   tools: 'packages/tools',
 };
 
@@ -54,17 +58,20 @@ for (const [packageName, localPath] of Object.entries(localPackages)) {
 
 // Compatibility for OHIF Jest mappings that expect @cornerstonejs/*/dist/esm.
 // calculate-suv only ships dist/ (without dist/esm), so create an alias.
-const calculateSUVDistDir = path.join(
-  nodeModulesRoot,
-  'calculate-suv',
-  'dist'
-);
+const calculateSUVDistDir = path.join(nodeModulesRoot, 'calculate-suv', 'dist');
 const calculateSUVDistEsmDir = path.join(calculateSUVDistDir, 'esm');
 
-if (fs.existsSync(calculateSUVDistDir) && !fs.existsSync(calculateSUVDistEsmDir)) {
+if (
+  fs.existsSync(calculateSUVDistDir) &&
+  !fs.existsSync(calculateSUVDistEsmDir)
+) {
   fs.mkdirSync(calculateSUVDistEsmDir, { recursive: true });
   const shimContents = "module.exports = require('../index.js');\n";
-  fs.writeFileSync(path.join(calculateSUVDistEsmDir, 'index.js'), shimContents, 'utf8');
+  fs.writeFileSync(
+    path.join(calculateSUVDistEsmDir, 'index.js'),
+    shimContents,
+    'utf8'
+  );
   console.log(
     `Created calculate-suv dist/esm compatibility shim: ${calculateSUVDistEsmDir}/index.js`
   );

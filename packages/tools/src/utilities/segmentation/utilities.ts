@@ -1,7 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
-import { getBoundingBoxAroundShapeIJK } from '../boundingBox/getBoundingBoxAroundShape';
-import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 
 export type ThresholdInformation = {
   volume: Types.IImageVolume;
@@ -9,44 +7,62 @@ export type ThresholdInformation = {
   upper: number;
 };
 
-export type VolumeInfo = {
-  imageData: vtkImageData;
-  lower: number;
-  upper: number;
-  spacing: Types.Point3;
-  dimensions: Types.Point3;
-  volumeSize: number;
-  voxelManager: Types.IVoxelManager<number> | Types.IVoxelManager<Types.RGB>;
-};
-
-const equalsCheck = (a, b) => {
-  return JSON.stringify(a) === JSON.stringify(b);
-};
+/** A millionth of a voxel. Where two voxels share an edge, a tilted grid gives a
+ * number just below or above it. With this shift the upper voxel gets the edge,
+ * as with exact numbers. */
+const UPPER_SIDE = 1e-6;
 
 /**
  * Given the center of a voxel in world coordinates, calculate the voxel
  * corners in world coords to calculate the voxel overlap in another volume
+ *
+ * @param voxelDirection - the direction of the grid of the voxel. Without it the
+ * edges of the voxel lie along the axes of the world.
+ * @returns the first and the last voxel of the other volume along each axis.
+ * The last one comes before the first one along an axis without an overlap.
  */
 export function getVoxelOverlap(
   imageData,
   dimensions,
   voxelSpacing,
-  voxelCenter
-) {
+  voxelCenter,
+  voxelDirection?: Types.Mat3
+): Types.BoundsIJK {
   // Pre-calculate half spacings
   const halfSpacingX = voxelSpacing[0] / 2;
   const halfSpacingY = voxelSpacing[1] / 2;
   const halfSpacingZ = voxelSpacing[2] / 2;
 
+  const shift = voxelDirection?.every((value) => value % 1 === 0)
+    ? 0
+    : UPPER_SIDE;
+
+  /** The voxel of the other volume at a corner, given by the way from the
+   * center along the edges. */
+  const cornerIJK = (x: number, y: number, z: number): Types.Point3 => {
+    if (!voxelDirection)
+      return csUtils.transformWorldToIndex(imageData, [
+        voxelCenter[0] + x,
+        voxelCenter[1] + y,
+        voxelCenter[2] + z,
+      ]) as Types.Point3;
+    const corner = [0, 1, 2].map(
+      (axis) =>
+        voxelCenter[axis] +
+        x * voxelDirection[axis] +
+        y * voxelDirection[3 + axis] +
+        z * voxelDirection[6 + axis]
+    ) as Types.Point3;
+    return csUtils
+      .transformWorldToIndexContinuous(imageData, corner)
+      .map((index) => Math.round(index + shift)) as Types.Point3;
+  };
+
   // Pre-allocate array for 8 corners
   const voxelCornersIJK = new Array(8);
 
   // Calculate first corner
-  voxelCornersIJK[0] = csUtils.transformWorldToIndex(imageData, [
-    voxelCenter[0] - halfSpacingX,
-    voxelCenter[1] - halfSpacingY,
-    voxelCenter[2] - halfSpacingZ,
-  ]) as Types.Point3;
+  voxelCornersIJK[0] = cornerIJK(-halfSpacingX, -halfSpacingY, -halfSpacingZ);
 
   // Define offsets for remaining 7 corners
   const offsets = [
@@ -62,63 +78,24 @@ export function getVoxelOverlap(
   // Calculate remaining corners
   for (let i = 0; i < 7; i++) {
     const [xOff, yOff, zOff] = offsets[i];
-    voxelCornersIJK[i + 1] = csUtils.transformWorldToIndex(imageData, [
-      voxelCenter[0] + xOff * halfSpacingX,
-      voxelCenter[1] + yOff * halfSpacingY,
-      voxelCenter[2] + zOff * halfSpacingZ,
-    ]) as Types.Point3;
+    voxelCornersIJK[i + 1] = cornerIJK(
+      xOff * halfSpacingX,
+      yOff * halfSpacingY,
+      zOff * halfSpacingZ
+    );
   }
 
-  return getBoundingBoxAroundShapeIJK(voxelCornersIJK, dimensions);
-}
-
-/**
- * Prepare a list of volume information objects for callback functions
- */
-export function processVolumes(
-  segmentationVolume: Types.IImageVolume,
-  thresholdVolumeInformation: ThresholdInformation[]
-) {
-  const { spacing: segmentationSpacing } = segmentationVolume;
-  const scalarDataLength =
-    segmentationVolume.voxelManager.getScalarDataLength();
-
-  // prepare a list of volume information objects for callback functions
-  const volumeInfoList: VolumeInfo[] = [];
-  let baseVolumeIdx = 0;
-  for (let i = 0; i < thresholdVolumeInformation.length; i++) {
-    const { imageData, spacing, dimensions, voxelManager } =
-      thresholdVolumeInformation[i].volume;
-
-    const volumeSize =
-      thresholdVolumeInformation[i].volume.voxelManager.getScalarDataLength();
-    // discover the index of the volume the segmentation data is based on
-    if (
-      volumeSize === scalarDataLength &&
-      equalsCheck(spacing, segmentationSpacing)
-    ) {
-      baseVolumeIdx = i;
+  const overlapAlong = (axis: number): Types.Point2 => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const corner of voxelCornersIJK) {
+      min = Math.min(min, corner[axis]);
+      max = Math.max(max, corner[axis]);
     }
-
-    // prepare information used in callback functions
-    const lower = thresholdVolumeInformation[i].lower;
-    const upper = thresholdVolumeInformation[i].upper;
-
-    volumeInfoList.push({
-      imageData,
-      lower,
-      upper,
-      spacing,
-      dimensions,
-      volumeSize,
-      voxelManager,
-    });
-  }
-
-  return {
-    volumeInfoList,
-    baseVolumeIdx,
+    return [Math.max(0, min), Math.min(dimensions[axis] - 1, max)];
   };
+
+  return [overlapAlong(0), overlapAlong(1), overlapAlong(2)];
 }
 
 const segmentIndicesCache = new Map<
@@ -138,6 +115,16 @@ export const setSegmentationClean = (segmentationId: string) => {
   if (cached) {
     cached.isDirty = false;
   }
+};
+
+/** Forgets the indices of a removed segmentation. Its id can be used again. */
+export const clearCachedSegmentIndices = (segmentationId: string) => {
+  segmentIndicesCache.delete(segmentationId);
+};
+
+/** Forgets the indices of every segmentation, for a reset of the state. */
+export const clearAllCachedSegmentIndices = () => {
+  segmentIndicesCache.clear();
 };
 
 export const getCachedSegmentIndices = (segmentationId: string) => {

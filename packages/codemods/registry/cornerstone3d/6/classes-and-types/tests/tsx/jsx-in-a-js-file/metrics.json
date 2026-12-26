@@ -1,0 +1,38 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "11",
+        "rule": "instanceof VolumeViewport: a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "31",
+        "rule": "StackViewport"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "7",
+        "rule": "StackViewport"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "27",
+        "rule": "VolumeViewport3D: two operands of one || are the same now, read what each tested in 5.x"
+      },
+      "count": 1
+    }
+  ]
+}

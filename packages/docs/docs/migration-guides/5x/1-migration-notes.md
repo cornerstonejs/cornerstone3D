@@ -1,5 +1,7 @@
 # 5.x Migration Reference Notes
 
+> This page is about an older release. For the upgrade to Cornerstone3D 6.0, see the [6.0 migration guide](../6x/index.md).
+
 This page tracks smaller migration-impacting behavior changes that are useful
 as reference during 4.x -> 5.x upgrades.
 
@@ -760,7 +762,7 @@ only mean more requests for the same result.
 
 For a non-HTJ2K transfer syntax the effect is on round trips rather than on
 quality. Only HTJ2K decodes an incomplete buffer at all — see
-[Partial decoding is HTJ2K only](#partial-decoding-is-htj2k-only) — so every
+[Partial decoding is HTJ2K only](../../concepts/progressive-loading/retrieve-Configuration.md#partial-decoding-is-htj2k-only) — so every
 other syntax simply waits until a range completes the frame before decoding it
 once. A smaller first range means it may take one more request to get there.
 

@@ -11,12 +11,14 @@ import {
 } from '../../utilities/gpuSettingsPresets';
 import { getGpuMemoryTotal } from '../../utilities/gpuMemoryLedger';
 import { volumeTextureStore } from '../../cache/volumeTextureStore';
+import { getVolumeTextureDataType } from '../../cache/volumeDataType';
 import cache from '../../cache/cache';
 import { getLossyDownsampling } from '../../init';
 import { FULL_RESOLUTION_TEXTURE_SET } from '../../cache/classes/ImageVolume';
 import type { GpuSettings } from '../../utilities/gpuSettingsPresets';
 import type { vtkStreamingOpenGLTexture } from '../../cache/classes/ImageVolume';
 import type {
+  IDynamicImageVolume,
   IImageVolume,
   Point3,
   VoxelGrid,
@@ -114,8 +116,15 @@ export type VolumeStrategyProvisionContext = {
   gpuSettings?: GpuSettings;
   /** The viewport that draws. */
   viewportId?: string;
+  renderingEngineId?: string;
   /** Why this provision runs. */
   reason?: VolumeStrategyProvisionReason;
+  /**
+   * The dimension group of a dynamic volume that the viewport shows as its
+   * own, from 1. Undefined: the viewport shows the dimension group of the
+   * volume, which the full-resolution texture of the volume holds.
+   */
+  dimensionGroupNumber?: number;
 };
 
 /**
@@ -151,6 +160,7 @@ export type SelectVolumeStrategyContext = {
   volume: IImageVolume;
   /** The viewport that draws. */
   viewportId?: string;
+  renderingEngineId?: string;
 };
 
 /**
@@ -279,7 +289,10 @@ function componentsOf(volume: IImageVolume): number {
  * format that vtk.js uploads (see `gpuTextureBytesPerVoxel`).
  */
 function bytesPerVoxelOf(volume: IImageVolume): number {
-  return gpuTextureBytesPerVoxel(volume.dataType, componentsOf(volume));
+  return gpuTextureBytesPerVoxel(
+    getVolumeTextureDataType(volume),
+    componentsOf(volume)
+  );
 }
 
 /**
@@ -329,7 +342,28 @@ export function volumeTextureReductionFactors(
   volume: IImageVolume,
   gpuSettings: GpuSettings | undefined
 ): Point3 {
-  if (!gpuSettings || !getLossyDownsampling().final || !isReducible(volume)) {
+  if (!gpuSettings || !getLossyDownsampling().final) {
+    return [1, 1, 1];
+  }
+
+  return gpuSettingsReductionFactors(volume, gpuSettings);
+}
+
+/**
+ * The reduction factors that some GPU settings give the full-extent texture
+ * of a volume, whether final downsampling is on or not: the factors that
+ * `volumeTextureReductionFactors` gives once an application turns it on. A
+ * dynamic volume and a volume of more than one component get factors of 1.
+ *
+ * @param volume - the volume to draw
+ * @param gpuSettings - the GPU settings that apply
+ * @returns the box size on each axis of the voxel grid
+ */
+export function gpuSettingsReductionFactors(
+  volume: IImageVolume,
+  gpuSettings: GpuSettings
+): Point3 {
+  if (volume.isDynamicVolume?.() || componentsOf(volume) > 1) {
     return [1, 1, 1];
   }
 
@@ -585,9 +619,119 @@ export function provisionReducedResolutionStrategy({
 }
 
 /**
+ * The name of the set that holds the dimension group of its own that one
+ * viewport shows of a dynamic volume. Each viewport has a set of its own, so a
+ * change of its dimension group refills that set alone.
+ */
+export function dimensionGroupStrategyName(
+  viewportId: string,
+  renderingEngineId?: string
+): string {
+  const owner = renderingEngineId
+    ? JSON.stringify([renderingEngineId, viewportId])
+    : viewportId;
+  return `${FULL_RESOLUTION_TEXTURE_SET}/viewport/${owner}`;
+}
+
+/**
+ * Builds the strategy of a viewport that shows a dimension group of its own
+ * of a dynamic volume (`VolumeStrategyProvisionContext.dimensionGroupNumber`):
+ * a full-resolution texture of the viewport that holds that dimension group.
+ * A dynamic volume is never reduced (`gpuSettingsReductionFactors`).
+ *
+ * @returns the strategy, or `undefined` when the viewport shows the dimension
+ * group of the volume or the store refuses the set
+ */
+export function provisionDimensionGroupStrategy({
+  volume,
+  viewportId,
+  renderingEngineId,
+  dimensionGroupNumber,
+}: VolumeStrategyProvisionContext): IVolumeRenderStrategy | undefined {
+  if (!dimensionGroupNumber || !viewportId || !volume.isDynamicVolume?.()) {
+    return undefined;
+  }
+
+  const grid = volume.voxelGrid;
+  const name = dimensionGroupStrategyName(viewportId, renderingEngineId);
+  const set = volume.provisionTextureSet({
+    name,
+    grids: [grid],
+    coverage: 'full-extent',
+  });
+  const texture = set?.members()[0]?.texture;
+
+  if (!texture) {
+    return undefined;
+  }
+
+  texture.setDimensionGroupNumber(dimensionGroupNumber);
+
+  return new FullExtentTextureStrategy({ name, volume, grid });
+}
+
+/**
+ * Whether a viewport shows a dimension group of its own that the texture of the
+ * volume does not hold now.
+ */
+function showsAnotherDimensionGroup({
+  volume,
+  dimensionGroupNumber,
+}: VolumeStrategyProvisionContext): boolean {
+  return (
+    !!dimensionGroupNumber &&
+    !!volume.isDynamicVolume?.() &&
+    dimensionGroupNumber !==
+      (volume as IDynamicImageVolume).dimensionGroupNumber
+  );
+}
+
+/**
+ * The texture set that the default provider draws a volume from: the one of the
+ * viewport for a dimension group of its own, else the reduced or the full one of
+ * the volume. The render path decision asks the store about it before a mount
+ * (`volumeTextureStore.canHold`).
+ */
+export function getTextureSetNeed(
+  volume: IImageVolume,
+  {
+    viewportId,
+    renderingEngineId,
+    dimensionGroupNumber,
+    gpuSettings,
+  }: Pick<
+    VolumeStrategyProvisionContext,
+    'viewportId' | 'renderingEngineId' | 'dimensionGroupNumber' | 'gpuSettings'
+  >
+): { name: string; bytes: number } {
+  const factors = volumeTextureReductionFactors(volume, gpuSettings);
+  const statistic = volume.reductionStatistic ?? VoxelStatistics.Average;
+  const isReducedSet = factors.some((factor) => factor > 1);
+  const grid = isReducedSet
+    ? deriveBoxAverageGrid(volume.voxelGrid, { factors })
+    : volume.voxelGrid;
+  const [x, y, z] = grid.dimensions;
+  let name = isReducedSet
+    ? reducedStrategyName(factors, statistic)
+    : FULL_RESOLUTION_TEXTURE_SET;
+
+  if (dimensionGroupNumber && viewportId && volume.isDynamicVolume?.()) {
+    name = dimensionGroupStrategyName(viewportId, renderingEngineId);
+  }
+
+  return { name, bytes: x * y * z * bytesPerVoxelOf(volume) };
+}
+
+/**
  * The default provider, and the only one that this version ships.
  *
- * It builds the full-resolution strategy when the device can hold it, and the
+ * It builds the strategy of a dimension group of the viewport's own when the
+ * viewport shows one of a dynamic volume
+ * (`provisionDimensionGroupStrategy`). When the store refuses that texture, it
+ * gives the texture of the volume only while the volume shows the same dimension
+ * group, and nothing otherwise: a picture of another one looks right and is
+ * not. For a viewport without one of its own it builds the
+ * full-resolution strategy when the device can hold it, and the
  * reduced-resolution strategy otherwise. It reads the capability alone.
  *
  * It implements no performance-bound reduction. "The texture is too large" and
@@ -601,6 +745,18 @@ export const defaultVolumeStrategyProvider: VolumeStrategyProvider = (
   context
 ) => {
   const strategies: IVolumeRenderStrategy[] = [];
+  const ownDimensionGroup = provisionDimensionGroupStrategy(context);
+
+  if (ownDimensionGroup) {
+    strategies.push(ownDimensionGroup);
+
+    return strategies;
+  }
+
+  if (showsAnotherDimensionGroup(context)) {
+    return strategies;
+  }
+
   const full = provisionFullResolutionStrategy(context);
 
   if (full) {

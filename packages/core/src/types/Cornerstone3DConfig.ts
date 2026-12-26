@@ -8,6 +8,9 @@ interface LossyDownsampling {
   interleavedLoading?: boolean;
 }
 
+/** Planar texture storage. The render backend is selected independently. */
+export type TextureMode = 'auto' | '2d' | '3d';
+
 interface Cornerstone3DConfig {
   /**
    * Whether the device is mobile or not.
@@ -36,18 +39,10 @@ interface Cornerstone3DConfig {
     // 1. HalfFloat: https://github.com/Kitware/vtk-js/pull/2046
     // 2. Norm16: https://github.com/Kitware/vtk-js/pull/2058
     //
-    // Applies to the legacy volume-actor pipeline; GenericViewport render
+    // Applies to the legacy volume-actor pipeline; BaseViewport render
     // paths resolve texture formats through the probed capability profile
     // (see utilities/renderingCapabilities) and do not consult this flag.
     preferSizeOverAccuracy?: boolean;
-    /**
-     * Forces CPU rendering for legacy viewports.
-     * @deprecated For GenericViewport-based viewports use
-     * `renderBackend: 'cpu'` instead. This flag remains the control for
-     * legacy viewports and is still honored by the 'auto' backend
-     * resolution.
-     */
-    useCPURendering?: boolean;
     /**
      * Use the legacy camera field of view calculation method which uses bounds
      * to calculate the field of view. When false (default), uses the image dimensions
@@ -55,35 +50,40 @@ interface Cornerstone3DConfig {
      */
     useLegacyCameraFOV?: boolean;
     /**
-     * flag to control whether to use fallback behavior for z-spacing calculation in
-     * volume viewports when the necessary metadata is missing. If enabled,
-     * we will fall back to using slice thickness or a default value of 1 to render
-     * the volume viewport when z-spacing cannot be calculated from images
-     * This can help improve the usability and robustness of the visualization
-     * in scenarios where the metadata is incomplete or missing, but
-     * it might be wrong assumption in certain scenarios.
+     * Whether the spacing between the images of a series comes only from
+     * their positions. True by default: when the positions give no spacing,
+     * as for a multiframe file without a position for each frame, the
+     * spacing stays as calculated (0 or NaN). Set it to false to fall back to
+     * the spacing between slices, the slice thickness, the pixel spacing
+     * (cubic voxels) or 1 mm, in that order. The fallback can be wrong for
+     * some data.
+     */
+    strictSliceSpacing?: boolean;
+    /**
+     * @deprecated Use `strictSliceSpacing`. `init` and `setConfiguration`
+     * read this 5.x name when `strictSliceSpacing` is not given. When both
+     * are given, `strictSliceSpacing` wins, also when it is false.
      */
     strictZSpacingForVolumeViewport?: boolean;
 
     /**
-     * EXPERIMENTAL, and off by default. Which measure gives the distance
-     * between two adjacent slices of a volume viewport.
+     * Which measure gives the distance between two adjacent slices of a
+     * volume view, the step of its slice grid (see the volume slice
+     * navigation specification).
      *
-     * - `'l2'` - the default and the historic behaviour.
-     *   `getSpacingInNormalDirection` gives the L2 length of the projected
-     *   spacing vector, `sqrt( Σᵢ (n · aᵢ · sᵢ)² )`.
-     * - `'l1'` - `getVoxelThicknessAlongNormal` gives the L1 length,
-     *   `Σᵢ |n · aᵢ| · sᵢ`, which is how far one voxel reaches along the
-     *   normal.
+     * - `'l1'` - the default. `getVoxelThicknessAlongNormal` gives the L1
+     *   length, `Σᵢ |n · aᵢ| · sᵢ`, which is how far one voxel reaches along
+     *   the normal. A one-step traversal shows each voxel on exactly one
+     *   slice, in every orientation.
+     * - `'l2'` - the measure of 5.x. `getSpacingInNormalDirection` gives the
+     *   L2 length of the projected spacing vector, `sqrt( Σᵢ (n · aᵢ · sᵢ)² )`.
+     *   It is shorter than one voxel for an oblique normal, so an oblique view
+     *   has more slices and two adjacent slices show some of the same voxels:
+     *   a brush fill on one oblique slice shows on the next and the previous
+     *   slice (https://github.com/cornerstonejs/cornerstone3D/issues/2912).
      *
      * The two measures are equal when the normal is parallel to a voxel axis,
-     * so an acquisition-orientation view behaves the same either way. The L2
-     * value is the smaller one for an oblique normal, so the viewport steps
-     * less than the width of one voxel, and two adjacent oblique slices show
-     * some of the same voxels. A brush fill on an oblique plane then appears
-     * on the next slice and on the previous slice.
-     *
-     * See https://github.com/cornerstonejs/cornerstone3D/issues/2912.
+     * so a view along a volume axis has the same slices either way.
      */
     sliceStepMeasure?: 'l1' | 'l2';
 
@@ -101,29 +101,62 @@ interface Cornerstone3DConfig {
     webGlContextCount?: number;
     planar?: {
       /**
-       * The render backend preference for planar GenericViewports: 'gpu',
+       * The render backend preference for planar viewports: 'gpu',
        * 'cpu', or any backend registered via `registerRenderBackend()` pin
        * the backend, 'auto' (default) resolves it from the capability
-       * detection performed at init() and the deprecated useCPURendering
-       * flag. Per-display-set `renderBackend` mount options override this
+       * detection performed at init(): the CPU on a device without WebGL.
+       * Per-display-set `renderBackend` mount options override this
        * value; use setRenderBackend() to change it at runtime with a live
-       * render-path swap. Legacy viewports (StackViewport et al.) keep
-       * reading `useCPURendering` and are not governed by this flag.
+       * render-path swap.
        */
       renderBackend?: RenderBackendValue;
+      /**
+       * Preferred texture storage for planar images. 'auto' samples the
+       * current plane into a 2D texture and may use a 3D texture for slabs.
+       * Hardware and accuracy limits still apply to explicit requests.
+       * Defaults to 'auto'. Override per display set or call setTextureMode().
+       */
+      textureMode?: TextureMode;
+      /**
+       * In textureMode 'auto', use a 2D texture for a slab within both
+       * bounds. Larger slabs prefer a 3D texture when WebGL can allocate
+       * one and preserve pixel values. During a drag a 3D texture can stay
+       * mounted briefly to avoid repeated allocation at the threshold.
+       * These preferences do not limit the physical depth of a projection.
+       */
+      cpuSlab?: {
+        /**
+         * Maximum full thickness in mm. Default 10. Use zero to prefer a
+         * 3D texture for every slab. Single planes still use 2D textures.
+         */
+        maxThicknessMm?: number;
+        /**
+         * Maximum estimated work per slab in voxel samples. Default 25 million.
+         * For each principal plane, multiply its pixel count by the number
+         * of samples through the slab. The largest estimate sets the route
+         * so rotating the camera does not reallocate the texture.
+         */
+        maxVoxelSamples?: number;
+      };
       cpuVolume?: {
         /**
          * When true, LINEAR CPU volume slices are sampled into a viewport-sized
          * image even when an orthogonal source slice could be reused. This
          * improves GPU parity for reconstructed planes. Set to false to keep
          * the source-slice shortcut.
+         * @deprecated It has no effect: the CPU volume path samples the slice
+         * as the sampled slice path does, and samples an oblique slice on the
+         * screen grid at rest.
          */
         useViewportSamplingForLinear?: boolean;
         /**
-         * Minimum delay between CPU volume re-renders triggered by
-         * progressive IMAGE_VOLUME_MODIFIED updates. Defaults to 50ms.
-         * A value of 0 disables throttling and preserves immediate rendering
-         * on every update.
+         * Minimum delay between CPU volume re-renders triggered by edits of
+         * the voxels (IMAGE_VOLUME_MODIFIED of a loaded volume). Defaults to
+         * 5000 ms. The kept slices are dropped at once on each update, so any
+         * other render shows the new voxels. While a volume loads, the CPU
+         * renders at the pace of the GPU, about ten times a second. A value of
+         * 0 disables throttling and renders at once on every update, of an
+         * edit and of a load.
          */
         volumeModifiedThrottleMs?: number;
       };
@@ -234,7 +267,7 @@ interface Cornerstone3DConfig {
     labelmapVoxelRepresentation?: VoxelManagerEnum | `${VoxelManagerEnum}`;
   };
 
-  debug: {
+  debug?: {
     /**
      * Wether or not to show the stats overlay for debugging purposes, stats include:
      * - FPS Frames rendered in the last second. The higher the number the better.

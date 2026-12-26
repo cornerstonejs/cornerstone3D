@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import { vec3, vec2 } from 'gl-matrix';
 
 import {
@@ -11,24 +12,20 @@ import type { Types } from '@cornerstonejs/core';
 import { AnnotationTool } from '../base';
 
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement';
+import { addAnnotation, getAnnotations } from '../../stateManagement';
 import {
   drawHandles as drawHandlesSvg,
   drawRedactionRect as drawRedactionRectSvg,
 } from '../../drawingSvg';
 import { state } from '../../store/state';
 import { ChangeTypes, Events } from '../../enums';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import * as rectangle from '../../utilities/math/rectangle';
 import {
   resetElementCursor,
   hideElementCursor,
 } from '../../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import type { Annotation, EventTypes, SVGDrawingHelper } from '../../types';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
@@ -46,7 +43,7 @@ class VideoRedactionTool extends AnnotationTool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportUIDsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     newAnnotation?: boolean;
     hasMoved?: boolean;
@@ -95,7 +92,7 @@ class VideoRedactionTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportUIDsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
@@ -103,18 +100,19 @@ class VideoRedactionTool extends AnnotationTool {
 
     this.editData = {
       annotation,
-      viewportUIDsToRender,
+      viewportsToRender,
       handleIndex: 3,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportUIDsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -178,7 +176,7 @@ class VideoRedactionTool extends AnnotationTool {
 
     data.active = true;
 
-    const viewportUIDsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
@@ -186,14 +184,14 @@ class VideoRedactionTool extends AnnotationTool {
 
     this.editData = {
       annotation,
-      viewportUIDsToRender,
+      viewportsToRender,
     };
 
     this._activateModify(element);
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportUIDsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -220,7 +218,7 @@ class VideoRedactionTool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportUIDsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
@@ -228,14 +226,14 @@ class VideoRedactionTool extends AnnotationTool {
 
     this.editData = {
       annotation,
-      viewportUIDsToRender,
+      viewportsToRender,
       handleIndex,
     };
     this._activateModify(element);
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportUIDsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -244,15 +242,13 @@ class VideoRedactionTool extends AnnotationTool {
     const eventData = evt.detail;
     const { element } = eventData;
 
-    const { annotation, viewportUIDsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
     if (newAnnotation && !hasMoved) {
       return;
     }
-
-    this.doneEditMemo();
 
     data.active = false;
     data.handles.activeHandleIndex = null;
@@ -265,14 +261,10 @@ class VideoRedactionTool extends AnnotationTool {
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportUIDsToRender);
+    triggerAnnotationRender(viewportsToRender);
+    this.doneEditMemo();
   };
 
   _dragCallback = (evt) => {
@@ -281,9 +273,9 @@ class VideoRedactionTool extends AnnotationTool {
     const eventData = evt.detail;
     const { element } = eventData;
 
-    const { annotation, viewportUIDsToRender, handleIndex, newAnnotation } =
+    const { annotation, viewportsToRender, handleIndex, newAnnotation } =
       this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const { data } = annotation;
 
@@ -370,30 +362,12 @@ class VideoRedactionTool extends AnnotationTool {
 
     const enabledElement = getEnabledElement(element);
 
-    triggerAnnotationRenderForViewportIds(viewportUIDsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
-  cancel(element) {
-    // If it is mid-draw or mid-modify
-    if (!this.isDrawing) {
-      return;
-    }
-    this.isDrawing = false;
-    this._deactivateDraw(element);
-    this._deactivateModify(element);
-    resetElementCursor(element);
-
-    const { annotation, viewportUIDsToRender } = this.editData;
-
-    const { data } = annotation;
-
-    data.active = false;
-    data.handles.activeHandleIndex = null;
-
-    triggerAnnotationRenderForViewportIds(viewportUIDsToRender);
-
-    this.editData = null;
-    return annotation.annotationUID;
+  cancel(element: HTMLDivElement, options?: { keepAnnotation: boolean }) {
+    if (this.editData) this.editData.annotation.data.active = false;
+    return super.cancel(element, options);
   }
   /**
    * Add event handlers for the modify event loop, and prevent default event prapogation.
@@ -461,7 +435,7 @@ class VideoRedactionTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -479,6 +453,7 @@ class VideoRedactionTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

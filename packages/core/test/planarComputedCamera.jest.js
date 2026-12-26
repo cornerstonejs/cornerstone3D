@@ -4,16 +4,17 @@ jest.mock('../src/metaData', () => ({
 }));
 
 import { OrientationAxis, VOILUTFunctionType } from '../src/enums';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import * as metaData from '../src/metaData';
 import {
   PlanarStackResolvedView,
   PlanarVolumeResolvedView,
   resolvePlanarRenderPathProjection,
   resolvePlanarStackImageIdIndex,
-} from '../src/RenderingEngine/GenericViewport/Planar';
-import { CpuImageSliceRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/CpuImageSliceRenderPath';
-import { resolvePlanarCpuImageDisplayedArea } from '../src/RenderingEngine/GenericViewport/Planar/planarCpuViewportMath';
+} from '../src/RenderingEngine/Viewports/Planar';
+import { CanvasFrameRenderPath } from '../src/RenderingEngine/Viewports/Planar/CanvasFrameRenderPath';
+import { canvasToWorldPlanarViewState } from '../src/RenderingEngine/Viewports/Planar/planarAdapterCoordinateTransforms';
+import { resolvePlanarCpuImageDisplayedArea } from '../src/RenderingEngine/Viewports/Planar/planarCpuViewportMath';
 
 function createImage(imageId = 'image-1') {
   return {
@@ -52,6 +53,7 @@ function createImageVolume() {
       FrameOfReferenceUID: 'volume-for',
     },
     imageData: {
+      isDeleted: () => false,
       getDimensions: () => [8, 10, 12],
       getDirection: () => [1, 0, 0, 0, 1, 0, 0, 0, 1],
       getExtent: () => [0, 7, 0, 9, 0, 11],
@@ -62,10 +64,10 @@ function createImageVolume() {
 }
 
 function createProjectionContext({
-  activeDataId = 'source',
+  sourceDisplaySetId = 'source',
   canvasHeight = 256,
   canvasWidth = 256,
-  renderMode = ActorRenderMode.CPU_IMAGE,
+  renderMode = PlanarRenderModeId.CANVAS_FRAME,
   useVtk = false,
 } = {}) {
   const canvas = document.createElement('canvas');
@@ -79,10 +81,11 @@ function createProjectionContext({
     type: 'planar',
     viewport: {
       element: document.createElement('div'),
-      getActiveDataId: () => activeDataId,
+      getSourceDisplaySetId: () => sourceDisplaySetId,
       getOverlayActors: () => [],
       getViewState: () => ({ orientation: OrientationAxis.AXIAL }),
-      isCurrentDataId: (dataId) => dataId === activeDataId,
+      isCurrentDisplaySetId: (displaySetId) =>
+        displaySetId === sourceDisplaySetId,
     },
     renderPath: {
       renderMode,
@@ -264,6 +267,51 @@ describe('Planar resolved cameras', () => {
     );
   });
 
+  it.each([PlanarRenderModeId.CANVAS_FRAME, PlanarRenderModeId.VTK_FRAME])(
+    'keeps the %s raster aligned with CSS picking when rounding at DPR 2.625',
+    (renderMode) => {
+      const useVtk = renderMode === PlanarRenderModeId.VTK_FRAME;
+      const ctx = createProjectionContext({
+        renderMode,
+        useVtk,
+        canvasWidth: 853,
+        canvasHeight: 711,
+      });
+      const { canvas } = useVtk ? ctx.vtk : ctx.cpu;
+      canvas.getBoundingClientRect = () => ({ width: 325, height: 271 });
+      const image = createImage();
+      const { resolvedView, activeSourceICamera } =
+        resolvePlanarRenderPathProjection({
+          ctx,
+          displaySetId: 'source',
+          rendering: {
+            renderMode,
+            currentImageIdIndex: 0,
+            ...(useVtk
+              ? { currentImage: image }
+              : { enabledElement: { image } }),
+          },
+          viewState: {
+            orientation: OrientationAxis.AXIAL,
+            scale: [1.25, 1.75],
+            rotation: 23,
+            flipHorizontal: true,
+          },
+        });
+
+      expect(resolvedView.toICamera().framingScale).toEqual([1.25, 1.75]);
+      expectPoint3Close(
+        canvasToWorldPlanarViewState({
+          camera: activeSourceICamera,
+          canvasWidth: canvas.width,
+          canvasHeight: canvas.height,
+          canvasPos: [202.5, 300.5],
+        }),
+        resolvedView.canvasToWorld([(202.5 * 325) / 853, (300.5 * 271) / 711])
+      );
+    }
+  );
+
   it('resolves image render path projections through the shared Planar view', () => {
     const image = createImage();
     const viewState = {
@@ -274,12 +322,12 @@ describe('Planar resolved cameras', () => {
     };
     const cpuProjection = resolvePlanarRenderPathProjection({
       ctx: createProjectionContext({
-        activeDataId: 'cpu',
-        renderMode: ActorRenderMode.CPU_IMAGE,
+        sourceDisplaySetId: 'cpu',
+        renderMode: PlanarRenderModeId.CANVAS_FRAME,
       }),
-      dataId: 'cpu',
+      displaySetId: 'cpu',
       rendering: {
-        renderMode: ActorRenderMode.CPU_IMAGE,
+        renderMode: PlanarRenderModeId.CANVAS_FRAME,
         currentImageIdIndex: 0,
         enabledElement: {
           image,
@@ -289,13 +337,13 @@ describe('Planar resolved cameras', () => {
     });
     const vtkProjection = resolvePlanarRenderPathProjection({
       ctx: createProjectionContext({
-        activeDataId: 'vtk',
-        renderMode: ActorRenderMode.VTK_IMAGE,
+        sourceDisplaySetId: 'vtk',
+        renderMode: PlanarRenderModeId.VTK_FRAME,
         useVtk: true,
       }),
-      dataId: 'vtk',
+      displaySetId: 'vtk',
       rendering: {
-        renderMode: ActorRenderMode.VTK_IMAGE,
+        renderMode: PlanarRenderModeId.VTK_FRAME,
         currentImage: image,
         currentImageIdIndex: 0,
       },
@@ -314,27 +362,27 @@ describe('Planar resolved cameras', () => {
       vtkProjection.resolvedICamera.parallelScale,
       5
     );
-    expect(cpuProjection.presentation.zoom).toBeCloseTo(
-      vtkProjection.presentation.zoom,
+    expect(cpuProjection.framing.zoom).toBeCloseTo(
+      vtkProjection.framing.zoom,
       5
     );
-    expect(cpuProjection.presentation.flipHorizontal).toBe(true);
+    expect(cpuProjection.framing.flipHorizontal).toBe(true);
   });
 
   it('preserves acquisition volume fallback index in render path cameras', () => {
     const imageVolume = createImageVolume();
     const rendering = {
-      renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+      renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       currentImageIdIndex: 2,
       imageVolume,
     };
     const fallbackProjection = resolvePlanarRenderPathProjection({
       ctx: createProjectionContext({
-        activeDataId: 'volume',
-        renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+        sourceDisplaySetId: 'volume',
+        renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
         useVtk: true,
       }),
-      dataId: 'volume',
+      displaySetId: 'volume',
       rendering,
       viewState: {
         orientation: OrientationAxis.ACQUISITION,
@@ -342,11 +390,11 @@ describe('Planar resolved cameras', () => {
     });
     const explicitProjection = resolvePlanarRenderPathProjection({
       ctx: createProjectionContext({
-        activeDataId: 'volume',
-        renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+        sourceDisplaySetId: 'volume',
+        renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
         useVtk: true,
       }),
-      dataId: 'volume',
+      displaySetId: 'volume',
       rendering,
       viewState: {
         orientation: OrientationAxis.ACQUISITION,
@@ -368,9 +416,9 @@ describe('Planar resolved cameras', () => {
     const ctx = createProjectionContext();
     const sourceProjection = resolvePlanarRenderPathProjection({
       ctx,
-      dataId: 'source',
+      displaySetId: 'source',
       rendering: {
-        renderMode: ActorRenderMode.CPU_IMAGE,
+        renderMode: PlanarRenderModeId.CANVAS_FRAME,
         currentImageIdIndex: 0,
         enabledElement: {
           image: createImage('source-image'),
@@ -382,9 +430,9 @@ describe('Planar resolved cameras', () => {
     });
     const overlayProjection = resolvePlanarRenderPathProjection({
       ctx,
-      dataId: 'overlay',
+      displaySetId: 'overlay',
       rendering: {
-        renderMode: ActorRenderMode.CPU_IMAGE,
+        renderMode: PlanarRenderModeId.CANVAS_FRAME,
         currentImageIdIndex: 0,
         enabledElement: {
           image: createImage('overlay-image'),
@@ -603,7 +651,7 @@ describe('Planar CPU image render path', () => {
       },
     };
 
-    const renderPath = new CpuImageSliceRenderPath();
+    const renderPath = new CanvasFrameRenderPath();
     const attachment = await renderPath.addData(
       {
         viewportId: 'viewport',
@@ -651,7 +699,7 @@ describe('Planar CPU image render path', () => {
       clientWidth: { configurable: true, value: 64 },
     });
 
-    const renderPath = new CpuImageSliceRenderPath();
+    const renderPath = new CanvasFrameRenderPath();
     const attachment = await renderPath.addData(
       {
         viewportId: 'viewport',
@@ -670,7 +718,7 @@ describe('Planar CPU image render path', () => {
       {}
     );
 
-    attachment.updateDataPresentation({
+    attachment.updateAppearance({
       voiRange: { lower: 0, upper: 100 },
       voiLUTFunction: VOILUTFunctionType.SAMPLED_SIGMOID,
       useVOILUTSequence: false,
@@ -683,7 +731,7 @@ describe('Planar CPU image render path', () => {
     });
     expect(attachment.rendering.enabledElement.viewport.voiLUT).toBeUndefined();
 
-    attachment.updateDataPresentation({
+    attachment.updateAppearance({
       voiRange: { lower: 0, upper: 100 },
       useVOILUTSequence: true,
     });
@@ -691,128 +739,133 @@ describe('Planar CPU image render path', () => {
   });
 });
 
-describe('Planar CPU image render path on a high-DPI display', () => {
-  const dataId = 'cpu-stack';
-  const cssSize = 64;
-  const devicePixelRatio = 2;
-  const originalDevicePixelRatio = window.devicePixelRatio;
+// The fractional ratios are those of a zoomed browser or a scaled display:
+// the canvas is not a whole multiple of its CSS size there.
+describe.each([1.25, 1.5, 2])(
+  'Planar CPU image render path at devicePixelRatio %s',
+  (devicePixelRatio) => {
+    const displaySetId = 'cpu-stack';
+    const cssSize = 64;
+    const deviceSize = Math.round(cssSize * devicePixelRatio);
+    const originalDevicePixelRatio = window.devicePixelRatio;
 
-  beforeEach(() => {
-    metaData.get.mockImplementation((type) => {
-      if (type === 'imagePixelModule') {
-        return {
-          bitsAllocated: 16,
-          bitsStored: 16,
-          highBit: 15,
-          photometricInterpretation: 'MONOCHROME2',
-          pixelRepresentation: 0,
-          samplesPerPixel: 1,
-        };
-      }
+    beforeEach(() => {
+      metaData.get.mockImplementation((type) => {
+        if (type === 'imagePixelModule') {
+          return {
+            bitsAllocated: 16,
+            bitsStored: 16,
+            highBit: 15,
+            photometricInterpretation: 'MONOCHROME2',
+            pixelRepresentation: 0,
+            samplesPerPixel: 1,
+          };
+        }
 
-      if (type === 'generalSeriesModule') {
-        return { modality: 'CT' };
-      }
+        if (type === 'generalSeriesModule') {
+          return { modality: 'CT' };
+        }
 
-      if (type === 'imagePlaneModule') {
-        return {
-          columnPixelSpacing: 1,
-          rowPixelSpacing: 1,
-          columnCosines: [0, 1, 0],
-          rowCosines: [1, 0, 0],
-          frameOfReferenceUID: 'image-for',
-          imageOrientationPatient: [1, 0, 0, 0, 1, 0],
-          imagePositionPatient: [0, 0, 0],
-        };
-      }
-    });
-    Object.defineProperty(window, 'devicePixelRatio', {
-      configurable: true,
-      value: devicePixelRatio,
-    });
-  });
-
-  afterEach(() => {
-    Object.defineProperty(window, 'devicePixelRatio', {
-      configurable: true,
-      value: originalDevicePixelRatio,
-    });
-  });
-
-  /**
-   * Mounts a stack image on the CPU image path with the canvas sized the way
-   * PlanarViewport.resize sizes it: CSS size times devicePixelRatio.
-   */
-  async function mountCpuImage() {
-    const ctx = createProjectionContext({
-      activeDataId: dataId,
-      canvasHeight: cssSize * devicePixelRatio,
-      canvasWidth: cssSize * devicePixelRatio,
-    });
-    const { canvas } = ctx.cpu;
-    const image = createImage('cpu-image');
-
-    Object.defineProperties(canvas, {
-      clientHeight: { configurable: true, value: cssSize },
-      clientWidth: { configurable: true, value: cssSize },
+        if (type === 'imagePlaneModule') {
+          return {
+            columnPixelSpacing: 1,
+            rowPixelSpacing: 1,
+            columnCosines: [0, 1, 0],
+            rowCosines: [1, 0, 0],
+            frameOfReferenceUID: 'image-for',
+            imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+            imagePositionPatient: [0, 0, 0],
+          };
+        }
+      });
+      Object.defineProperty(window, 'devicePixelRatio', {
+        configurable: true,
+        value: devicePixelRatio,
+      });
     });
 
-    const attachment = await new CpuImageSliceRenderPath().addData(
-      ctx,
-      {
-        id: dataId,
-        type: 'image',
-        image,
-        imageIds: [image.imageId],
-        initialImageIdIndex: 0,
-      },
-      {}
-    );
+    afterEach(() => {
+      Object.defineProperty(window, 'devicePixelRatio', {
+        configurable: true,
+        value: originalDevicePixelRatio,
+      });
+    });
 
-    return { attachment, canvas, ctx };
+    /**
+     * Mounts a stack image on the CPU image path with the canvas sized the way
+     * PlanarViewport.resize sizes it: CSS size times devicePixelRatio, rounded.
+     */
+    async function mountCpuImage() {
+      const ctx = createProjectionContext({
+        sourceDisplaySetId: displaySetId,
+        canvasHeight: deviceSize,
+        canvasWidth: deviceSize,
+      });
+      const { canvas } = ctx.cpu;
+      const image = createImage('cpu-image');
+
+      Object.defineProperties(canvas, {
+        clientHeight: { configurable: true, value: cssSize },
+        clientWidth: { configurable: true, value: cssSize },
+      });
+
+      const attachment = await new CanvasFrameRenderPath().addData(
+        ctx,
+        {
+          id: displaySetId,
+          type: 'image',
+          image,
+          imageIds: [image.imageId],
+          initialImageIdIndex: 0,
+        },
+        {}
+      );
+
+      return { attachment, canvas, ctx };
+    }
+
+    it('keeps the device pixel size the viewport gave the CPU canvas', async () => {
+      const { attachment, canvas } = await mountCpuImage();
+
+      expect([canvas.width, canvas.height]).toEqual([deviceSize, deviceSize]);
+
+      attachment.resize();
+
+      expect([canvas.width, canvas.height]).toEqual([deviceSize, deviceSize]);
+    });
+
+    it('resolves a CSS canvas point to the world point drawn under it', async () => {
+      const { attachment, canvas, ctx } = await mountCpuImage();
+      const viewState = { orientation: OrientationAxis.AXIAL };
+
+      attachment.applyViewState(viewState);
+
+      const { resolvedView } = resolvePlanarRenderPathProjection({
+        ctx,
+        displaySetId,
+        rendering: attachment.rendering,
+        viewState,
+      });
+      const { transform } = attachment.rendering.enabledElement;
+
+      [
+        [32, 32],
+        [16, 20],
+        [50, 8],
+      ].forEach((cssPoint) => {
+        const worldPoint = resolvedView.canvasToWorld(cssPoint);
+        const drawnBackingPoint = transform.transformPoint([
+          worldPoint[0] + 0.5,
+          worldPoint[1] + 0.5,
+        ]);
+        const drawnCssPoint = [
+          (drawnBackingPoint[0] * canvas.clientWidth) / canvas.width,
+          (drawnBackingPoint[1] * canvas.clientHeight) / canvas.height,
+        ];
+
+        expectPoint2Close(drawnCssPoint, cssPoint);
+        expectPoint2Close(resolvedView.worldToCanvas(worldPoint), cssPoint);
+      });
+    });
   }
-
-  it('keeps the device pixel size the viewport gave the CPU canvas', async () => {
-    const { attachment, canvas } = await mountCpuImage();
-
-    expect([canvas.width, canvas.height]).toEqual([128, 128]);
-
-    attachment.resize();
-
-    expect([canvas.width, canvas.height]).toEqual([128, 128]);
-  });
-
-  it('resolves a CSS canvas point to the world point drawn under it', async () => {
-    const { attachment, canvas, ctx } = await mountCpuImage();
-    const viewState = { orientation: OrientationAxis.AXIAL };
-
-    attachment.applyViewState(viewState);
-
-    const { resolvedView } = resolvePlanarRenderPathProjection({
-      ctx,
-      dataId,
-      rendering: attachment.rendering,
-      viewState,
-    });
-    const { transform } = attachment.rendering.enabledElement;
-
-    [
-      [32, 32],
-      [16, 20],
-      [50, 8],
-    ].forEach((cssPoint) => {
-      const worldPoint = resolvedView.canvasToWorld(cssPoint);
-      const drawnBackingPoint = transform.transformPoint([
-        worldPoint[0] + 0.5,
-        worldPoint[1] + 0.5,
-      ]);
-      const drawnCssPoint = [
-        (drawnBackingPoint[0] * canvas.clientWidth) / canvas.width,
-        (drawnBackingPoint[1] * canvas.clientHeight) / canvas.height,
-      ];
-
-      expectPoint2Close(drawnCssPoint, cssPoint);
-      expectPoint2Close(resolvedView.worldToCanvas(worldPoint), cssPoint);
-    });
-  });
-});
+);

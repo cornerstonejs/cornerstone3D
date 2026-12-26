@@ -18,6 +18,7 @@ export default function getToolsWithModesForElement(
   modesFilter: ModesFilter
 ) {
   const enabledElement = getEnabledElement(element);
+  if (!enabledElement) return [];
   const { renderingEngineId, viewportId } = enabledElement;
 
   const toolGroup = getToolGroupForViewport(viewportId, renderingEngineId);

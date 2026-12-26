@@ -1,44 +1,59 @@
 ---
 id: faq
 title: Frequently Asked Questions
-summary: Answers to common questions about the differences between Cornerstone legacy and Cornerstone3D, including design choices, architectural changes, and feature comparisons
+summary: Short answers for new users of Cornerstone3D - missing pictures, servers, frameworks, memory, browsers, reports, and the difference to the earlier Cornerstone libraries
 ---
 
 # Frequently Asked Questions
 
-### What is the difference between Cornerstone (legacy) and Cornerstone3D (alpha) and react-vtkjs-viewport?
+### Nothing shows. What do I check?
 
-Although Cornerstone (legacy) has gpu-accelerated rendering through webgl, it only handles
-2D rendering of medical images. To address this issue, we created [react-vtkjs-viewport](https://github.com/OHIF/react-vtkjs-viewport) which enabled 3D rendering of medical images by moving the
-rendering functionalities to [`vtk.js`](https://github.com/kitware/vtk-js), a powerful rendering library. However, vtk.js uses WebGL instances per viewport, and this does not scale for situations like PET/CT hanging protocols which may require > 10 viewports on-screen simultaneously, due to GPU memory constraints (textures are not shared across canvases) and WebGL context limits (a maximum of 16 contexts can exist per browser tab). In addition, `vtk.js` does not provide support for SVG annotation tools.
+See [If nothing shows](./tutorials/load-images.md#if-nothing-shows). The most common reasons are a worker that the
+bundler did not find, and a server that does not allow your page (CORS).
 
-To satisfy complex imaging use cases, we have chosen to build Cornerstone rendering engine from the ground up for efficient GPU memory usage. This rendering engine abstracts many of the technicalities of `vtk.js`; it processes data offscreen in one WebGL canvas, and transfers the resulting images to on-screen canvases.
+### How do I show images from my own server?
 
-This approach allows us to efficiently share GPU texture memory between different views/representations of the same data. For example, in a PET/CT Fusion MPR hanging protocol, only one PET volume is stored in the GPU memory and is used when rendering both the inverted PET and fusion PET viewports.
+A DICOMweb server needs no code besides [the function of Load Images](./tutorials/load-images.md#from-a-dicomweb-server).
+DICOM files on a web server work with
+[`wadouri:` image ids](./tutorials/load-images.md#from-dicom-files-on-a-web-server). For everything else, write an
+[image loader](./how-to-guides/custom-imageLoader.md).
 
-### What are the feature parity between Cornerstone and Cornerstone3D?
+### Does it work with React, Vue, Angular, Next.js?
 
-The following will not be migrated at the current time
+Yes. See [what each bundler needs](./getting-started/vue-angular-react-vite.md) and
+[Open and Close a Viewer](./how-to-guides/open-and-close-a-viewer.md).
 
-<table>
-<thead>
-  <tr>
-    <th>Feature</th>
-    <th>Reason</th>
-  </tr>
-</thead>
-<tbody>
-  <tr>
-    <td>Cornerstone Modules</td>
-    <td>In CornerstoneTools these are namespaced plugins used to store tool-wide metadata in a custom manner, whilst also having initialization hooks for enabled/disabled events. They are not necessary for simple planar tools and as such will not be available in the first version.</td>
-  </tr>
-  <tr>
-    <td>Mixins</td>
-    <td>Mixins are self registering addons for tools introduced in CornerstoneTools 3.0+. We found there are more useful design patterns for making tools by composition, such as wrapping common utility functions. We intend to deprecate this feature.</td>
-  </tr>
-  <tr>
-    <td>Registered third-party content other than tools (custom manipulators, utils, etc).</td>
-    <td>We feel utils should just be wrapped up in NPM libraries and imported, and the old framework was probably too heavy for its use cases.</td>
-  </tr>
-</tbody>
-</table>
+### My measurements do not show after I close and open the viewer
+
+They are still in memory, but their tool has no mode in the new tool group.
+[Set the tool passive](./concepts/cornerstone-tools/tools.md#tool-modes). A reload of the page removes them, so
+[save them](./concepts/cornerstone-tools/annotation/annotationManager.md) before.
+
+### The segment statistics fail, but the images show
+
+Your bundler did not find the `compute` worker. See [Workers](./getting-started/vue-angular-react-vite.md#workers).
+
+### Do I need special headers for SharedArrayBuffer?
+
+No. Cornerstone3D does not use it.
+
+### Do I need a graphics card?
+
+Not for 2D views, reformats, fusion and masks. A 3D viewport needs WebGL 2. See
+[Browser Support](./getting-started/scope.md#browser-support).
+
+### How do I save what the user drew?
+
+As DICOM, with the adapters package: [segmentations](./how-to-guides/save-and-load-a-segmentation.md),
+[contours](./how-to-guides/save-and-load-contours.md) and [measurements](./how-to-guides/save-and-load-measurements.md).
+To keep annotations as plain data, see
+[Save and restore measurements](./concepts/cornerstone-tools/annotation/annotationManager.md).
+
+### What is the difference to Cornerstone (legacy)?
+
+Cornerstone (legacy) shows 2D images only. Cornerstone3D shows volumes in every plane and in 3D. Its viewports share
+the image data, so a layout with ten viewports works. See [Legacy to 3D](./migration-guides/legacy-to-3d.md).
+
+### How do I upgrade from 5.x to 6.0?
+
+Follow the [upgrade guide](./migration-guides/6x/index.md). Codemods do a part of the work.

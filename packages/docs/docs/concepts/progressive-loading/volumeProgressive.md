@@ -4,9 +4,9 @@ title: Volume Progressive Loading
 summary: Techniques for optimizing volume loading through image interleaving, allowing fast initial rendering with progressive quality improvement
 ---
 
-## Volume Viewport Interleaved Decode
+## Volume Interleaved Decode
 
-Since, for volume viewports, we mostly deal with rendering the reconstructed views (MPR) of the actual volume, the ideal scenario would be to have the initial images of the volume (even if lossy) as quickly as possible to avoid rendering a gray volume. We can achieve this by interleaving the requests.
+Since, for volumes, we mostly deal with rendering the reconstructed views (MPR) of the actual volume, the ideal scenario would be to have the initial images of the volume (even if lossy) as quickly as possible to avoid rendering a gray volume. We can achieve this by interleaving the requests.
 
 Interleaving the images applies to any encoding for a volume.
 That is, fetching every Nth image first allows a 1/Nth frequency image to be
@@ -20,7 +20,7 @@ that returns an entire request at once.
 
 # Performance
 
-The performance gains on using progressive loading on volume viewports vary quite a bit depending on size of data
+The performance gains on using progressive loading on volumes vary quite a bit depending on size of data
 and capabilities of the DICOMweb server components.
 
 Note that none of the times include time to load the decoder, but is only seen on first render. These times are similar for
@@ -71,10 +71,10 @@ The configuration looks like:
       id: 'initialImages',
       // positions selects specific positions - middle image, first and last
       positions: [0.5, 0, -1],
-      // Use teh default render type for these, which should retrieve full resolution
+      // Use the default render type for these, which should retrieve full resolution
       retrieveType: 'default',
       // Use the Interaction queue
-      requestType: RequestType.INTERACTION,
+      requestType: RequestType.Interaction,
       // Priority 10, do first
       priority: 10,
       // Fill nearby frames from this data
@@ -142,15 +142,17 @@ The stock stages fill only the frames at -1, +1 and +2 of every 4th image. A
 frame stays empty until a neighbour arrives, and an empty CT frame displays as a
 gray line in a reformat.
 
-**A volume takes in the images that the cache already holds.** A stack viewport
-can load images of the series before a switch to MPR. When the load starts, the
+**A volume takes in the images that the cache already holds.** A viewport in the
+acquisition plane can load images of the series before a switch to MPR. When the load starts, the
 volume delivers those images to itself in batches of at most 8 ms, so a volume
 whose images are all cached does not stall. A delivery only marks the texture
 slices, and each render fills them under the budget of
 `rendering.reducedTextureFill`.
 
 ```js
-imageRetrieveMetadataProvider.add(
+import { ProgressiveRetrieveImages, utilities } from '@cornerstonejs/core';
+
+utilities.imageRetrieveMetadataProvider.add(
   'volume',
   ProgressiveRetrieveImages.coarseInterleavedRetrieveStages
 );
@@ -163,8 +165,8 @@ series loads the images from the top down, and it can use more request slots
 than the stages of the volume. Two rules keep the two loads apart:
 
 - When a volume starts a progressive load, it removes the queued `prefetch`
-  requests of other loaders for its images. A stack viewport that showed the
-  series before a switch to MPR queued such requests.
+  requests of other loaders for its images. A viewport that showed the series in
+  its acquisition plane before a switch to MPR queued such requests.
 - `stackPrefetch` and `stackContextPrefetch` queue nothing for a stack whose
   images a volume loads progressively.
 - When the volume cancels its load, it fires
@@ -173,6 +175,77 @@ than the stages of the volume. Two rules keep the two loads apart:
   change of the image.
 
 `volume.isLoadingProgressively()` states whether a volume loads in this way.
+
+## When a load is shared, cancelled or fails
+
+A staged load shows a quick picture first and the final one later. These rules
+make sure that the quick one never passes for the final one:
+
+- **Two viewports can ask for one image.** They share a request. If one of them
+  asks for a lossy stage and a volume needs the full image, the volume shows the
+  lossy image first and waits for the full one.
+- **A cancelled load leaves no false result.** An image of a lossy stage stays in the
+  cache as an image that is not final. The next viewport or volume that needs
+  the full image asks for it again.
+- **A failed final stage keeps the lossy picture on the screen.** The image counts
+  as failed. The next `volume.load()`, which each mount calls, asks for it again.
+- **A neighbor's copy is no image.** A slice that a nearby image fills for now still
+  counts as missing, also when the cache was too full for its own image.
+
+`volume.loadStatus.loaded` is true only when every image is there in its full
+quality. If your configuration ends with a stage whose options say
+`imageQualityStatus: LOSSY`, the load ends and `loaded` stays false.
+
+`IMAGE_VOLUME_LOADING_COMPLETED` fires at the end of each load, also when images
+failed. Add its listener before the load starts: the event is not repeated for
+a later listener, and a load of cached images can end inside `load()`. `success`
+in the callback of `load()` covers all images. `!volume.loadStatus.loading` does
+not tell that a load has ended, because it is also true before the first load.
+
+### Loads without stages
+
+The images of a 4D volume, the images of a stack prefetch, and the requests that
+you take with `getImageLoadRequests()`, are retrieved once and not in stages.
+They use the `default` entry of `retrieveOptions`. Without one they use the first entry that
+gives the full image, and never a lossy one.
+
+### A loader of your own
+
+`create` in the retrieve configuration gives an object that loads the images in
+any way you like. It gets the image ids, a listener and a signal. Report each
+image to the listener:
+
+```js
+import { imageLoader, utilities } from '@cornerstonejs/core';
+
+class OneByOne {
+  async loadImages(imageIds, listener, signal) {
+    for (const imageId of imageIds) {
+      if (signal?.aborted) return;
+      try {
+        const options = listener.getLoaderImageOptions?.(imageId);
+        const image = await imageLoader.loadAndCacheImage(
+          imageId,
+          options,
+          signal
+        );
+        listener.successCallback(imageId, image);
+      } catch (error) {
+        // true: this loader does not try the image again
+        listener.errorCallback(imageId, true, error);
+      }
+    }
+  }
+}
+
+utilities.imageRetrieveMetadataProvider.add('volume', {
+  create: () => new OneByOne(),
+});
+```
+
+The listener belongs to this one load. It has the `volumeId`, but it is not the
+volume itself. To read the volume, use `cache.getVolume(listener.volumeId)`. What
+you report after a cancel is ignored.
 
 ## HTJ2K Byte Range
 

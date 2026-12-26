@@ -1,10 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  setVolumesForViewports,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
@@ -19,11 +14,7 @@ console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { Enums: csToolsEnums, segmentation } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -31,6 +22,7 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapRenderingDifferentResolutions:ct';
 const highResSegmentationId = 'HIGH_RES_SEGMENTATION_ID';
 const lowResSegmentationId = 'LOW_RES_SEGMENTATION_ID';
 
@@ -67,7 +59,7 @@ instructions.innerText = `
 content.append(instructions);
 // ============================= //
 
-async function addSegmentations(viewportId1) {
+async function addSegmentations() {
   // Create a segmentation of the same resolution as the source data
   const highResSegmentationVolume =
     volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
@@ -110,7 +102,7 @@ async function addSegmentations(viewportId1) {
     localVolumeOptions
   );
 
-  // Add the segmentations to state
+  // The view matches the scope of both masks. With 'source', it uses the Labelmap supplied for each.
   segmentation.addSegmentations([
     {
       segmentationId: highResSegmentationId,
@@ -145,34 +137,25 @@ async function addSegmentations(viewportId1) {
     cornerstone,
     centerOffset: [10, 10, 0],
   });
-
-  // Add segmentation representations to the viewports
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [
-      {
-        segmentationId: highResSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-      {
-        segmentationId: lowResSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-  });
 }
 
 /**
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
-
-  // Add tools to Cornerstone3D
-
-  // Define tool groups to add the segmentation display tool to
-  const toolGroupId = 'HIGH_RESOLUTION_TOOLGROUP_ID';
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
@@ -202,7 +185,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -213,15 +196,20 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  addSegmentations(viewportId1);
-
-  toolGroup.addViewport(viewportId1, renderingEngineId);
+  addSegmentations();
 
   // Set the volume to load
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId1]);
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds: smallVolumeImageIds,
+    volumeId,
+  });
+
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
+
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   renderingEngine.render();

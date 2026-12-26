@@ -1,16 +1,18 @@
-import { vec3 } from 'gl-matrix';
+import { vec2, vec3 } from 'gl-matrix';
 import {
   getRenderingEngines,
   CONSTANTS,
   utilities as csUtils,
 } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import { type Types, getEnabledElementByViewportId } from '@cornerstonejs/core';
 
 import { addAnnotation } from '../stateManagement/annotation/annotationState';
 
 import { drawLine as drawLineSvg } from '../drawingSvg';
 import { filterViewportsWithToolEnabled } from '../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import type { PublicToolProps, ToolProps, SVGDrawingHelper } from '../types';
 import type { ReferenceLineAnnotation } from '../types/ToolSpecificAnnotationTypes';
@@ -25,10 +27,33 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 const { EPSILON } = CONSTANTS;
 
 /**
+ * The two points that are farthest apart. A line through a corner of the image,
+ * or next to one, crosses two edges there, and has its other end on a third.
+ */
+function getFarthestPoints(points: Types.Point2[]): Types.Point2[] {
+  let farthest = points.slice(0, 2);
+  let longest = 0;
+
+  points.forEach((start, index) => {
+    points.slice(index + 1).forEach((end) => {
+      const length = vec2.distance(start, end);
+
+      if (length > longest) {
+        longest = length;
+        farthest = [start, end];
+      }
+    });
+  });
+
+  return farthest;
+}
+
+/**
  * @public
  */
 class ReferenceLines extends AnnotationDisplayTool {
-  static toolName;
+  static annotationKind = 'toolState' as const;
+  static toolName: string;
 
   _throttledCalculateCachedStats: Function;
   editData: {
@@ -73,7 +98,7 @@ class ReferenceLines extends AnnotationDisplayTool {
 
     const sourceViewport = renderingEngine.getViewport(
       this.configuration.sourceViewportId
-    ) as Types.IVolumeViewport;
+    ) as PlanarViewport;
 
     // Optional-chain the call: native ("next") viewports without image geometry
     // (e.g. video) do not implement getImageData, and reference lines do not
@@ -123,10 +148,8 @@ class ReferenceLines extends AnnotationDisplayTool {
       annotation,
     };
 
-    triggerAnnotationRenderForViewportIds(
-      viewports
-        .filter((viewport) => viewport.id !== sourceViewport.id)
-        .map((viewport) => viewport.id)
+    triggerAnnotationRender(
+      viewports.filter((viewport) => viewport.id !== sourceViewport.id)
     );
   };
 
@@ -142,8 +165,20 @@ class ReferenceLines extends AnnotationDisplayTool {
     // If the camera is modified, we need to update the reference lines
     // we really don't care which viewport triggered the
     // camera modification, since we want to update all of them
-    // with respect to the targetViewport
-    this._init();
+    // with respect to the targetViewport. A stack that is asked for another
+    // image keeps its camera until that image is there: see onNewImage.
+    if (evt.detail.cause !== 'imageRequest') {
+      this._init();
+    }
+  };
+
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    if (
+      evt.detail.viewportId === this.configuration.sourceViewportId &&
+      showsOtherStackImage(evt.detail)
+    ) {
+      this._init();
+    }
   };
 
   /**
@@ -158,7 +193,7 @@ class ReferenceLines extends AnnotationDisplayTool {
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper
   ): boolean => {
-    const { viewport: targetViewport } = enabledElement;
+    const targetViewport = enabledElement.viewport as PlanarViewport;
 
     if (!this.editData) {
       return false;
@@ -197,6 +232,7 @@ class ReferenceLines extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -316,7 +352,7 @@ class ReferenceLines extends AnnotationDisplayTool {
   };
 
   private handleFullDimension(
-    targetViewport: Types.IStackViewport | Types.IVolumeViewport,
+    targetViewport: PlanarViewport,
     lineStartWorld: Types.Point3,
     viewPlaneNormal: Types.Point3,
     viewUp: Types.Point3,
@@ -362,7 +398,7 @@ class ReferenceLines extends AnnotationDisplayTool {
         ].map((world) => csUtils.worldToImageCoords(referencedImageId, world));
 
         // Calculate intersection points between line and image bounds
-        canvasCoordinates = [
+        const crossings = [
           [topLeftImageCoord, topRightImageCoord],
           [topRightImageCoord, bottomRightImageCoord],
           [bottomLeftImageCoord, bottomRightImageCoord],
@@ -384,6 +420,8 @@ class ReferenceLines extends AnnotationDisplayTool {
             );
             return targetViewport.worldToCanvas(world);
           });
+
+        canvasCoordinates = getFarthestPoints(crossings);
       } catch (err) {
         cs3dLogger.info(err);
       }

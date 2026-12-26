@@ -1,7 +1,9 @@
 name: Publish to npm
 
 # Publishes the workspace packages when a change lands on main, and creates the
-# GitHub Release for the tag.
+# GitHub Release for the tag. A change that lands on beta publishes a
+# pre-release under the npm tag `beta` (version.mjs and publish-package.mjs
+# read the branch).
 #
 # npm trusted publishing (OIDC) authenticates the publish, so the repository
 # holds no npm token. Each package names this repository and this workflow file
@@ -13,10 +15,9 @@ name: Publish to npm
 # fail cheaply runs first. A rejected push therefore costs nothing: npm holds
 # nothing yet, and the next run releases the same changes.
 #
-# The state that remains is a tag that npm does not hold yet. That state
-# repairs itself: main carries the version, so a re-run publishes exactly that
-# version rather than a new one. The run for a version commit is the `recover`
-# mode below.
+# If the tag reached GitHub but publication failed, start a fresh manual
+# run on the same branch. A retry keeps the old SHA and fails the tip check.
+# The fresh run builds any missing packages from the original tag.
 #
 # The version commit and the tag are pushed with GITHUB_TOKEN. GitHub does not
 # start a workflow for such a push, so this workflow does not re-trigger itself.
@@ -25,6 +26,7 @@ on:
   push:
     branches:
       - main
+      - beta
   workflow_dispatch:
 
 # One publish at a time. A second run computes the same next version.
@@ -40,8 +42,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     # A manual run can name any ref, and npm trusted publishing does not limit
-    # the branch. Only main publishes.
-    if: github.ref == 'refs/heads/main'
+    # the branch. Only main and beta publish.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta'
     # A healthy release run takes about 8 minutes. The default of 360 minutes
     # let one blocked step hold the `publish-to-npm` concurrency group for 6
     # hours, and every merge to main queued behind that step. This timeout ends
@@ -78,15 +80,15 @@ jobs:
       # A run holds `github.sha`, and main has moved past it when a second
       # change lands first. The run that holds the tip releases, and it carries
       # the changes of this one, so this one does nothing at all.
-      - name: Check that this run holds the tip of main
+      - name: Check that this run holds the tip of its branch
         id: tip
         run: |
-          git fetch --no-tags origin main
+          git fetch --no-tags origin "${GITHUB_REF_NAME}"
           if [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ]; then
             echo 'proceed=true' >> "$GITHUB_OUTPUT"
           else
             echo 'proceed=false' >> "$GITHUB_OUTPUT"
-            echo "::notice::main moved past ${GITHUB_SHA}. The run that holds the tip releases."
+            echo "::notice::${GITHUB_REF_NAME} moved past ${GITHUB_SHA}. If a tag was pushed but publication failed, start a new manual run on ${GITHUB_REF_NAME}."
           fi
 
       - name: Setup pnpm
@@ -115,32 +117,25 @@ jobs:
         if: steps.tip.outputs.proceed == 'true'
         run: pnpm install --frozen-lockfile
 
-      # `release` takes a new version. `recover` publishes the version that main
-      # carries already, and takes no new version. Two things force `recover`:
-      #
-      #   - The tip is a version commit. A push of one starts no run, because
-      #     GITHUB_TOKEN pushes it, so only a manual run reaches this. Bumping
-      #     there would publish 11 packages that carry no change.
-      #   - npm does not hold the version that main carries. A new version on
-      #     top of that one would leave the first as a tag npm never receives,
-      #     and every merge after it would do the same. The release heals first.
       - name: Choose the mode for this run
         id: mode
         if: steps.tip.outputs.proceed == 'true'
-        run: |
-          case "$(git log -1 --pretty=%s)" in
-            'chore(version): Update package versions'*)
-              echo "::notice::The tip is a version commit, so this run takes no new version."
-              echo 'mode=recover' >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-          esac
+        run: node ./scripts/release-mode.mjs
 
-          MODE="$(node ./scripts/release-mode.mjs)"
-          if [ "$MODE" = 'recover' ]; then
-            echo "::warning::npm does not hold the version that main carries. This run publishes that version, and it takes no new one, so one broken release cannot leave a tag for every merge after it."
-          fi
-          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+      # If the branch advanced during a failed release, build only the packages
+      # and sources from that tag. Keep the branch checkout for the publisher.
+      - name: Check out the incomplete release
+        if: steps.mode.outputs.directory == 'recovery'
+        uses: actions/checkout@v6.0.3
+        with:
+          ref: ${{ steps.mode.outputs.commit }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Install the tagged release's dependencies
+        if: steps.mode.outputs.directory == 'recovery'
+        working-directory: recovery
+        run: pnpm install --frozen-lockfile
 
       - name: Compute the next version
         if: steps.mode.outputs.mode == 'release'
@@ -148,6 +143,7 @@ jobs:
 
       - name: Build
         if: steps.tip.outputs.proceed == 'true'
+        working-directory: ${{ steps.mode.outputs.directory }}
         run: pnpm run build
 
       - name: Identify the committer
@@ -161,11 +157,12 @@ jobs:
         run: node ./publish-version.mjs
 
       # Every package of the release carries one version, so the manifest of
-      # core names it. A `recover` run reads the version that main already
+      # core names it. A `recover` run reads the version that the tag already
       # carries, and a `release` run reads the version it has just written.
       - name: Read the version of this release
         id: release
         if: steps.tip.outputs.proceed == 'true'
+        working-directory: ${{ steps.mode.outputs.directory }}
         run: |
           VERSION="$(node -p "require('./packages/core/package.json').version")"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
@@ -185,16 +182,17 @@ jobs:
 
           # One push for both refs. GitHub takes both refs, or it takes neither,
           # so main never carries a release commit that no tag names.
-          if git push --atomic "$REMOTE" HEAD:main "$TAG"; then
+          if git push --atomic "$REMOTE" "HEAD:${GITHUB_REF_NAME}" "$TAG"; then
             exit 0
           fi
 
-          echo "::error::A change landed on main during this run, so git rejected the push of ${TAG}. npm holds nothing for this version, and nothing is stranded. The run for the next merge releases these changes."
+          echo "::error::A change landed on ${GITHUB_REF_NAME} during this run, so git rejected the push of ${TAG}. npm holds nothing for this version, and nothing is stranded. The run for the next merge releases these changes."
           exit 1
 
       - name: Publish to npm
         if: steps.tip.outputs.proceed == 'true'
-        run: node ./publish-package.mjs
+        working-directory: ${{ steps.mode.outputs.directory }}
+        run: node "$GITHUB_WORKSPACE/publish-package.mjs"
 
       - name: Create the GitHub release
         if: steps.tip.outputs.proceed == 'true'
@@ -220,3 +218,62 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "$TAG" \
             --generate-notes $PRERELEASE
+
+  # GITHUB_TOKEN pushes the version commit, so GitHub holds the pull request
+  # workflows of that commit until someone with write access approves them,
+  # and the pull request from beta shows no result for its head. A
+  # workflow_dispatch event from GITHUB_TOKEN starts a run without approval,
+  # so this job starts those workflows on the version commit. GitHub leaves
+  # the checks of a dispatched run off the pull request, so each of these
+  # workflows reports its result there as a commit status (its `report` job).
+  #
+  # The job runs after the publication and cannot fail the release.
+  pull-request-checks:
+    name: Start the pull request checks on the version commit
+    needs: publish
+    # The version commit reaches beta before npm, so a failed publication
+    # still leaves a version commit to check.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/beta' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: write # start the workflows
+      contents: read # read the head of beta
+    steps:
+      - name: Start the workflows when beta holds the version commit of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)"
+          PARENT_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '.parents[0].sha')"
+          SUBJECT="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '.commit.message | split("\n")[0]')"
+
+          # publish-version.mjs commits on top of the commit this run released.
+          # Any other head started its own checks when it was pushed.
+          if [ "$PARENT_SHA" != "$GITHUB_SHA" ] || [[ "$SUBJECT" != 'chore(version): '* ]]; then
+            echo "::notice::${GITHUB_REF_NAME} is at ${HEAD_SHA}, not at the version commit of this run. Nothing to start."
+            exit 0
+          fi
+
+          # The short workflows of a pull request into main. The long ones,
+          # test.yml and playwright.yml, run on the push to beta and report
+          # that result on the version commit (report-on-version-commit.yml):
+          # the two commits differ in version numbers only. Also not here:
+          # CodeQL (the pull request takes its result from code scanning,
+          # which a branch run does not update), OHIF downstream (a dispatched
+          # run tests OHIF master, not the OHIF_REF of the pull request body)
+          # and the dependency audit (it reads the pull request).
+          for WORKFLOW in validate-packaging.yml format-check.yml \
+            validate-codemod-registry.yml docusaurus-build.yml \
+            mobile-smoke.yml; do
+            if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/dispatches" \
+              -f ref="${GITHUB_REF_NAME}"; then
+              echo "Started ${WORKFLOW} on ${HEAD_SHA}."
+            else
+              # GitHub starts a dispatched workflow only when its file is on
+              # the default branch.
+              echo "::warning::GitHub did not start ${WORKFLOW} on ${HEAD_SHA}."
+            fi
+          done

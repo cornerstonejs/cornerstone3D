@@ -12,6 +12,13 @@
 // 4. publint         - no error-level packaging problems
 // 5. attw            - types resolve under the esm-only profile
 // 6. Node import      - a leaf module loads in native Node ESM
+// 7. Test files       - no compiled test ships in dist/esm. Such a file can be
+//                      imported through a `./utilities/*` export, and it names
+//                      test packages that a consumer does not have.
+// 8. Declared packages - every package that a .js file imports is a dependency
+//                      or a peer dependency. A hoisted install hides a missing
+//                      one, and a strict install (Yarn PnP, pnpm without
+//                      hoisting) then fails at the first import.
 //
 // Usage: node scripts/validate-esm-packaging.mjs [pkgName ...]
 //        node scripts/validate-esm-packaging.mjs --skip-attw
@@ -25,12 +32,20 @@ import ts from 'typescript';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
+const {
+  declaredPackages,
+  packageNameOf,
+} = require('./check-dist-esm-declarations.js');
 const args = process.argv.slice(2);
 const skipAttw = args.includes('--skip-attw');
 const nameFilter = args.filter((a) => !a.startsWith('--'));
 
 // Extensions that count as a resolved JS module specifier.
 const JS_EXTS = ['.js', '.mjs', '.cjs', '.json'];
+
+// A compiled test or test helper, from a source file that a build includes.
+const TEST_FILE =
+  /(?:^|[\\/])(?:__tests__|__mocks__)[\\/]|(?:\.(?:test|spec|jest)|_test)\.(?:d\.ts|js)$/;
 
 function listPublishedPackages() {
   const packagesRoot = join(repoRoot, 'packages');
@@ -273,6 +288,8 @@ function checkImportsAndAssets(pkg) {
   const broken = [];
   const missingAssets = [];
   const extensionlessRuntimeSubpaths = [];
+  const declared = declaredPackages(esmDir);
+  const undeclared = new Map();
 
   for (const file of files) {
     const code = readFileSync(file, 'utf8');
@@ -291,6 +308,10 @@ function checkImportsAndAssets(pkg) {
     if (file.endsWith('.js')) {
       const paths = [pkg.dir, repoRoot];
       for (const spec of specs) {
+        const name = packageNameOf(spec);
+        if (name && !declared.has(name)) {
+          undeclared.set(name, [...(undeclared.get(name) ?? []), rel]);
+        }
         const targetSpec = nativeNodeRuntimeSpecifierTarget(spec, paths);
         if (targetSpec !== spec) {
           extensionlessRuntimeSubpaths.push(
@@ -310,10 +331,14 @@ function checkImportsAndAssets(pkg) {
 
   return {
     fileCount: files.length,
+    testFiles: files
+      .map((file) => relative(pkg.dir, file))
+      .filter((file) => TEST_FILE.test(file)),
     extensionless,
     broken,
     missingAssets,
     extensionlessRuntimeSubpaths,
+    undeclared,
   };
 }
 
@@ -455,11 +480,16 @@ async function main() {
 
     const {
       fileCount,
+      testFiles,
       extensionless,
       broken,
       missingAssets,
       extensionlessRuntimeSubpaths,
+      undeclared,
     } = checkImportsAndAssets(pkg);
+    for (const t of testFiles) {
+      problems.push(`test file in the package: ${t}`);
+    }
     for (const e of extensionless) {
       problems.push(`extensionless import: ${e}`);
     }
@@ -471,6 +501,13 @@ async function main() {
     }
     for (const s of extensionlessRuntimeSubpaths) {
       problems.push(`extensionless native-Node runtime import: ${s}`);
+    }
+
+    for (const [name, places] of undeclared) {
+      problems.push(
+        `undeclared package: '${name}' in ${places[0]}` +
+          (places.length > 1 ? ` and ${places.length - 1} more` : '')
+      );
     }
 
     const publintErrors = await checkPublint(pkg);

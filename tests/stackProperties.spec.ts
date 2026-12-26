@@ -1,3 +1,5 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
+import { expect } from '@playwright/test';
 import { test } from 'playwright-test-coverage';
 import {
   visitExample,
@@ -53,6 +55,18 @@ test.describe('Stack Properties', async () => {
       .getByRole('button', { name: 'Add Properties only for current imageID' })
       .click();
     await page.getByRole('button', { name: 'Next Image' }).click();
+    // The current image is the one on display, and the next one has to load.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const viewport = window.cornerstone
+            .getRenderingEngine('myRenderingEngine')
+            .getViewport<PlanarViewport>('CT_STACK');
+
+          return viewport.getImageIds().indexOf(viewport.getCurrentImageId());
+        })
+      )
+      .toBe(1);
     await page
       .getByRole('button', { name: 'Add Properties only for current imageID' })
       .click();

@@ -1,9 +1,13 @@
-import type { Types } from '@cornerstonejs/core';
+import type {
+  Types,
+  VolumeViewport3D,
+  PlanarViewport,
+} from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
   cache,
   eventTarget,
   getRenderingCapabilities,
@@ -407,7 +411,9 @@ function viewportStates() {
 /** A hash of what each CT viewport shows, to tell that it drew again. */
 function canvasHashes(): string[] {
   return viewportIds.map((id) => {
-    const canvas = renderingEngine?.getViewport(id)?.canvas;
+    const canvas = renderingEngine
+      ?.getViewport<PlanarViewport | VolumeViewport3D>(id)
+      ?.getCanvas();
 
     if (!canvas) {
       return 'none';
@@ -699,10 +705,20 @@ async function loadCt(): Promise<void> {
     });
 
     volume.load();
-    await setVolumesForViewports(renderingEngine, [{ volumeId }], viewportIds);
-    (
-      renderingEngine.getViewport(viewport3DId) as Types.IVolumeViewport
-    ).setProperties({ preset: 'CT-Bone' });
+    displaySetRegistry.add(volumeId, { imageIds, volumeId });
+    await Promise.all(
+      viewportIds.map((id) =>
+        id === viewport3DId
+          ? renderingEngine.getViewport<VolumeViewport3D>(id).setDisplaySets({
+              displaySetId: volumeId,
+              options: { appearance: { preset: 'CT-Bone' } },
+            })
+          : renderingEngine.getViewport<PlanarViewport>(id).setDisplaySets({
+              displaySetId: volumeId,
+              options: { textureMode: '3d' },
+            })
+      )
+    );
     renderingEngine.render();
   }
 
@@ -953,6 +969,7 @@ async function finishContextLoss(): Promise<void> {
   );
 
   const failures: Types.EventTypes.GpuMemoryFailureEventDetail[] = [];
+  const timeouts: Types.EventTypes.WebGLContextRestoreTimeoutEventDetail[] = [];
 
   eventTarget.addEventListener(Events.GPU_MEMORY_FAILURE, (event) =>
     failures.push(
@@ -960,12 +977,26 @@ async function finishContextLoss(): Promise<void> {
         .detail
     )
   );
+  eventTarget.addEventListener(Events.WEBGL_CONTEXT_RESTORE_TIMEOUT, (event) =>
+    timeouts.push(
+      (
+        event as CustomEvent<Types.EventTypes.WebGLContextRestoreTimeoutEventDetail>
+      ).detail
+    )
+  );
   armContextLoss();
   loadCt().catch(() => undefined);
 
   await waitFor(() => failures.length > 0, 60_000);
+  /**
+   * A context lost with `loseContext()` comes back only through
+   * `restoreContext()`, so its restore times out, at the earliest twelve
+   * seconds after the loss.
+   */
+  if (failures.length) await waitFor(() => timeouts.length > 0, 20_000);
 
   const [failure] = failures;
+  const [again] = timeouts;
 
   if (!failure) {
     setResult(
@@ -983,14 +1014,17 @@ async function finishContextLoss(): Promise<void> {
 
   const ok =
     failure.kind === 'contextLost' &&
-    failure.mustReload &&
+    !failure.mustReload &&
+    again?.mustReload === true &&
+    again.at === failure.at &&
     failure.suggestedBytes >= 128 * MEGABYTE &&
-    failures.length === 1;
+    failures.length === 1 &&
+    timeouts.length === 1;
 
   setResult(
     'contextLoss',
     ok ? 'pass' : 'fail',
-    `${failures.length} failure(s): ${failure.kind} at ${formatBytes(failure.failedBytes)}, ${formatBytes(failure.suggestedBytes)} suggested, reload ${failure.mustReload ? 'required' : 'not required'}`
+    `${failures.length} failure(s), ${timeouts.length} restore timeout(s): ${failure.kind} at ${formatBytes(failure.failedBytes)}, ${formatBytes(failure.suggestedBytes)} suggested, reload ${again?.mustReload ? 'required once the context did not come back' : 'not required'}`
   );
   guidePopup('Step 4 done. Press "Reload", not "Reload with …".', 'Reload');
 }
@@ -1056,12 +1090,12 @@ function guidePopup(text: string, press?: string): void {
 function guideAfterRealFailure(
   failure: Types.EventTypes.GpuMemoryFailureEventDetail
 ): void {
-  if (failure.mustReload && isWebGLBlocked()) {
-    guidePopup(
-      'Step 6 done. Press nothing: the page reloads after the countdown. Then run step 7.'
-    );
-  } else if (failure.mustReload) {
+  if (failure.mustReload) {
     guidePopup('Step 6 done. Press "Reload", then run step 7.', 'Reload');
+  } else if (failure.kind === 'contextLost') {
+    guidePopup(
+      'Step 6 done. Press nothing: the views draw again when the context comes back, or the popup offers "Reload" once WebGL is available. Then run step 7.'
+    );
   } else {
     guidePopup('Step 6 done. Press "Dismiss", then run step 7.', 'Dismiss');
   }
@@ -1205,9 +1239,9 @@ async function stepAllocate(): Promise<void> {
 async function stepCalibrate(): Promise<void> {
   /**
    * A calibration starts at 90 % of the failed size, and adds 10 % of that at
-   * each step. After the forced failure of step 4 (some 300 MB) on a GPU that
-   * does not fail, it would climb in steps of some 30 MB for a very long time,
-   * so it needs a real failure from step 6.
+   * each step, up to twice the failed size. After the forced failure of step
+   * 4 (some 300 MB) on a GPU that does not fail, it would end at some 600 MB
+   * and measure nothing, so it needs a real failure from step 6.
    */
   if (readResults().allocate?.status !== 'pass') {
     setResult(
@@ -1479,10 +1513,7 @@ async function run() {
   renderingEngine.setViewports(
     viewports.map(({ id, orientation }, index) => ({
       viewportId: id,
-      type:
-        id === viewport3DId
-          ? ViewportType.VOLUME_3D
-          : ViewportType.ORTHOGRAPHIC,
+      type: id === viewport3DId ? ViewportType.VOLUME_3D : ViewportType.PLANAR,
       element: elements[index],
       defaultOptions: {
         orientation,

@@ -39,17 +39,52 @@ function vtkOffscreenMultiRenderWindow(publicAPI, model) {
   model.openGLRenderWindow = vtkStreamingOpenGLRenderWindow.newInstance();
   model.renderWindow.addView(model.openGLRenderWindow);
 
-  // Interactor
-  model.interactor = vtkRenderWindowInteractor.newInstance();
-  model.interactor.setView(model.openGLRenderWindow);
+  // vtk.js renders during initialize(). An unused pool slot would claim a
+  // WebGL context and can evict another engine on devices with a low limit.
+  // Let the first resize of a mounted viewport create the context instead.
+  model.interactor = vtkRenderWindowInteractor.newInstance({
+    enableRender: false,
+  });
+  // The interactor marks that it renders before a draw and takes the mark off
+  // after it. An error of the draw would leave the mark on, and every later
+  // render of this window would draw nothing. So the error waits until the
+  // mark is off, and `render` throws it then.
+  let drawError;
+  model.interactor.setView({
+    ...model.openGLRenderWindow,
+    traverseAllPasses: () => {
+      try {
+        model.openGLRenderWindow.traverseAllPasses();
+      } catch (error) {
+        drawError = error;
+      }
+    },
+  });
+  model.interactor.onRenderEvent(() => {
+    const error = drawError;
+
+    drawError = undefined;
+
+    if (error) {
+      throw error;
+    }
+  });
   model.interactor.initialize();
+  model.interactor.setEnableRender(true);
 
   publicAPI.addRenderer = ({ viewport, id, background }) => {
-    const renderer = vtkRenderer.newInstance({
-      viewport,
-      background: background || model.background,
-    });
+    publicAPI.adoptRenderer(
+      id,
+      vtkRenderer.newInstance({
+        viewport,
+        background: background || model.background,
+      })
+    );
+  };
 
+  // A viewport that drew without WebGL until now keeps its renderer, with
+  // its props and camera, when it starts to draw through this window.
+  publicAPI.adoptRenderer = (id, renderer) => {
     model.renderWindow.addRenderer(renderer);
     model.rendererMap[id] = renderer;
   };
@@ -101,7 +136,6 @@ function vtkOffscreenMultiRenderWindow(publicAPI, model) {
     model.openGLRenderWindow.setContainer(model.container);
   };
 
-  // Properly release GL context
   publicAPI.delete = macro.chain(
     publicAPI.setContainer,
     publicAPI.destroy,

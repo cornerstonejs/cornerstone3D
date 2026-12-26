@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "1",
+        "rule": "@cornerstonejs/tools: check CommonJS or dynamic bindings manually. Use static imports to migrate aliases, including locks, selectors, segment flags and deletes"
+      },
+      "count": 1
+    }
+  ]
+}

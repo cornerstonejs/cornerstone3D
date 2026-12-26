@@ -35,7 +35,7 @@ function getFrameInformation(
 ) {
   const shared = {};
 
-  (SharedFunctionalGroupsSequence
+  (SharedFunctionalGroupsSequence?.items?.[0]?.dataSet
     ? Object.values(SharedFunctionalGroupsSequence.items[0].dataSet.elements)
     : []
   )
@@ -44,12 +44,10 @@ function getFrameInformation(
 
   const perFrame = {};
 
-  (PerFrameFunctionalGroupsSequence
-    ? Object.values(
-        PerFrameFunctionalGroupsSequence.items[frameNumber - 1].dataSet.elements
-      )
-    : []
-  )
+  // A file has no item for a frame number above its number of frames
+  const frame = PerFrameFunctionalGroupsSequence?.items?.[frameNumber - 1];
+
+  (frame?.dataSet ? Object.values(frame.dataSet.elements) : [])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((it: any) => (perFrame[it.tag] = it));
 

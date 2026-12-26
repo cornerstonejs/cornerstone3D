@@ -225,8 +225,34 @@ describe('a calibration run', () => {
     expect(leftWith).toBeNull();
   });
 
-  it('stops at 32 GB with no failure, and ends its wait', async () => {
-    fail(GIGABYTE);
+  it('stops at twice the failed size with no failure, and ends its wait', async () => {
+    fail(300 * MEGABYTE);
+
+    const { stress, steps } = fakeStress(Infinity);
+    const result = await runGpuMemoryCalibration();
+    const start = Math.round(0.9 * 300 * MEGABYTE);
+    const step = Math.round(0.1 * start);
+    const targets = steps.map(({ targetBytes }) => targetBytes);
+
+    /** 13 steps, where 32 GB took some 1,200 steps of 27 MB. */
+    expect(targets).toEqual(
+      Array.from({ length: 13 }, (_, index) => start + index * step)
+    );
+    expect(targets.at(-1)).toBeLessThanOrEqual(600 * MEGABYTE);
+    expect(targets.at(-1) + step).toBeGreaterThan(600 * MEGABYTE);
+    expect(result).toEqual({
+      largestSuccessBytes: targets.at(-1),
+      at: expect.any(Number),
+    });
+    expect(getStoredRenderingCapabilities().history.calibration).toEqual(
+      result
+    );
+    expect(stress.release).toHaveBeenCalled();
+    expect(isWebGLBlocked()).toBe(false);
+  });
+
+  it('never allocates above 32 GB', async () => {
+    fail(20 * GIGABYTE);
 
     const { steps } = fakeStress(Infinity);
     const result = await runGpuMemoryCalibration({
@@ -240,6 +266,86 @@ describe('a calibration run', () => {
     expect(result.largestSuccessBytes).toBe(32 * GIGABYTE);
     expect(result.failedBytes).toBeUndefined();
     expect(isWebGLBlocked()).toBe(false);
+  });
+
+  it('runs a first step that is larger than twice the failed size', async () => {
+    fail(GIGABYTE);
+
+    const { steps } = fakeStress(Infinity);
+
+    await runGpuMemoryCalibration({
+      startBytes: 3 * GIGABYTE,
+      stepBytes: GIGABYTE,
+    });
+
+    expect(steps.map(({ targetBytes }) => targetBytes / GIGABYTE)).toEqual([3]);
+  });
+
+  it.each([
+    ['works', Infinity],
+    ['fails', 0.95 * GIGABYTE],
+  ])(
+    'ends when its signal aborts in a step that %s, records nothing, and ends its wait',
+    async (_outcome, capacity) => {
+      fail(GIGABYTE);
+
+      const controller = new AbortController();
+      const reason = new Error('cancelled by the user');
+      const { stress, steps } = fakeStress(capacity, () => {
+        if (steps.length === 2) {
+          controller.abort(reason);
+        }
+      });
+
+      await expect(
+        runGpuMemoryCalibration({ signal: controller.signal })
+      ).rejects.toBe(reason);
+
+      expect(steps).toHaveLength(2);
+      expect(
+        getStoredRenderingCapabilities().history.calibration
+      ).toBeUndefined();
+      expect(window.localStorage.getItem(CALIBRATION_PENDING_KEY)).toBeNull();
+      expect(stress.release).toHaveBeenCalled();
+      /** A GPU that failed leaves the browser with WebGL blocked. */
+      expect(isWebGLBlocked()).toBe(capacity !== Infinity);
+    }
+  );
+
+  it('records nothing when its signal aborts in the last step', async () => {
+    fail(300 * MEGABYTE);
+
+    const controller = new AbortController();
+    const { steps } = fakeStress(Infinity, () => {
+      if (steps.length === 13) {
+        controller.abort();
+      }
+    });
+
+    await expect(
+      runGpuMemoryCalibration({ signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(
+      getStoredRenderingCapabilities().history.calibration
+    ).toBeUndefined();
+    expect(isWebGLBlocked()).toBe(false);
+  });
+
+  it('allocates nothing when its signal aborted before the start', async () => {
+    fail(GIGABYTE);
+    fakeStress(Infinity);
+    createGpuMemoryStress.mockClear();
+
+    const controller = new AbortController();
+
+    controller.abort();
+
+    await expect(
+      runGpuMemoryCalibration({ signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(createGpuMemoryStress).not.toHaveBeenCalled();
+    expect(isWebGLBlocked()).toBe(false);
+    expect(canRunGpuMemoryCalibration()).toBe(true);
   });
 
   it('records no failure of the viewer for a context loss during the run', async () => {

@@ -48,6 +48,25 @@ function rtdosePosition(view, dataset, frameNumber) {
 }
 
 /**
+ * How many slices a frame of an NM object lies after the first slice. The frames
+ * run on over the time slots of a gated object, and its SliceVector starts again
+ * in each slot.
+ */
+function slicesBeforeFrame(
+  { NumberOfFrames, SliceVector, TimeSlotVector },
+  frameNumber
+) {
+  const isGated =
+    Array.isArray(TimeSlotVector) &&
+    Array.isArray(SliceVector) &&
+    SliceVector.length === Number(NumberOfFrames);
+  const slices = isGated ? SliceVector.map(Number) : [];
+  const offset = slices[frameNumber - 1] - Math.min(...slices);
+
+  return Number.isFinite(offset) ? offset : frameNumber - 1;
+}
+
+/**
  * The computed attributes of a frame view: the split ImageType, and the
  * position and orientation that a modality keeps outside the functional
  * groups.
@@ -56,11 +75,11 @@ function rtdosePosition(view, dataset, frameNumber) {
  *   a DetectorInformationSequence and no root position or orientation: the
  *   NM orientation comes from the detector when the frame has none. When the
  *   root has no position, the NM position is the detector position moved
- *   `SpacingBetweenSlices * (frameNumber - 1)` along the normal, and it
- *   replaces a per-frame position.
+ *   `SpacingBetweenSlices` along the normal for each slice before the frame
+ *   (`slicesBeforeFrame`), and it replaces a per-frame position.
  * - Otherwise RTDOSE: the position from GridFrameOffsetVector.
- * - Any frame that still has no position gets `[0, 0, frameNumber]`, so the
- *   frames of a multi-frame image with no position (US, XA) stay distinct.
+ * - Any frame of a multi-frame image that still has no position gets
+ *   `[0, 0, frameNumber]`, so the frames of a US or an XA stay distinct.
  */
 function frameAttributes(view, { dataset, frameNumber }) {
   const attributes: Record<string, unknown> = {};
@@ -75,22 +94,31 @@ function frameAttributes(view, { dataset, frameNumber }) {
       (!dataset.ImagePositionPatient || !dataset.ImageOrientationPatient));
 
   if (isEnhanced) {
+    // Type 2 in the detector item: may be empty, so use them only when complete
+    const detectorOrientation =
+      detector?.ImageOrientationPatient?.length === 6
+        ? detector.ImageOrientationPatient
+        : undefined;
+    const detectorPosition =
+      detector?.ImagePositionPatient?.length === 3
+        ? detector.ImagePositionPatient
+        : undefined;
     const rootOrientation =
-      dataset.ImageOrientationPatient ?? detector?.ImageOrientationPatient;
+      dataset.ImageOrientationPatient ?? detectorOrientation;
     if (!view.ImageOrientationPatient && detector) {
       attributes.ImageOrientationPatient = rootOrientation;
     }
     const spacing = Number(dataset.SpacingBetweenSlices);
     if (
       !dataset.ImagePositionPatient &&
-      detector?.ImagePositionPatient &&
+      detectorPosition &&
       rootOrientation &&
       spacing
     ) {
       attributes.ImagePositionPatient = alongNormal(
-        detector.ImagePositionPatient.map(Number),
+        detectorPosition.map(Number),
         rootOrientation.map(Number),
-        spacing * (frameNumber - 1)
+        spacing * slicesBeforeFrame(dataset, frameNumber)
       );
     }
   } else if (dataset.GridFrameOffsetVector) {
@@ -99,7 +127,11 @@ function frameAttributes(view, { dataset, frameNumber }) {
       attributes.ImagePositionPatient = position;
     }
   }
-  if (!attributes.ImagePositionPatient && !view.ImagePositionPatient) {
+  if (
+    !attributes.ImagePositionPatient &&
+    !view.ImagePositionPatient &&
+    Number(dataset.NumberOfFrames) >= 2
+  ) {
     attributes.ImagePositionPatient = [0, 0, frameNumber];
   }
   return attributes;
@@ -119,13 +151,17 @@ const frameOptions = { frameAttributes, frameProperties, privateMacros: true };
  * (for example Philips `00211001`) is merged too (`privateMacros: true`). The
  * view is cached on the instance, and the instance is not changed.
  * `frameNumber` is a non-enumerable property of the view.
- * An instance with fewer than 2 frames comes back unchanged, also with
- * functional groups. An undefined or 0 frame is frame 1. A frame string such as
+ * An instance with fewer than 2 frames and no per-frame functional groups
+ * comes back unchanged; a single-frame enhanced instance gives the view of its
+ * frame. An undefined or 0 frame is frame 1. A frame string such as
  * '2,3' gives frame 2. A frame number that is not valid for the instance logs
  * a warning and gives the instance.
  */
 export const combineFrameInstance = (frame, instance) => {
-  if (!(Number(instance.NumberOfFrames) >= 2)) {
+  if (
+    !(Number(instance.NumberOfFrames) >= 2) &&
+    !instance.PerFrameFunctionalGroupsSequence
+  ) {
     return instance;
   }
   const frameNumber = Number.parseInt(frame) || 1;
@@ -144,7 +180,7 @@ export const combineFrameProvider = (next, query, instance, options) => {
   if (!instance) {
     return next(query, instance, options);
   }
-  // A single-frame instance is its own frame view; only no instance falls through.
+  // An instance without frames is its own frame view; only no instance falls through.
   if (!instance.NumberOfFrames) {
     return instance;
   }

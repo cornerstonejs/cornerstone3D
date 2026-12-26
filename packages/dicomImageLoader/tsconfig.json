@@ -9,6 +9,7 @@
     "./codecs/**/*",
     "./src/**/*.spec.ts",
     "./src/**/*.test.ts",
+    "./src/**/*_test.ts",
     "./src/**/__tests__/**"
   ]
 }

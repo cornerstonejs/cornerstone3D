@@ -21,17 +21,23 @@ mkdicomweb create -t jhc --recompress true --alternate jls --alternate-name jlsT
 This can then be used by configuring:
 
 ```javascript
-cornerstoneDicomImageLoader.configure({
+import { Enums, utilities } from '@cornerstonejs/core';
+
+utilities.imageRetrieveMetadataProvider.add('stack', {
+  stages: [
+    { id: 'lossySequential', retrieveType: 'singleFast' },
+    { id: 'finalSequential', retrieveType: 'singleFinal' },
+  ],
   retrieveOptions: {
-    default: {
-      default: {
-        framesPath: '/jls/',
-      },
-    },
     singleFast: {
-      default: {
-        imageQualityStatus: ImageQualityStatus.SUBRESOLUTION,
-        framesPath: '/jlsThumbnail/',
+      imageQualityStatus: Enums.ImageQualityStatus.SUBRESOLUTION,
+      framesPath: '/jlsThumbnail/',
+    },
+    singleFinal: {
+      framesPath: '/jls/',
+    },
+  },
+});
 ```
 
 ## Sequential Retrieve Configuration
@@ -61,8 +67,8 @@ stages: [
   ],
 ```
 
-Images for the stack viewport can be loaded with a lower resolution/lossy
-version first, followed by increasingly higher resolutions, and finally
+Images that a planar viewport loads one at a time, as it does for the
+acquisition plane, can be loaded with a lower resolution/lossy version first, followed by increasingly higher resolutions, and finally
 the final version being a lossless representation.
 
 For HTJ2K, this is done automatically when the image is encoded in progressive
@@ -122,7 +128,7 @@ done against any DICOMweb server supporting HTJ2K and byte range requests.
 
 See the stackProgressive example for stack details.
 
-Stack viewports need to be configured for progressive streaming by registering
+Images loaded one at a time need to be configured for progressive streaming by registering
 metadata for the imageId or the default `stack` metadata as an `IRetrieveConfiguration`
 value. This value contains the stages to run, as well as the retrieve configuration
 for each stage. In specific, the `streaming` value needs to be set on the
@@ -136,7 +142,7 @@ the actual options to use. That allows multiple stages to use the same
 retrieve type for different purposes.
 
 The two retrieve types used for the progressive rendering for stack (which
-is defined in `sequentialRetrieveConfiguration`) are `singleFast` and `singleFinal`.
+is defined in `sequentialRetrieveStages`) are `singleFast` and `singleFinal`.
 This allows differing requests to be made for a fast initial request and a final,
 lossless request. The example `stackProgressive` shows several possible configurations
 for this which demonstrate how to load different URL paths or different parts

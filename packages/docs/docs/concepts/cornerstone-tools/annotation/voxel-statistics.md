@@ -15,23 +15,9 @@ thickness. Some tools draw a **solid** instead, such as a sphere or a box, and
 the solid holds every voxel inside it. Either way the tool needs the same thing:
 every voxel of that set, exactly once each.
 
-Producing that set is harder than it looks, and Cornerstone3D already contains
-four separate attempts at it:
-
-| tool                    | how it walks the voxels                                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `RectangleROITool`      | the index-space bounding box of the two corner handles, and no shape test at all                                |
-| `EllipticalROITool`     | the same bounding box, plus `pointInEllipse` on every voxel in the box                                          |
-| `CircleROITool`         | the same bounding box, plus a sphere test on every voxel in the box                                             |
-| `PlanarFreehandROITool` | the same bounding box, plus `worldToCanvas` on every voxel, and a crossing count that carries state across rows |
-
-Every one of the four is a bounding box paired with a per-voxel test, and every
-one of the four is wrong in a different way. The rectangle omits the test, so it
-is exact for an axis-aligned rectangle and it over-counts the corners of a
-rotated one. The freehand tool works in canvas coordinates, so the answer moves
-when the user zooms. All four build the box from one slice, so all four return a
-sheet one voxel thick. Three failure modes follow, and no choice of sample step
-size reaches any of the three.
+Producing that set is harder than it looks. The obvious way is a bounding box around the
+handles, with a test on each voxel in it. That fails in three ways, and no choice of sample
+step size reaches any of the three.
 
 **A nearest-neighbour sample cannot cover an integer lattice under rotation.**
 At a 45° in-plane oblique angle, samples along `(0.707, 0.707)` in IJK round to
@@ -50,7 +36,7 @@ series at 0.5 mm in the same orientation. The correct CT maximum must examine
 two CT voxels for each in-plane location. Extra in-plane samples never produce
 the second voxel, because every sample lies on the same plane.
 
-The four traversals are also slow, and each one carries its own special cases.
+Such a traversal is also slow.
 The bounding box of a disc holds `4 / π` times as many voxels as the disc, so a
 quarter of the per-voxel tests are wasted before the plane is even oblique. Tilt
 the plane and the box becomes the 3D box around the tilted prism, which holds
@@ -86,9 +72,9 @@ becomes the slice axis, the depth interval resolves to one layer, and the inner
 loop emits runs along `i` for each `j`, in memory order. The general oblique
 case is the same three loops with a depth interval that moves.
 
-Even in that base case the iterator is generally faster than the four
-traversals, because a shape that supplies runs needs no per-voxel test. The
-older code tests every voxel of the bounding box and rejects most of them. The
+Even in that base case the iterator is generally faster than a bounding box with
+a test, because a shape that supplies runs needs no per-voxel test. The
+bounding box tests every voxel and rejects many of them. The
 iterator solves the row once and emits an interval, so the count of shape tests
 falls from the size of the box to zero.
 
@@ -130,6 +116,25 @@ exists, and a choice would make the count depend on a rounding tie. A mean over
 two layers is not the same number as a mean over one, and MPR at a half-slice
 position is the ordinary way to reach this state.
 :::
+
+### An annotation on an acquired image
+
+The layers of a volume are evenly spaced. The positions of the images in the
+files are rounded, or uneven by a little, so an image can lie a few micrometres
+next to its own layer. A slab of one voxel around the plane of the image then
+reaches into the next layer too, and the same outline would measure one slice on
+the image and two in the volume.
+
+So an annotation on an image measures the layer that is that image. The sampler
+takes the layer from `metadata.referencedImageId` when all of these hold:
+
+- the annotation records no thickness, and its shape has no depth of its own;
+- the image is one of the images of the measured volume;
+- the plane of the annotation is parallel to the image and lies on it, within a
+  hundredth of the slice spacing.
+
+Every other plane follows the two conditions above: a plane between two images
+selects both layers, and a recorded thickness selects each layer it reaches.
 
 ## Rule F: brush fill
 
@@ -216,14 +221,16 @@ those annotations appear on.
 
 ## Where `T` comes from
 
-A new annotation takes `T` once, at creation, from the slab thickness of the
-viewport that the user drew in. `Viewport.getReferencePlaneThickness` supplies the
-value, and `BaseVolumeViewport` overrides that method. After creation, `T`
-belongs to the annotation and lives on `PlaneRestriction.referencePlaneThickness`.
+A new annotation takes `T` once, at creation, from the slab of the viewport
+that the user drew in. Where a planar viewport cuts the slice from the volume of
+the images, its view reference supplies the value as
+`planeRestriction.referencePlaneThickness`, and the tools
+copy the view reference into the annotation. After creation, `T` belongs to the
+annotation and lives on `PlaneRestriction.referencePlaneThickness`.
 
 When a reference records no thickness, `T` defaults to one voxel along the
-normal. A stack viewport uses that default, and so does every annotation that
-predates the field.
+normal. Where a planar viewport draws its images, it records none and uses that default,
+and so does every annotation that predates the field.
 
 A `T` of 0 or less also counts as unrecorded and takes the same default. A
 planar shape reports 0 from `getRequiredThickness`, and a caller may pass that
@@ -234,33 +241,19 @@ Reading the slab once at creation does not contradict the independence of
 Rule M from `t`. The code reads the slab when it creates the reference, and
 never when it recalculates the statistics.
 
-### Two conversions on the volume viewport
+### Two conversions of the slab of a planar viewport
 
-`BaseVolumeViewport.getReferencePlaneThickness` applies two conversions that a
-reader of the raw slab value would miss.
+A planar display set's `slabThickness` gives the full depth in mm. A 10 mm
+slab covers the interval from 5 mm behind the view plane to 5 mm in front
+of it. Both renderers sample that interval. The view reference records
+the same depth in `planeRestriction.referencePlaneThickness`, and
+`utilities.getViewSlabDepthOfViewport(viewport)` in tools reads that field.
 
-**It doubles the value.** `getSlabThickness` returns the number passed to
-`setOrientationOfClippingPlanes`, which places the clipping planes at
-`focalPoint ± slabThickness`. The stored number is therefore a _half_
-thickness on that render path, and the geometric thickness is twice it. The
-generic planar path uses `vtkImageResliceMapper`, where the same field is
-already a full thickness, so the doubling belongs on the volume viewport and
-not in the shared reference code.
-
-**It maps the rendering minimum to undefined.** A slab at
-`RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS` means "no slab was requested",
-not "a 0.05 mm slab was requested". Recording it literally would give
-`T = 0.1 mm`, which is thinner than any real voxel and would break the
-guarantee that an annotation always covers at least one layer. Mapping it to
-undefined lets `T` fall back to one voxel along the normal.
-
-`utilities.getViewSlabDepth` holds the second conversion, and every caller
-that needs a depth uses it. The caller supplies a full depth, so a volume
-viewport passes `getSlabThickness() * 2` and a generic planar viewport passes
-the value as it is. A brush fill reaches the function through
-`getViewSlabDepthOfViewport` in the tools package, which selects the render
-path. A caller that reads `getSlabThickness` and treats the value as a depth
-fills half of the depth that the user sees.
+When the viewport shows a single image or the requested depth is at most
+twice `RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS`, the reference gives
+`undefined`. The iterator then uses one voxel along the normal. Custom
+tools can use `utilities.getViewSlabDepth(depth)` in core to apply the
+same minimum to a full depth in mm.
 
 ## Using the iterator
 
@@ -379,7 +372,9 @@ Two arguments carry the whole of what a tool must get right:
   no radius, and the sampler then measures no voxel. The shape factories throw on
   one, and an exception inside the render loop stops the whole viewport.
 
-The plane comes from `annotation.metadata`, and never from a viewport. Every tool
+The plane comes from `annotation.metadata`, and never from a viewport. An
+annotation on an image of the volume measures
+[the layer of that image](#an-annotation-on-an-acquired-image). Every tool
 records `viewPlaneNormal` when the user draws the annotation. An annotation that
 arrives from a DICOM SR records no normal, because an SR stores no camera, and
 `updatePlaneRestriction` records two in-plane vectors instead; the sampler then
@@ -621,4 +616,4 @@ Four more exports sit outside that namespace:
 | `utilities.getEffectiveSpacingAlongDirection`, in core            | the step that crosses one voxel along a line  |
 | `utilities.getViewSlabDepth`, in core                             | a slab depth, with "no slab" as undefined     |
 | `utilities.sampleAreaAnnotationVoxels`, in `@cornerstonejs/tools` | the one path every area annotation tool takes |
-| `utilities.getViewSlabDepthOfViewport`, in `@cornerstonejs/tools` | the slab depth of a viewport, per render path |
+| `utilities.getViewSlabDepthOfViewport`, in `@cornerstonejs/tools` | the slab depth that a viewport shows          |

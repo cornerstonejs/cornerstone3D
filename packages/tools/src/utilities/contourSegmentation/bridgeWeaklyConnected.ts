@@ -16,7 +16,9 @@
  */
 
 import type { Types } from '@cornerstonejs/core';
-import * as math from '../math';
+import getAABB from '../math/polyline/getAABB';
+import getArea from '../math/polyline/getArea';
+import getWindingDirection from '../math/polyline/getWindingDirection';
 import {
   splitSelfIntersections,
   type PolygonWithHoles,
@@ -67,10 +69,7 @@ function ringsTouch(a: Types.Point2[], b: Types.Point2[]): boolean {
  */
 function spliceTwoRings(a: Types.Point2[], b: Types.Point2[]): Types.Point2[] {
   const bb =
-    math.polyline.getWindingDirection(b) !==
-    math.polyline.getWindingDirection(a)
-      ? [...b].reverse()
-      : b;
+    getWindingDirection(b) !== getWindingDirection(a) ? [...b].reverse() : b;
 
   // Closest pair of vertices = where the bridge is attached.
   let best = Infinity;
@@ -119,7 +118,7 @@ function groupTouchingOuters(outers: Types.Point2[][]): number[][] {
     parent[find(x)] = find(y);
   };
 
-  const boxes = outers.map((o) => math.polyline.getAABB(o) as Types.AABB2);
+  const boxes = outers.map((o) => getAABB(o) as Types.AABB2);
 
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
@@ -209,10 +208,7 @@ export function bridgeSelfIntersectingPolyline(
   // unlikely event of stray pieces, then fold any holes into the outer so the
   // whole shape is expressible as a single ring.
   const main = unified.reduce((largest, candidate) =>
-    math.polyline.getArea(candidate.outer) >
-    math.polyline.getArea(largest.outer)
-      ? candidate
-      : largest
+    getArea(candidate.outer) > getArea(largest.outer) ? candidate : largest
   );
 
   let outer = main.outer;

@@ -14,6 +14,7 @@ import type {
   ToolModeChangedEventDetail,
 } from '../../types/EventTypes';
 import { state } from '../state';
+import { finishWaitingInput } from '../../eventListeners/pointerState';
 import type {
   IToolBinding,
   IToolClassReference,
@@ -35,6 +36,9 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 const { Active, Passive, Enabled, Disabled } = ToolModes;
 
 const PRIMARY_BINDINGS = [{ mouseButton: MouseBindings.Primary }];
+
+/** A tool that only draws, as the reference lines, takes no click. */
+const takesClicks = (mode?: ToolModes) => mode === Active || mode === Passive;
 
 /**
  * ToolGroup class which is a container for tools and their modes and states.
@@ -219,7 +223,11 @@ export default class ToolGroup {
 
     // Don't overwrite if it already exists
     if (
-      !this.viewportsInfo.some(({ viewportId: vpId }) => vpId === viewportId)
+      !this.viewportsInfo.some(
+        (info) =>
+          info.viewportId === viewportId &&
+          info.renderingEngineId === renderingEngineUIDToUse
+      )
     ) {
       this.viewportsInfo.push({
         viewportId,
@@ -267,6 +275,8 @@ export default class ToolGroup {
     });
 
     if (indices.length) {
+      finishWaitingInput();
+
       // Note: Traverse the array backwards, such that when we remove items we
       // do not immediately mess up our loop indicies.
       for (let i = indices.length - 1; i >= 0; i--) {
@@ -292,6 +302,13 @@ export default class ToolGroup {
       );
 
       return;
+    }
+
+    if (
+      takesClicks(toolInstance.mode) &&
+      toolInstance.configuration?.activeStrategy !== strategyName
+    ) {
+      finishWaitingInput();
     }
 
     toolInstance.setActiveStrategy(strategyName);
@@ -399,7 +416,7 @@ export default class ToolGroup {
       mode: Active,
     };
 
-    this.toolOptions[toolName] = toolOptions;
+    this._storeToolOptions(toolName, toolOptions);
     this._toolInstances[toolName].mode = Active;
 
     if (!this._hasMousePrimaryButtonBinding(toolBindingsOptions)) {
@@ -501,7 +518,7 @@ export default class ToolGroup {
       toolOptions.mode = mode;
     }
 
-    this.toolOptions[toolName] = toolOptions;
+    this._storeToolOptions(toolName, toolOptions);
     toolInstance.mode = mode;
     toolInstance.isPrimary = false;
 
@@ -541,7 +558,7 @@ export default class ToolGroup {
       mode: Enabled,
     };
 
-    this.toolOptions[toolName] = toolOptions;
+    this._storeToolOptions(toolName, toolOptions);
     toolInstance.mode = Enabled;
 
     if (typeof toolInstance.onSetToolEnabled === 'function') {
@@ -577,7 +594,7 @@ export default class ToolGroup {
 
     this.restoreToolOptions[toolName] = this.toolOptions[toolName];
 
-    this.toolOptions[toolName] = toolOptions;
+    this._storeToolOptions(toolName, toolOptions);
     toolInstance.mode = Disabled;
 
     if (typeof toolInstance.onSetToolDisabled === 'function') {
@@ -585,6 +602,20 @@ export default class ToolGroup {
     }
     this._renderViewports();
     this._triggerToolModeChangedEvent(toolName, Disabled);
+  }
+
+  /** A click that still waits belongs to the tool that it was made with. */
+  private _storeToolOptions(toolName: string, options: ToolOptionsType): void {
+    const current = this.toolOptions[toolName];
+
+    if (
+      (takesClicks(current?.mode) || takesClicks(options.mode)) &&
+      !utilities.deepEqual(current, options)
+    ) {
+      finishWaitingInput();
+    }
+
+    this.toolOptions[toolName] = options;
   }
 
   /**
@@ -700,6 +731,15 @@ export default class ToolGroup {
         `Tool ${toolName} not present, can't set tool configuration.`
       );
       return false;
+    }
+
+    const changes = Object.entries(configuration ?? {}).some(
+      ([key, value]) =>
+        !utilities.deepEqual(toolInstance.configuration?.[key], value)
+    );
+
+    if (changes && takesClicks(toolInstance.mode)) {
+      finishWaitingInput();
     }
 
     let _configuration;

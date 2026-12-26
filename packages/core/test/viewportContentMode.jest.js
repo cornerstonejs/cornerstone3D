@@ -1,17 +1,13 @@
-import {
-  isGenericViewport,
-  getViewportContentMode,
-  viewportIsInVolumeMode,
-  viewportIsInStackMode,
-  viewportSupportsWaveform,
-} from '../src/utilities/viewportCapabilities';
+import { viewportSupportsWaveform } from '../src/utilities/viewportCapabilities';
+import { readContentMode } from '../src/internal/viewportContentMode';
+import * as utilities from '../src/utilities';
 
 const noop = () => undefined;
 
-const genericViewport = {
+const viewportWithDisplaySets = {
   setDisplaySets: noop,
   addDisplaySet: noop,
-  setDisplaySetPresentation: noop,
+  setDisplaySetAppearance: noop,
   setViewState: noop,
   getViewState: noop,
 };
@@ -28,72 +24,98 @@ const waveformViewport = {
   getImageData: noop,
 };
 
-const stackModeViewport = { ...genericViewport, getCurrentMode: () => 'stack' };
+const stackModeViewport = {
+  ...viewportWithDisplaySets,
+  getCurrentMode: () => 'stack',
+};
 const volumeModeViewport = {
-  ...genericViewport,
+  ...viewportWithDisplaySets,
   getCurrentMode: () => 'volume',
 };
 const volume3dModeViewport = {
-  ...genericViewport,
+  ...viewportWithDisplaySets,
   getCurrentMode: () => 'volume3d',
 };
-const ecgModeViewport = { ...genericViewport, getCurrentMode: () => 'ecg' };
-const emptyModeViewport = { ...genericViewport, getCurrentMode: () => 'empty' };
+const ecgModeViewport = {
+  ...viewportWithDisplaySets,
+  getCurrentMode: () => 'ecg',
+};
+const emptyModeViewport = {
+  ...viewportWithDisplaySets,
+  getCurrentMode: () => 'empty',
+};
 
 describe('viewportCapabilities — Generic ("next") viewport guards (CS-5/CS-17)', () => {
-  describe('isGenericViewport', () => {
-    it('matches a viewport exposing the native-next data + view-state surface', () => {
-      expect(isGenericViewport(genericViewport)).toBe(true);
-    });
-
-    it('does not match a legacy stack viewport (no setDisplaySets)', () => {
-      expect(isGenericViewport(legacyStackViewport)).toBe(false);
-    });
-
-    it('requires all of setDisplaySets, setDisplaySetPresentation and setViewState', () => {
-      expect(
-        isGenericViewport({ setDisplaySets: noop, setViewState: noop })
-      ).toBe(false);
-    });
-
-    it('is safe for null / undefined / non-objects', () => {
-      expect(isGenericViewport(null)).toBe(false);
-      expect(isGenericViewport(undefined)).toBe(false);
-      expect(isGenericViewport(42)).toBe(false);
-    });
-  });
-
-  describe('getViewportContentMode', () => {
+  describe('readContentMode, the private reader of the library', () => {
     it('returns the content-true mode when the viewport can classify it', () => {
-      expect(getViewportContentMode(stackModeViewport)).toBe('stack');
-      expect(getViewportContentMode(volumeModeViewport)).toBe('volume');
-      expect(getViewportContentMode(ecgModeViewport)).toBe('ecg');
-      expect(getViewportContentMode(emptyModeViewport)).toBe('empty');
+      expect(readContentMode(stackModeViewport)).toBe('stack');
+      expect(readContentMode(volumeModeViewport)).toBe('volume');
+      expect(readContentMode(volume3dModeViewport)).toBe('volume3d');
+      expect(readContentMode(ecgModeViewport)).toBe('ecg');
+      expect(readContentMode(emptyModeViewport)).toBe('empty');
     });
 
     it('returns undefined when the viewport cannot classify its content', () => {
-      expect(getViewportContentMode(legacyStackViewport)).toBeUndefined();
-      expect(getViewportContentMode(genericViewport)).toBeUndefined();
+      expect(readContentMode(legacyStackViewport)).toBeUndefined();
+      expect(readContentMode(viewportWithDisplaySets)).toBeUndefined();
+    });
+
+    it('gives no mode for a legacy type string without getCurrentMode', () => {
+      [
+        'stack',
+        'orthographic',
+        'perspective',
+        'volume3d',
+        'video',
+        'wholeSlide',
+        'ecg',
+      ].forEach((type) => {
+        expect(
+          readContentMode({ ...legacyStackViewport, type })
+        ).toBeUndefined();
+      });
+    });
+
+    it('does not give a mode for a next or unknown type without getCurrentMode', () => {
+      ['planar', 'volume3d', 'video', 'custom', 'toString'].forEach((type) => {
+        expect(
+          readContentMode({ ...viewportWithDisplaySets, type })
+        ).toBeUndefined();
+      });
+      expect(readContentMode({ type: 42 })).toBeUndefined();
+      expect(readContentMode(null)).toBeUndefined();
+    });
+
+    it('lets getCurrentMode win over the type', () => {
+      const legacyEcg = { type: 'ecg', getCurrentMode: () => 'empty' };
+      const adapter = {
+        ...viewportWithDisplaySets,
+        type: 'planar',
+        getCurrentMode: () => 'stack',
+      };
+      const emptyAdapter = {
+        ...viewportWithDisplaySets,
+        type: 'planar',
+        getCurrentMode: () => 'empty',
+      };
+      const nextViewport = {
+        ...viewportWithDisplaySets,
+        type: 'planar',
+        getCurrentMode: () => 'volume',
+      };
+
+      expect(readContentMode(legacyEcg)).toBe('empty');
+      expect(readContentMode(adapter)).toBe('stack');
+      expect(readContentMode(emptyAdapter)).toBe('empty');
+      expect(readContentMode(nextViewport)).toBe('volume');
     });
   });
 
-  describe('viewportIsInVolumeMode / viewportIsInStackMode', () => {
-    it('treats volume and volume3d as volume mode', () => {
-      expect(viewportIsInVolumeMode(volumeModeViewport)).toBe(true);
-      expect(viewportIsInVolumeMode(volume3dModeViewport)).toBe(true);
-      expect(viewportIsInVolumeMode(stackModeViewport)).toBe(false);
-      expect(viewportIsInVolumeMode(ecgModeViewport)).toBe(false);
-    });
-
-    it('reports stack mode only for stack content', () => {
-      expect(viewportIsInStackMode(stackModeViewport)).toBe(true);
-      expect(viewportIsInStackMode(volumeModeViewport)).toBe(false);
-      expect(viewportIsInStackMode(ecgModeViewport)).toBe(false);
-    });
-
-    it('is false when content mode is unknown', () => {
-      expect(viewportIsInVolumeMode(legacyStackViewport)).toBe(false);
-      expect(viewportIsInStackMode(legacyStackViewport)).toBe(false);
+  describe('the public surface', () => {
+    it('exports no reader of the content mode', () => {
+      expect(utilities).not.toHaveProperty('getViewportContentMode');
+      expect(utilities).not.toHaveProperty('viewportIsInStackMode');
+      expect(utilities).not.toHaveProperty('viewportIsInVolumeMode');
     });
   });
 
@@ -105,7 +127,7 @@ describe('viewportCapabilities — Generic ("next") viewport guards (CS-5/CS-17)
     it('returns false when getWaveformData or getImageData is missing', () => {
       expect(viewportSupportsWaveform({ getWaveformData: noop })).toBe(false);
       expect(viewportSupportsWaveform({ getImageData: noop })).toBe(false);
-      expect(viewportSupportsWaveform(genericViewport)).toBe(false);
+      expect(viewportSupportsWaveform(viewportWithDisplaySets)).toBe(false);
       expect(viewportSupportsWaveform(legacyStackViewport)).toBe(false);
     });
 

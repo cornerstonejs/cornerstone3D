@@ -7,4 +7,6 @@ module.exports = {
   ...base,
   projects: ['<rootDir>/packages/*/jest.config.js'],
   testPathIgnorePatterns: ['/node_modules/', '/dist/'],
+  // `--shard=1/2` splits by the time that the files take.
+  testSequencer: '<rootDir>/scripts/ci/shards/jestSequencer.cjs',
 };

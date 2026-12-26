@@ -11,6 +11,25 @@ describe('Calculator', function () {
       const stats = BasicStatsCalculator.getStatistics();
       expect(stats.count.value).toBe(0);
       expect(stats.min.value).toBe(Infinity);
+      // No voxel, so no place for the extremes, and none in the list.
+      expect(stats.maxLPS).toBeUndefined();
+      expect(stats.minLPS).toBeUndefined();
+      expect(stats.max).not.toHaveProperty('pointLPS');
+      expect(stats.array).toEqual(
+        expect.arrayContaining([stats.count, stats.max])
+      );
+      expect(stats.array.map(({ value }) => value)).not.toContain(null);
+    });
+
+    it('should tell where the extremes lie', () => {
+      BasicStatsCalculator.statsCallback({ value: 3, pointLPS: [1, 2, 3] });
+      BasicStatsCalculator.statsCallback({ value: 7, pointLPS: [4, 5, 6] });
+      const stats = BasicStatsCalculator.getStatistics();
+      expect(stats.maxLPS.value).toEqual([4, 5, 6]);
+      expect(stats.minLPS.value).toEqual([1, 2, 3]);
+      expect(stats.max.pointLPS).toEqual([4, 5, 6]);
+      expect(stats.array).toContain(stats.maxLPS);
+      expect(stats.array).toContain(stats.minLPS);
     });
 
     it('should calculate basic statistics', () => {

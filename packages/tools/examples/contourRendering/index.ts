@@ -1,12 +1,13 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
+  addCheckboxToToolbar,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   createAndCacheGeometriesFromContours,
@@ -25,10 +26,9 @@ const {
   ZoomTool,
   PanTool,
   StackScrollTool,
-  TrackballRotateTool,
 } = cornerstoneTools;
 const { MouseBindings } = csToolsEnums;
-const { ViewportType, GeometryType } = Enums;
+const { ViewportType } = Enums;
 
 // Define a unique id for the volume
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
@@ -36,18 +36,18 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
+const displaySetId = 'contourRendering:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Contour Segmentation Representation for Volume Viewports',
-  'Here we demonstrate how you can add a contour as a segmentation to a volume viewport. Please note that the contour in this example (for segmentation), is different our annotation tools (including freehandROI). Here, the contour is represented in the 3d space, while our annotation tools are represented via SVG in the 2d space. So you can render the contour segmentation in the 3d viewport (as seen below) but you cannot render e.g,., freehandROI tool contour in the 3d viewport. This example downloads the contour data from the server'
+  'Display a contour segmentation',
+  'Scroll through the CT to see the imported contour. The only segmentation starts selected. Clear and restore its selection to compare the two fills. The contour stays visible in both states.'
 );
 
 const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
@@ -61,27 +61,31 @@ viewportGrid.appendChild(element1);
 
 content.appendChild(viewportGrid);
 
-const instructions = document.createElement('p');
-content.append(instructions);
 // ============================= //
 
 /**
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(ZoomTool);
   cornerstoneTools.addTool(StackScrollTool);
-  cornerstoneTools.addTool(TrackballRotateTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   toolGroup.addTool(PanTool.toolName);
@@ -130,7 +134,7 @@ async function run() {
   const geometriesInfo =
     await createAndCacheGeometriesFromContours('SampleContour');
 
-  // Add the segmentations to state
+  // The view matches the scope. With 'source', it uses the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -138,6 +142,7 @@ async function run() {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {
           geometryIds: geometriesInfo,
+          referencedImageIds: imageIds,
         },
       },
     },
@@ -153,7 +158,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -170,14 +175,26 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId1]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  // // Add the segmentation representation to the viewport
-  await segmentation.addContourRepresentationToViewport(viewportId1, [
-    {
-      segmentationId,
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
+  await viewport.setDisplaySets({ displaySetId });
+
+  // The viewport selects the only eligible segmentation automatically.
+  const pane = cornerstoneTools.context.forViewport(viewport);
+  addCheckboxToToolbar({
+    id: 'select-contour',
+    title: 'Select segmentation',
+    checked: pane.activeSegmentationId === segmentationId,
+    onChange(selected) {
+      pane.configure({
+        activeSegmentationId: selected ? segmentationId : undefined,
+      });
     },
-  ]);
+  });
 
   // Render the image
   renderingEngine.render();

@@ -1,18 +1,15 @@
-import type { ContourSegmentationData } from './types';
+import type { Annotation, ContourSegmentationData } from './types';
 import type { Types } from '@cornerstonejs/core';
 import type { LabelmapSegmentationData } from './types/LabelmapTypes';
 import type { SurfaceSegmentationData } from './types/SurfaceTypes';
 import type SegmentationRepresentations from './enums/SegmentationRepresentations';
-import { eventTarget, triggerEvent } from '@cornerstonejs/core';
-import Events from './enums/Events';
+import type { OverwriteMode } from './utilities/segmentation/overwritePolicy';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger('config');
 
 export type SurfacesInfo = {
   id: string;
-  points: number[];
-  polys: number[];
+  points: Types.SurfaceData['points'];
+  polys: Types.SurfaceData['polys'];
   segmentIndex: number;
 };
 
@@ -26,7 +23,18 @@ export type PolySegConversionOptions = {
   /** ID of the segmentation to convert */
   segmentationId?: string;
   /** Viewport to use for conversion */
-  viewport?: Types.IStackViewport | Types.IVolumeViewport;
+  viewport?: Types.IViewport;
+  /**
+   * The phase of a 4D series whose contours to convert. The default is the
+   * phase of the reference, else the one that the viewport shows.
+   */
+  dimensionGroupNumber?: number;
+  /** Choose one loaded reference for rasterizing a contour or surface. */
+  reference?:
+    | { volumeId: string; imageIds?: never }
+    | { imageIds: string[]; volumeId?: never };
+  /** Ignore a conversion whose input was replaced while the worker ran. */
+  isCurrent?: () => boolean;
 };
 
 /**
@@ -44,6 +52,8 @@ export type SurfaceClipResult = {
   points: number[];
   lines: number[];
   numberOfCells: number;
+  /** The slice of the viewport whose plane gave the contours. */
+  sliceIndex?: number;
 };
 
 type PolySegAddOn = {
@@ -57,8 +67,14 @@ type PolySegAddOn = {
   init: () => void;
 
   /** Computes different segmentation representation data */
-  computeContourData: ComputeRepresentationFn<ContourSegmentationData>;
-  computeLabelmapData: ComputeRepresentationFn<LabelmapSegmentationData>;
+  computeContourCuts: (
+    segmentationId: string,
+    options: PolySegConversionOptions & { viewport: Types.IViewport }
+  ) => Promise<Map<number, SurfaceClipResult[]>>;
+  /** Undefined when the input or the phase changed while the worker ran. */
+  computeLabelmapData: ComputeRepresentationFn<
+    LabelmapSegmentationData | undefined
+  >;
   computeSurfaceData: ComputeRepresentationFn<SurfaceSegmentationData>;
 
   /** Updates different segmentation representation data */
@@ -67,7 +83,7 @@ type PolySegAddOn = {
   /** Clips and caches surfaces for a viewport */
   clipAndCacheSurfacesForViewport: (
     surfacesInfo: SurfacesInfo[],
-    viewport: Types.IVolumeViewport
+    viewport: Types.IViewport
   ) => Promise<Map<number, Map<string, SurfaceClipResult>>>;
 
   /** Extracts contour data from the given polyDataCache */
@@ -75,12 +91,18 @@ type PolySegAddOn = {
     polyDataCache: Map<number, Map<string, SurfaceClipResult>>
   ) => Map<number, SurfaceClipResult[]>;
 
-  /** Creates and adds contour segmentations from clipped surfaces */
-  createAndAddContourSegmentationsFromClippedSurfaces: (
+  /** The input may contain only the contours of the current phase. */
+  convertContourToSurface: (
+    data: ContourSegmentationData,
+    segmentIndex: number,
+    options?: Pick<PolySegConversionOptions, 'isCurrent'>
+  ) => Promise<Types.SurfaceData | undefined>;
+
+  /** Construct temporary cuts without modifying the segmentation. */
+  createContourAnnotations: (
     rawContourData: Map<number, SurfaceClipResult[]>,
-    viewport: Types.IStackViewport | Types.IVolumeViewport,
-    segmentationId: string
-  ) => Map<number, Set<string>>;
+    options: { viewport: Types.IViewport; segmentationId: string }
+  ) => Annotation[];
 };
 
 /**
@@ -91,6 +113,10 @@ type AddOns = {
 };
 
 type ComputeWorkerConfig = {
+  /** Create a module worker from the application when its bundler (e.g.
+   * Angular) cannot discover a worker URL inside a dependency. The worker
+   * entry must import @cornerstonejs/tools/workers/compute. */
+  createWorker?: () => Worker;
   autoTerminateOnIdle?: {
     enabled: boolean;
     idleTimeThreshold?: number;
@@ -102,20 +128,50 @@ type SegmentationConfig = {
    * Controls how labelmap editing interacts with other segments.
    * - all: erase all other unlocked segments under the edit footprint
    * - visible: erase only visible unlocked segments
-   * - none: do not erase other segments, allowing overlap
+   * - none: do not erase other segments, allowing overlap. Labels in the mask
+   *   that belong to no segment stay too
    *
    * A segment that is not overwritten keeps its voxels: when a stroke would
    * overwrite it, the edited segment moves to a new labelmap layer. A locked
    * segment never causes that move; the brush skips its voxels.
+   *
+   * This is the mode at the start. `segmentation.setOverwriteMode` changes it
+   * while the application runs, and `modifySegment` can take one for a call.
    */
-  overwriteMode?: 'all' | 'visible' | 'none';
+  overwriteMode?: OverwriteMode;
 };
 
 /**
  * Configuration type containing add-ons
  */
 export type Config = {
-  addons: AddOns;
+  addons?: AddOns;
+  display?: {
+    scope?: import('./display/types').DisplayScope;
+    /** The default of every viewport that sets none of its own. The built-in
+     * `'source'` draws each segmentation as the type it was added with, or
+     * one its data has, and never converts.
+     *
+     * One value applies to every viewport. A 3D viewport skips `'Labelmap'`
+     * and `'Contour'`, preferences for planar views, and draws the source
+     * type.
+     *
+     * An object gives one value per viewport type, for example
+     * `{ planar: 'source', volume3d: 'Surface' }`. A missing type draws
+     * `'source'`, and an unknown type throws. The value for a type is the
+     * application's own choice for it: `volume3d: 'Surface'` converts a
+     * labelmap or contours with the PolySeg add-on. A 3D viewport shows
+     * segmentations only as surfaces, so the type of `volume3d` takes only
+     * `'Surface'` and `'source'`. `'Labelmap'` or `'Contour'` there from
+     * JavaScript or a saved configuration throws. */
+    defaultRepresentation?:
+      | import('./display/types').DefaultRepresentation
+      | {
+          planar?: import('./display/types').DefaultRepresentation;
+          volume3d?: 'source' | 'Surface';
+          video?: import('./display/types').DefaultRepresentation;
+        };
+  };
   computeWorker?: ComputeWorkerConfig;
   segmentation?: SegmentationConfig;
 };
@@ -143,7 +199,9 @@ export function getAddOns(): AddOns {
   return config.addons;
 }
 
-let polysegInitialized = false;
+// A new tools session can supply a different add-on. Its worker must be
+// initialized even when a previous implementation has already run.
+const initializedPolySeg = new WeakSet<PolySegAddOn>();
 
 /**
  * Gets the PolySeg add-on, initializing it if needed
@@ -151,17 +209,19 @@ let polysegInitialized = false;
  */
 export function getPolySeg() {
   if (!config.addons?.polySeg) {
-    cs3dLogger.warn(
-      'PolySeg add-on not configured. This will prevent automatic conversion between segmentation representations (labelmap, contour, surface). To enable these features, install @cornerstonejs/polymorphic-segmentation and register it during initialization: cornerstoneTools.init({ addons: { polySeg } }).'
-    );
+    cornerstoneUtilities.logger.toolsLog
+      .getLogger('config')
+      .warn(
+        'PolySeg add-on not configured. This will prevent automatic conversion between segmentation representations (labelmap, contour, surface). To enable these features, install @cornerstonejs/polymorphic-segmentation and register it during initialization: cornerstoneTools.init({ addons: { polySeg } }).'
+      );
 
     return null;
   }
 
   const polyseg = config.addons.polySeg;
-  if (!polysegInitialized) {
+  if (!initializedPolySeg.has(polyseg)) {
     polyseg.init();
-    polysegInitialized = true;
+    initializedPolySeg.add(polyseg);
   }
 
   return polyseg;

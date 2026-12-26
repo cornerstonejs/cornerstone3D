@@ -1,3 +1,4 @@
+import { editableFinding } from '../display/gesture';
 import type { Types } from '@cornerstonejs/core';
 
 import type {
@@ -37,11 +38,11 @@ export default function filterMoveableAnnotationTools(
 
   ToolAndAnnotations.forEach(({ tool, annotations }) => {
     for (const annotation of annotations) {
-      if (annotation.isLocked || !annotation.isVisible) {
+      if (!editableFinding(element, annotation)) {
         continue;
       }
 
-      const near = tool.isPointNearTool(
+      const near = tool.isPointNearTool?.(
         element,
         annotation,
         canvasCoords,

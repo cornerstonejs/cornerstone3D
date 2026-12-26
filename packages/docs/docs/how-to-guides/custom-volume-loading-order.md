@@ -22,70 +22,89 @@ How can I re-order the image requests (top-down, bottom-up, etc.) in a volume lo
 
 Let's re-order two volume loadings so that they load their slice together (instead of one volume after the other). To create a custom volume loading order, we need to get the `imageLoadRequests` from the volume objects and sort them in a custom order.
 
+Do this **before** a viewport shows the volumes. A viewport that mounts a volume
+calls its `load()`. If your requests are in the queue by then, the viewport joins
+them. If not, it starts a load in the default order, and your order has little
+effect.
+
 ### Step 1: Create a Volume
 
 We create a volume similar to previous tutorials out of set of `imageIds`
 
-```js
-const ptVolume = await volumeLoader.createAndCacheVolume(ptVolumeId, {
+```ts
+import {
+  displaySetRegistry,
+  imageLoadPoolManager,
+  volumeLoader,
+  type StreamingImageVolume,
+} from '@cornerstonejs/core';
+
+const ptVolume = (await volumeLoader.createAndCacheVolume(ptVolumeId, {
   imageIds: ptImageIds,
-});
-const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
-  imageIds: ctVolumeImageIds,
-});
+})) as StreamingImageVolume;
+const ctVolume = (await volumeLoader.createAndCacheVolume(ctVolumeId, {
+  imageIds: ctImageIds,
+})) as StreamingImageVolume;
 ```
 
 ### Step 2: Getting imageLoad requests
 
-Next, we need to get the imageLoad requests
+Next, we need to get the imageLoad requests. This starts no load.
 
-```js
-const ctRequests = ctVolume.getImageLoadRequests();
-const ptRequests = ptVolume.getImageLoadRequests();
+```ts
+const ctRequests = ctVolume.getImageLoadRequests(0);
+const ptRequests = ptVolume.getImageLoadRequests(0);
 ```
 
 ### Step 3: Custom ordering of requests
 
-We use lodash helpers to merge the requests together in one after the other fashion.
+We merge the two lists, one request of each in turn.
 
-```js
-import _ from 'lodash';
-
-const ctPtRequests = _.flatten(_.zip(ctRequests, ptRequests)).filter(
-  (el) => el
-);
+```ts
+const ctPtRequests = [];
+for (let i = 0; i < Math.max(ctRequests.length, ptRequests.length); i++) {
+  if (ctRequests[i]) ctPtRequests.push(ctRequests[i]);
+  if (ptRequests[i]) ctPtRequests.push(ptRequests[i]);
+}
 ```
 
 ### Step 4: Add requests back to imageLoadPoolManager
 
 We need to add back the requests to the `imageLoadPoolManager` (we need to take
-care of the values to be bound to the `callLoadImage` too).
+care of the values to be bound to the `callLoadImage` too). Pass the
+`additionalDetails` on unchanged: the volume finds its requests by them.
 
-```js
+```ts
 ctPtRequests.forEach((request) => {
-  const {
-    callLoadImage,
-    requestType,
-    additionalDetails,
-    priority,
-    imageId,
-    imageIdIndex,
-    options,
-  } = request;
+  const { callLoadImage, imageId, imageIdIndex, options } = request;
 
   imageLoadPoolManager.addRequest(
-    callLoadImage.bind(null, imageId, imageIdIndex, options),
-    requestType,
-    additionalDetails,
-    priority
+    () => callLoadImage(imageId, imageIdIndex, options),
+    request.requestType,
+    request.additionalDetails,
+    request.priority
   );
 });
 ```
 
+### Step 5: Show the volumes
+
+Now mount them. The viewports draw the slices in the order in which they arrive.
+
+```ts
+displaySetRegistry.add('ct', { imageIds: ctImageIds, volumeId: ctVolumeId });
+displaySetRegistry.add('pt', { imageIds: ptImageIds, volumeId: ptVolumeId });
+
+await viewport.setDisplaySets({ displaySetId: 'ct' }, { displaySetId: 'pt' });
+```
+
 :::note Tip
 
-There is no need to call `volume.load` since this method basically does the
-same process as our steps 3 and 4.
+There is no need to call `volume.load` yourself.
+
+If you cancel the load with `volume.cancelLoading()`, take new requests to start
+it again. The old ones do nothing. A queue of your own, outside the
+`imageLoadPoolManager`, is not seen by a viewport: it then starts its own load.
 
 :::
 

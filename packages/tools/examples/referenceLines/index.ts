@@ -1,9 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -35,16 +35,18 @@ const { MouseBindings } = csToolsEnums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetIds = {
+  sagittal: 'referenceLines:t2:sagittal',
+  transverse: 'referenceLines:t2:transverse',
+  coronal: 'referenceLines:t2:coronal',
+  adc: 'referenceLines:adc',
+  volume: 'referenceLines:t2:volume',
+};
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Reference Lines',
-  'Here we demonstrate the usage of reference lines tool. \
-   Below, you will see 5 viewports, representing a prostate MRI scan. \
-   The viewports contain Stack Viewports in purple backGround, and a volume \
-   viewport in red background. By default the first viewport (sagittal) is \
-    selected. You can use the dropdown to select the other viewports. \
-    '
+  'Reference lines',
+  'Choose a reference plane from the five prostate MRI views. The other views show where it intersects their images. The sagittal view is selected initially.'
 );
 
 const size = '512px';
@@ -261,7 +263,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -269,7 +271,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -277,7 +279,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[2],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -285,7 +287,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[3],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element4,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -293,7 +295,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[4],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element5,
       defaultOptions: {
         background: <Types.Point3>[0.5, 0, 0.2],
@@ -325,31 +327,64 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportIds[4]]);
+  displaySetRegistry.add(displaySetIds.volume, {
+    imageIds: t2_tse_tra_vol,
+    volumeId,
+  });
+  displaySetRegistry.add(displaySetIds.sagittal, {
+    imageIds: t2_tse_sag,
+  });
+  displaySetRegistry.add(displaySetIds.transverse, {
+    imageIds: t2_tse_tra,
+  });
+  displaySetRegistry.add(displaySetIds.coronal, {
+    imageIds: t2_tse_cor,
+  });
+  displaySetRegistry.add(displaySetIds.adc, {
+    imageIds: adc,
+  });
 
-  const stackViewport = renderingEngine.getViewport(
+  const obliqueViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[4]
+  );
+
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
-  ) as Types.IStackViewport;
+  );
 
-  stackViewport.setStack(t2_tse_sag, Math.floor(t2_tse_sag.length / 2));
-
-  const stackViewport2 = renderingEngine.getViewport(
+  const transverseViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[1]
-  ) as Types.IStackViewport;
+  );
 
-  stackViewport2.setStack(t2_tse_tra, Math.floor(t2_tse_tra.length / 2));
-
-  const stackViewport3 = renderingEngine.getViewport(
+  const coronalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[2]
-  ) as Types.IStackViewport;
+  );
 
-  stackViewport3.setStack(t2_tse_cor, Math.floor(t2_tse_cor.length / 2));
-
-  const stackViewport4 = renderingEngine.getViewport(
+  const adcViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[3]
-  ) as Types.IStackViewport;
+  );
 
-  stackViewport4.setStack(adc, Math.floor(adc.length / 2));
+  await Promise.all([
+    obliqueViewport.setDisplaySets({
+      displaySetId: displaySetIds.volume,
+    }),
+    sagittalViewport.setDisplaySets({
+      displaySetId: displaySetIds.sagittal,
+      options: { initialImageIdIndex: Math.floor(t2_tse_sag.length / 2) },
+    }),
+    transverseViewport.setDisplaySets({
+      displaySetId: displaySetIds.transverse,
+      options: { initialImageIdIndex: Math.floor(t2_tse_tra.length / 2) },
+    }),
+    coronalViewport.setDisplaySets({
+      displaySetId: displaySetIds.coronal,
+      options: { initialImageIdIndex: Math.floor(t2_tse_cor.length / 2) },
+    }),
+    adcViewport.setDisplaySets({
+      displaySetId: displaySetIds.adc,
+      options: { initialImageIdIndex: Math.floor(adc.length / 2) },
+    }),
+  ]);
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

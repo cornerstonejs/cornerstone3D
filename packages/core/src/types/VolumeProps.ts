@@ -66,6 +66,8 @@ interface VolumeProps {
   /** Scaling parameters if the volume contains scaled data (optional) */
   scaling?: {
     PT?: {
+      /** The factor that turned the rescaled values into SUV body weight. */
+      suvbw?: number;
       SUVlbmFactor?: number;
       SUVbsaFactor?: number;
       suvbwToSuvlbm?: number;

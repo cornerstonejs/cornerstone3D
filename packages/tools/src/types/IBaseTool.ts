@@ -22,10 +22,16 @@ export type MeasurementTargetCandidate = {
   /**
    * The display set being shown, where registered - an `IDisplaySet` from
    * `@cornerstonejs/metadata` (via the `displaySetModule` metadata module),
-   * or the display set registered with the generic viewports.
+   * or the display set registered with the viewports.
    */
   displaySet?: unknown;
-  /** The uid of the display set, where known. */
+  /** The id that the viewport shows the display set under, where known. */
+  displaySetId?: string;
+  /**
+   * The uid of the display set, where known: the `displaySetId` of the
+   * `IDisplaySet`, which can differ from the id in the viewport when only the
+   * images were registered for the viewport.
+   */
   displaySetUID?: string;
   /**
    * An exemplar (first) instance of the display set - naturalized DICOM

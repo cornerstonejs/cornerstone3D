@@ -1,14 +1,15 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  metaData,
-  setUseCPURendering,
+  init as csRenderInit,
+  setRenderBackend,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import cornerstoneDICOMImageLoader from '@cornerstonejs/dicom-image-loader';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import htmlSetup from '../local/htmlSetup';
-import uids from '../local/uids';
+import showMetadata from '../local/showMetadata';
 
 import initProviders from '../../../../utils/demo/helpers/initProviders';
 import initVolumeLoader from './../../../../utils/demo/helpers/initVolumeLoader';
@@ -47,7 +48,7 @@ const dropZone = document.getElementById('cornerstone-element');
 dropZone.addEventListener('dragover', handleDragOver, false);
 dropZone.addEventListener('drop', handleFileSelect, false);
 
-let viewport;
+let viewport: PlanarViewport;
 
 const toolGroupId = 'myToolGroup';
 
@@ -57,6 +58,7 @@ document
     // Add the file to the cornerstoneFileImageLoader and get unique
     // number for that file
     const file = e.target.files[0];
+    if (!file) return;
     const imageId = cornerstoneDICOMImageLoader.wadouri.fileManager.add(file);
     loadAndViewImage(imageId);
   });
@@ -70,7 +72,8 @@ async function run() {
   cornerstoneDICOMImageLoader.init();
   await initProviders();
 
-  setUseCPURendering(true);
+  await csRenderInit();
+  setRenderBackend('cpu');
 
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(WindowLevelTool);
@@ -116,17 +119,15 @@ async function run() {
     bindings: [{ mouseButton: MouseBindings.Wheel }],
   });
 
-  // Get Cornerstone imageIds and fetch metadata into RAM
-
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Enable the viewport before the user selects a file.
   const viewportId = 'CT_STACK';
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -135,8 +136,7 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  // Get the stack viewport that was created
-  viewport = <Types.IStackViewport>renderingEngine.getViewport(viewportId);
+  viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   toolGroup.addViewport(viewportId, renderingEngineId);
 }
@@ -151,6 +151,7 @@ function handleFileSelect(evt) {
 
   // this UI is only built for a single file so just dump the first one
   const file = files[0];
+  if (!file) return;
   const imageId = cornerstoneDICOMImageLoader.wadouri.fileManager.add(file);
   loadAndViewImage(imageId);
 }
@@ -161,60 +162,17 @@ function handleDragOver(evt) {
   evt.dataTransfer.dropEffect = 'copy'; // Explicitly show this is a copy.
 }
 
-function loadAndViewImage(imageId) {
+async function loadAndViewImage(imageId) {
   const stack = [imageId];
-  // Set the stack on the viewport
-  viewport.setStack(stack).then(() => {
-    // Set the VOI of the stack
-    // viewport.setProperties({ voiRange: ctVoiRange });
-    // Render the image
-    viewport.render();
+  const displaySetId = `localCPU:stack:${imageId}`;
 
-    const imageData = viewport.getImageData();
-
-    const {
-      pixelRepresentation,
-      bitsAllocated,
-      bitsStored,
-      highBit,
-      photometricInterpretation,
-    } = metaData.get('imagePixelModule', imageId);
-
-    const voiLutModule = metaData.get('voiLutModule', imageId);
-
-    const sopCommonModule = metaData.get('sopCommonModule', imageId);
-    const transferSyntax = metaData.get('transferSyntax', imageId);
-
-    document.getElementById('transfersyntax').innerHTML =
-      transferSyntax.transferSyntaxUID;
-    document.getElementById('sopclassuid').innerHTML = `${
-      sopCommonModule.sopClassUID
-    } [${uids[sopCommonModule.sopClassUID]}]`;
-    document.getElementById('sopinstanceuid').innerHTML =
-      sopCommonModule.sopInstanceUID;
-    document.getElementById('rows').innerHTML = imageData.dimensions[0];
-    document.getElementById('columns').innerHTML = imageData.dimensions[1];
-    document.getElementById('spacing').innerHTML = imageData.spacing.join('\\');
-    document.getElementById('direction').innerHTML = imageData.direction
-      .map((x) => Math.round(x * 100) / 100)
-      .join(',');
-
-    document.getElementById('origin').innerHTML = imageData.origin
-      .map((x) => Math.round(x * 100) / 100)
-      .join(',');
-    document.getElementById('modality').innerHTML = imageData.metadata.Modality;
-
-    document.getElementById('pixelrepresentation').innerHTML =
-      pixelRepresentation;
-    document.getElementById('bitsallocated').innerHTML = bitsAllocated;
-    document.getElementById('bitsstored').innerHTML = bitsStored;
-    document.getElementById('highbit').innerHTML = highBit;
-    document.getElementById('photometricinterpretation').innerHTML =
-      photometricInterpretation;
-    document.getElementById('windowcenter').innerHTML =
-      voiLutModule.windowCenter;
-    document.getElementById('windowwidth').innerHTML = voiLutModule.windowWidth;
+  displaySetRegistry.add(displaySetId, {
+    imageIds: stack,
   });
+
+  await viewport.setDisplaySets({ displaySetId });
+  viewport.render();
+  showMetadata(viewport);
 }
 
 run();

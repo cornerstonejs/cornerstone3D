@@ -99,6 +99,12 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
     // get the decoded pixels
     const decodedBuffer = decoder.getDecodedBuffer();
 
+    // The decoder only prints an error when the header is damaged. A frame that
+    // ends early after the header still gives the pixels it has.
+    if (!decodedBuffer.length) {
+      throw new Error('The HTJ2K frame could not be decoded');
+    }
+
     const imageOffset = `x: ${decoder.getImageOffset().x}, y: ${
       decoder.getImageOffset().y
     }`;
@@ -133,7 +139,7 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
       componentsPerPixel: frameInfo.componentCount,
     };
     // The codec returns its own buffer, which stays valid after delete().
-    const pixelData = getPixelData(frameInfo, decodedBuffer);
+    const pixelData = getPixelData(frameInfo, decodedBuffer, imageInfo.signed);
 
     const encodeOptions = {
       imageOffset,

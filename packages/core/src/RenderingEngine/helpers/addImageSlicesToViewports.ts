@@ -1,53 +1,27 @@
-import type {
-  IStackViewport,
-  IStackInput,
-  IRenderingEngine,
-  IVideoViewport,
-} from '../../types';
-import { coreLog } from '../../utilities/logger';
-
-const log = coreLog.getLogger('RenderingEngine', 'addImageSlicesToViewports');
+import type { IStackInput, IRenderingEngine } from '../../types';
+import type PlanarViewport from '../Viewports/Planar/PlanarViewport';
+import type VideoViewport from '../Viewports/Video/VideoViewport';
 
 /**
- * For each provided viewport it adds a volume to the viewport using the
- * provided renderingEngine
- *
- *
- * @param renderingEngine - The rendering engine to use to get viewports from
- * @param volumeInputs - Array of volume inputs including volumeId. Other properties
- * such as visibility, callback, blendMode, slabThickness are optional
- * @param viewportIds - Array of viewport IDs to add the volume to
- * @param immediateRender - If true, the volumes will be rendered immediately
- * @returns A promise that resolves when all volumes have been added
+ * Add image overlays to the requested viewports. Validate every destination
+ * before the first mount and propagate asynchronous failures to the caller.
  */
-function addImageSlicesToViewports(
+export default async function addImageSlicesToViewports(
   renderingEngine: IRenderingEngine,
   stackInputs: IStackInput[],
   viewportIds: string[]
 ): Promise<void> {
-  for (const viewportId of viewportIds) {
-    const viewport = renderingEngine.getViewport(viewportId) as IStackViewport;
-
-    if (!viewport) {
-      throw new Error(`Viewport with Id ${viewportId} does not exist`);
+  const destinations = viewportIds.map((id) => {
+    const viewport = renderingEngine.getViewport<
+      PlanarViewport | VideoViewport
+    >(id);
+    if (!viewport) throw new Error(`Viewport with Id ${id} does not exist`);
+    if (typeof viewport.addImages !== 'function') {
+      throw new Error(`Viewport ${id} does not support image overlays`);
     }
-
-    // if the viewport does not support addImages, log a warning and skip
-    if (!viewport.addImages) {
-      log.warn(
-        `Viewport with Id ${viewportId} does not have addImages. Cannot add image segmentation to this viewport.`
-      );
-
-      return;
-    }
-  }
-
-  viewportIds.forEach((viewportId) => {
-    const viewport = renderingEngine.getViewport(viewportId) as
-      | IStackViewport
-      | IVideoViewport;
-    viewport.addImages(stackInputs);
+    return viewport;
   });
+  await Promise.all(
+    destinations.map((viewport) => viewport.addImages(stackInputs))
+  );
 }
-
-export default addImageSlicesToViewports;

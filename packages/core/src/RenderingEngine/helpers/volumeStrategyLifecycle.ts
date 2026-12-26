@@ -1,15 +1,22 @@
-import { fidelityIssuesOfVolume } from './fidelityIndicator/fidelityIssues';
+import {
+  fidelityIssuesOfVolume,
+  unavailableIssueOf,
+} from './fidelityIndicator/fidelityIssues';
 import { Events } from '../../enums';
 import eventTarget from '../../eventTarget';
 import type { IImageVolume } from '../../types';
 import type { vtkStreamingOpenGLTexture } from '../../cache/classes/ImageVolume';
 import { gpuSettingsForRender } from '../../utilities/gpuSettingsPresets';
-import type { RenderingFidelity } from '../GenericViewport/ViewportArchitectureTypes';
+import type { RenderingFidelity } from '../Viewports/ViewportArchitectureTypes';
 import {
   isBindingPending,
   readBoundQuality,
-} from '../GenericViewport/renderingFidelity';
-import type { BoundGrid } from '../GenericViewport/renderingFidelity';
+} from '../Viewports/renderingFidelity';
+import type { BoundGrid } from '../Viewports/renderingFidelity';
+import {
+  getOwnDimensionGroupNumber,
+  getShownVolume,
+} from '../Viewports/volumeDimensionGroup';
 import type {
   IVolumeRenderStrategy,
   SelectVolumeStrategy,
@@ -21,6 +28,7 @@ import type {
 export type VolumeStrategyState = {
   /** The viewport that draws. */
   viewportId?: string;
+  renderingEngineId?: string;
   /** The strategies that the provider has built. */
   strategies?: IVolumeRenderStrategy[];
   /** The strategy of the present render. */
@@ -31,6 +39,11 @@ export type VolumeStrategyState = {
   fidelityStale?: boolean;
   /** The grid of the base texture that the mapper holds. */
   boundGrid?: BoundGrid;
+  /**
+   * The dimension group of its own that the viewport shows of a dynamic
+   * volume, which the provider gets. Undefined: that of the volume.
+   */
+  dimensionGroupNumber?: number;
 };
 
 /** A rendering that the functions of this module drive. */
@@ -57,11 +70,13 @@ export type VolumeStrategyHooks<
 type VolumeEventType =
   | Events.IMAGE_VOLUME_MODIFIED
   | Events.IMAGE_VOLUME_LOADING_COMPLETED
+  | Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED
   | Events.VOLUME_TEXTURE_LIMITS_CHANGED;
 
 const volumeEventTypes: VolumeEventType[] = [
   Events.IMAGE_VOLUME_MODIFIED,
   Events.IMAGE_VOLUME_LOADING_COMPLETED,
+  Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
   Events.VOLUME_TEXTURE_LIMITS_CHANGED,
 ];
 
@@ -89,12 +104,26 @@ export function provisionStrategies(
   reason: VolumeStrategyProvisionReason
 ): void {
   const held = rendering.strategies ?? [];
-  const built = provideStrategies({
-    volume: rendering.imageVolume,
-    gpuSettings: gpuSettingsForRender(),
-    viewportId: rendering.viewportId,
-    reason,
-  });
+  const provide = () =>
+    provideStrategies({
+      volume: rendering.imageVolume,
+      gpuSettings: gpuSettingsForRender(),
+      viewportId: rendering.viewportId,
+      renderingEngineId: rendering.renderingEngineId,
+      reason,
+      dimensionGroupNumber: rendering.dimensionGroupNumber,
+    });
+  let built = provide();
+
+  if (!built.length && rendering.strategy) {
+    // The texture that this rendering drew is of no use to it any more, and the
+    // one that it needs can fit in the place of it.
+    held.forEach((existing) => existing.deactivate());
+    rendering.strategy = undefined;
+    rendering.boundTexture = undefined;
+    built = provide();
+  }
+
   const strategies = built.map(
     (fresh) => held.find((existing) => existing.name === fresh.name) ?? fresh
   );
@@ -106,6 +135,7 @@ export function provisionStrategies(
   }
 
   rendering.strategies = strategies;
+  setUnavailable(rendering, !strategies.length);
 
   if (rendering.strategy && !strategies.includes(rendering.strategy)) {
     // The provider stopped naming the strategy that this render path drew, so
@@ -113,6 +143,45 @@ export function provisionStrategies(
     rendering.strategy = undefined;
     rendering.boundTexture = undefined;
   }
+}
+
+/**
+ * States whether there is no texture at all for what the viewport asks for. The
+ * mapper still has the last texture that was bound to it, of another dimension
+ * group or already gone, so it then draws nothing, and the fidelity of the
+ * viewport tells why.
+ */
+function setUnavailable(
+  rendering: VolumeStrategyRendering,
+  unavailable: boolean
+): void {
+  if (!!rendering.unavailable === unavailable) {
+    return;
+  }
+
+  const mapper = rendering.mapper as {
+    set?: (fields: Record<string, unknown>, quiet: boolean) => boolean;
+    modified: () => void;
+  };
+
+  rendering.unavailable = unavailable;
+  mapper.set?.({ drawsNothing: unavailable }, true);
+  mapper.modified();
+  markFidelityStale(rendering);
+}
+
+/** Select the same texture for a pinned phase in a slab and in a 3D view. */
+export function applyDimensionGroup<R extends VolumeStrategyRendering>(
+  rendering: R,
+  state: { dimensionGroupNumber?: number },
+  hooks: VolumeStrategyHooks<R>
+) {
+  const next = getOwnDimensionGroupNumber(state, rendering.imageVolume);
+  if (rendering.dimensionGroupNumber === next) return;
+  rendering.dimensionGroupNumber = next;
+  markFidelityStale(rendering);
+  provisionStrategies(rendering, hooks.provideStrategies, 'dimensionGroup');
+  applyStrategy(rendering, hooks);
 }
 
 /**
@@ -196,20 +265,26 @@ function bindStrategy<R extends VolumeStrategyRendering>(
     rendering.reductionCause = strategy.reductionCause;
   }
 
+  const shownVolume = getShownVolume(rendering.imageVolume, rendering);
+
   if (textureChanged || rendering.fidelityStale || !rendering.voxelQuality) {
-    rendering.voxelQuality = readBoundQuality(
-      rendering.imageVolume,
-      rendering.boundGrid
-    );
+    rendering.voxelQuality = readBoundQuality(shownVolume, rendering.boundGrid);
     rendering.fidelityStale = false;
   }
 
   rendering.qualityPending = isBindingPending(
-    rendering.imageVolume,
+    shownVolume,
     rendering.boundTexture
   );
   rendering.fullGrid = rendering.imageVolume.voxelGrid;
   hooks.onBind?.(rendering, textureChanged);
+}
+
+/** Has the record read again, unless the fidelity ignores the binding. */
+function markFidelityStale(rendering: VolumeStrategyRendering): void {
+  if (!rendering.excludeFromFidelity) {
+    rendering.fidelityStale = true;
+  }
 }
 
 /**
@@ -227,11 +302,15 @@ export function onVolumeData<R extends VolumeStrategyRendering>(
   eventType: VolumeEventType,
   hooks: VolumeStrategyHooks<R>
 ): void {
-  if (!rendering.excludeFromFidelity) {
-    rendering.fidelityStale = true;
-  }
+  markFidelityStale(rendering);
 
-  if (eventType === Events.IMAGE_VOLUME_MODIFIED) {
+  // A viewport with a dimension group of its own can draw the texture of the
+  // volume while the volume shows the same one, so it asks again when that ends.
+  if (
+    eventType === Events.IMAGE_VOLUME_MODIFIED ||
+    (eventType === Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED &&
+      !rendering.dimensionGroupNumber)
+  ) {
     return;
   }
 
@@ -248,19 +327,20 @@ export function onVolumeData<R extends VolumeStrategyRendering>(
  * reads at each call whether the bound texture still waits for its fill.
  */
 export function refreshFidelity(rendering: VolumeStrategyRendering): void {
+  const shownVolume = getShownVolume(rendering.imageVolume, rendering);
+
   if (rendering.fidelityStale) {
     rendering.fidelityStale = false;
-    rendering.voxelQuality = readBoundQuality(
-      rendering.imageVolume,
-      rendering.boundGrid
-    );
+    rendering.voxelQuality = readBoundQuality(shownVolume, rendering.boundGrid);
   }
 
   rendering.qualityPending = isBindingPending(
-    rendering.imageVolume,
+    shownVolume,
     rendering.boundTexture
   );
-  rendering.fidelityIssues = fidelityIssuesOfVolume(rendering.imageVolume);
+  rendering.fidelityIssues = rendering.unavailable
+    ? [unavailableIssueOf(shownVolume)]
+    : fidelityIssuesOfVolume(rendering.imageVolume);
 }
 
 /** Gives back the strategy of a render path whose actor is gone. */
@@ -271,8 +351,9 @@ export function releaseStrategies(rendering: VolumeStrategyRendering): void {
 }
 
 /**
- * Calls `onEvent` for each volume data event of the volume, and for each
- * change of the texture limits, which names no volume and applies to each.
+ * Calls `onEvent` for each volume data event of the volume, for each change of
+ * the dimension group that a dynamic volume shows, and for each change of the
+ * texture limits, which names no volume and applies to each.
  * Returns the function that removes the listeners.
  */
 export function subscribeToVolumeEvents(

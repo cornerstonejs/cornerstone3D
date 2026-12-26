@@ -14,6 +14,15 @@ import {
   LabelmapBaseTool,
 } from '@cornerstonejs/tools';
 import { Events as aiEvents } from './enums';
+import {
+  MarkerIncludeTool,
+  MarkerExcludeTool,
+  BoxPromptTool,
+} from './PromptTools';
+import { ofThisPhase } from './utils/ofThisPhase';
+import { projectPrompts } from './utils/projectPrompts';
+import { propagationPoints } from './utils/propagationPoints';
+import { predictedVoxels } from './utils/predictedVoxels';
 import getOrtWasmPaths from './utils/getOrtWasmPaths';
 
 const { strategies } = cstSegmentation;
@@ -31,14 +40,35 @@ const cs3dLogger = cornerstoneUtilities.logger.aiLog.getLogger(
 const { annotation } = cornerstoneTools;
 const { state: annotationState } = annotation;
 const { Events } = Enums;
-const { Events: toolsEvents } = cornerstoneTools.Enums;
+const { ChangeTypes, Events: toolsEvents } = cornerstoneTools.Enums;
 
-const { segmentation } = cornerstoneTools;
 const { filterAnnotationsForDisplay } = cornerstoneTools.utilities.planar;
-const { IslandRemoval } = cornerstoneTools.utilities;
+type MaskRequest = ReturnType<LabelmapBaseTool['prepareMask']>;
+type Prompt = cstTypes.Annotation;
 
-const { triggerSegmentationDataModified } =
-  segmentation.triggerSegmentationEvents;
+/** An application can name a measurement tool for its prompts. Those records are
+ * findings of a reader, so they never come and go with a mask. */
+const isMarker = (record: Prompt) => record.collectionId === undefined;
+const toolOf = (record: Prompt) => record.metadata.toolName;
+const markerTools = [MarkerIncludeTool, MarkerExcludeTool, BoxPromptTool].map(
+  ({ toolName }) => toolName
+);
+
+function promptKey(annotations: Prompt[]) {
+  return JSON.stringify(
+    annotations.map((a) => [
+      a.annotationUID,
+      a.metadata.toolName,
+      a.data.handles.points,
+    ])
+  );
+}
+const promptEvents = [
+  toolsEvents.ANNOTATION_ADDED,
+  toolsEvents.ANNOTATION_MODIFIED,
+  toolsEvents.ANNOTATION_COMPLETED,
+  toolsEvents.ANNOTATION_REMOVED,
+];
 
 export type ModelType = {
   name: string;
@@ -84,6 +114,30 @@ function feedForSam(emb, points, labels, modelSize = [1024, 1024]) {
     has_mask_input: hasMask,
     orig_im_size: originalImageSize,
   };
+}
+
+/** One run of the decoder. A mask that has to wait keeps it. */
+type Answer = {
+  decoder: unknown;
+  /** A copy, because a run can take the buffers of its input away. */
+  input: ReturnType<typeof feedForSam>;
+  result;
+  generation: number;
+};
+
+/** Whether the decoder would get the same numbers again, all of them. */
+function sameInput(
+  one: Record<string, ort.Tensor>,
+  other: Record<string, ort.Tensor>
+) {
+  return Object.entries(one).every(([name, { type, dims, data }]) => {
+    const tensor = other[name];
+    if (type !== tensor.type || String(dims) !== String(tensor.dims))
+      return false;
+    for (let i = 0; i < data.length; i++)
+      if (!Object.is(data[i], tensor.data[i])) return false;
+    return data.length === tensor.data.length;
+  });
 }
 
 /*
@@ -144,11 +198,11 @@ type LogListener = (message: string, ...args: unknown[]) => void;
  */
 export default class ONNXSegmentationController {
   /** Default name for a tool for inclusion points */
-  public static MarkerInclude = 'MarkerInclude';
+  public static MarkerInclude = MarkerIncludeTool.toolName;
   /** Default name for a tool for exclusion points */
-  public static MarkerExclude = 'MarkerExclude';
+  public static MarkerExclude = MarkerExcludeTool.toolName;
   /** Default name for a tool for box prompt */
-  public static BoxPrompt = 'BoxPrompt';
+  public static BoxPrompt = BoxPromptTool.toolName;
 
   /** Some viewport options for loadImageToCanvas */
   public static viewportOptions = {
@@ -173,7 +227,22 @@ export default class ONNXSegmentationController {
   modelWidth = 1024;
   modelHeight = 1024;
 
-  tool;
+  tool: LabelmapBaseTool;
+  private restoring = false;
+  private inFlight?: string;
+  /** The prompts on display at the last look. */
+  private seen?: string;
+  private retry = () => {
+    if (
+      !this.viewport ||
+      this.viewport.isDestroyed ||
+      !this.enabled ||
+      this._autoSegmentMode
+    )
+      return;
+    this.annotationsNeedUpdating = true;
+    this.updateAnnotations();
+  };
   /**
    * Defines the URL endpoints and render sizes/setup for the various models that
    * can be used.
@@ -252,7 +321,11 @@ export default class ONNXSegmentationController {
     ONNXSegmentationController.MarkerExclude,
     ONNXSegmentationController.BoxPrompt,
   ];
-  protected _cachedPromptAnnotations;
+  private cachedPrompts = new WeakMap<Types.IViewport, Prompt[]>();
+  private carried = new WeakMap<
+    Types.IViewport,
+    { key: string; mask?: ReadonlySet<number> }
+  >();
 
   // autoSegment mode properties
   protected _enabled = false;
@@ -328,6 +401,9 @@ export default class ONNXSegmentationController {
       searchBreadth: 3,
     }
   ) {
+    for (const Tool of [MarkerIncludeTool, MarkerExcludeTool, BoxPromptTool]) {
+      cornerstoneTools.addTool(Tool);
+    }
     if (options.listeners) {
       this.listeners = [...options.listeners];
     }
@@ -365,7 +441,9 @@ export default class ONNXSegmentationController {
    * Enable or disable the controller
    */
   public set enabled(enabled: boolean) {
+    if (this._enabled !== enabled) this.viewportGeneration++;
     this._enabled = enabled;
+    if (enabled && this.viewport) this.retry();
   }
 
   public get enabled() {
@@ -399,6 +477,7 @@ export default class ONNXSegmentationController {
    * which resolves when the model is completed.  If the model is already loaded,
    * then the promise returned will be resolved already.  Can safely be called multiple
    * times to allow starting the model load early, and then waiting for it when done.
+   * The promise gives false when the model did not load, and a new call tries again.
    */
   public initModel(): Promise<unknown> {
     if (!this.loadingAI) {
@@ -436,10 +515,14 @@ export default class ONNXSegmentationController {
       this.disconnectViewport(this.viewport);
     }
     this.currentImage = null;
+    // An earlier encode may still own the GPU, even after switching away
+    // and back to exactly the same markers. Its result cannot satisfy this view.
+    this.inFlight = undefined;
     // These are world points on the previous viewport's segmentation; decoding
     // them against this viewport would preview into a segmentation it lacks.
     this.randomPoints = [];
     this.viewport = viewport;
+    this.annotationsNeedUpdating = true;
 
     const brushInstance = new LabelmapBaseTool(
       {},
@@ -460,10 +543,8 @@ export default class ONNXSegmentationController {
 
     desiredImage.imageId =
       viewport.getCurrentImageId?.() || viewport.getViewReferenceId();
-    if (desiredImage.imageId.startsWith('volumeId:')) {
-      desiredImage.sampleImageId = viewport.getImageIds(
-        viewport.getVolumeId()
-      )[0];
+    if (desiredImage.imageId?.startsWith('volumeId:')) {
+      desiredImage.sampleImageId = this.getVolumeSampleImageId(viewport);
     } else {
       desiredImage.sampleImageId = desiredImage.imageId;
     }
@@ -472,170 +553,80 @@ export default class ONNXSegmentationController {
       Events.IMAGE_RENDERED,
       this.viewportRenderedListener
     );
-    const boundListener = this.annotationModifiedListener;
-    eventTarget.addEventListener(toolsEvents.ANNOTATION_ADDED, boundListener);
-    eventTarget.addEventListener(
-      toolsEvents.ANNOTATION_MODIFIED,
-      boundListener
-    );
-    eventTarget.addEventListener(
-      toolsEvents.ANNOTATION_COMPLETED,
-      boundListener
-    );
+    if (!this._autoSegmentMode)
+      for (const event of promptEvents) {
+        eventTarget.addEventListener(event, this.annotationModifiedListener);
+      }
     if (desiredImage.imageId) {
       this.tryLoad();
     }
   }
 
   public acceptPreview(element) {
-    this.tool.acceptPreview(element);
+    return this.tool?.acceptPreview(element) ?? false;
   }
 
   public rejectPreview(element) {
-    this.tool.rejectPreview(element);
+    return this.tool?.rejectPreview(element) ?? false;
   }
 
   restoreCachedPromptAnnotations(viewport: Types.IViewport) {
-    if (!this._cachedPromptAnnotations) {
-      return [];
-    }
-
-    const annotations = [];
-    const { include, exclude } = this._cachedPromptAnnotations;
-    if (include) {
-      const newInclude = cornerstoneTools.utilities.moveAnnotationToViewPlane(
-        include,
-        viewport
-      );
-      annotations.push(newInclude);
-    }
-
-    if (exclude) {
-      const newExclude = cornerstoneTools.utilities.moveAnnotationToViewPlane(
-        exclude,
-        viewport
-      );
-      annotations.push(newExclude);
-    }
-
-    return annotations;
+    return projectPrompts(
+      this.cachedPrompts.get(viewport) ?? [],
+      viewport.getViewReference()
+    );
   }
 
-  /**
-   * Removes all prompt annotations but caches one positive (include) and one negative (exclude)
-   * annotation. These cached annotations can be re-added later (for example, after an interpolateScroll).
-   *
-   * @param viewport - The viewport element on which annotations are rendered.
-   */
+  /** Cache only this pane's first include and exclude, never another reader's. */
   removePromptAnnotationsWithCache(viewport: Types.IViewport) {
-    const toolNames = [
+    const records = this.getPromptAnnotations(viewport);
+    const saved = [
       ONNXSegmentationController.MarkerInclude,
       ONNXSegmentationController.MarkerExclude,
-      ONNXSegmentationController.BoxPrompt,
-    ];
-
-    let cachedInclude = null;
-    let cachedExclude = null;
-
-    // Get all annotations once
-    const allAnnotations =
-      cornerstoneTools.annotation.state.getAllAnnotations();
-
-    // Single loop to filter, cache, and remove prompt annotations
-    for (const annotation of allAnnotations) {
-      const toolName = annotation.metadata.toolName;
-
-      if (toolNames.includes(toolName)) {
-        // Cache first found include/exclude annotations
-        if (
-          toolName === ONNXSegmentationController.MarkerInclude &&
-          !cachedInclude
-        ) {
-          cachedInclude = annotation;
-        } else if (
-          toolName === ONNXSegmentationController.MarkerExclude &&
-          !cachedExclude
-        ) {
-          cachedExclude = annotation;
-        }
-
-        // Remove the annotation
-        cornerstoneTools.annotation.state.removeAnnotation(
-          annotation.annotationUID
-        );
-      }
-    }
-
-    // Store cached annotations
-    this._cachedPromptAnnotations = {
-      include: cachedInclude,
-      exclude: cachedExclude,
-    };
-
+    ]
+      .map((name) => records.find((r) => r.metadata.toolName === name))
+      .filter(Boolean);
+    this.cachedPrompts.set(viewport, structuredClone(saved));
+    this.clear(viewport);
     viewport.render();
   }
 
-  /**
-   * The interpolateScroll checks to see if there are any annotations on the
-   * current image in the specified viewport, and if so, scrolls in the given
-   * direction and copies the annotations to the new image displayed.
-   * It will not copy any annotations onto a viewport already containing
-   * prompt annotations, nor will it do anything if there are no annotations
-   * on the current viewport.
-   *
-   * Assumes the current and next viewports have the same viewport normal, and
-   * that the difference between positions is entirely contained by the difference
-   * in the focal point between viewports.  This difference is added to each
-   * point in the annotations.
-   */
-  public async interpolateScroll(viewport = this.viewport, dir = 1) {
-    const { element } = viewport;
-
-    this.tool.acceptPreview(element);
-    const promptAnnotations = this.getPromptAnnotations(viewport);
-
-    const currentSliceIndex = viewport.getCurrentImageIdIndex();
-    const viewRef = viewport.getViewReference({
-      sliceIndex: currentSliceIndex + dir,
+  /** Accept and advance as one history entry. The carry keeps its decoder
+   * result across undo and redo, and remains provisional until accepted. */
+  public interpolateScroll(viewport = this.viewport, dir = 1) {
+    if (!this.tool || !viewport || viewport.isDestroyed) return false;
+    const index = viewport.getCurrentImageIdIndex() + dir;
+    const next =
+      index >= 0 && index < viewport.getNumberOfSlices()
+        ? viewport.getViewReference({ sliceIndex: index })
+        : undefined;
+    const records = this.getPromptAnnotations(viewport);
+    const prompts = records.length
+      ? records
+      : (this.cachedPrompts.get(viewport) ?? []);
+    if (!next || !prompts.length) return this.tool.advanceMask(viewport, next);
+    // Crossing a phase boundary can still advance the view. Never seed the
+    // other phase with the previous group's prompts.
+    if (
+      next.dimensionGroupNumber !==
+        viewport.getViewReference().dimensionGroupNumber ||
+      prompts.some(
+        ({ metadata }) =>
+          metadata.dimensionGroupNumber !== undefined &&
+          metadata.dimensionGroupNumber !== next.dimensionGroupNumber
+      )
+    ) {
+      return this.tool.advanceMask(viewport, next);
+    }
+    const moved = projectPrompts(prompts, next, next.referencedImageId);
+    if (!moved.length) return false;
+    const carry = { key: promptKey(moved) };
+    return this.tool.advanceMask(viewport, next, (show) => {
+      if (show) this.carried.set(viewport, carry);
+      else this.carried.delete(viewport);
+      this.changePrompts(viewport, show ? structuredClone(moved) : [], moved);
+      if (show && this.viewport === viewport) this.retry();
     });
-    if (!viewRef || viewRef.sliceIndex === currentSliceIndex) {
-      cs3dLogger.warn('No next image in direction', dir, currentSliceIndex);
-      return;
-    }
-
-    viewport.scroll(dir);
-    // Wait for the scroll to complete
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
-
-    let annotations = [];
-    if (!promptAnnotations.length) {
-      annotations = this.restoreCachedPromptAnnotations(viewport);
-    } else {
-      // Add the difference between the new and old focal point as being the
-      // position difference between images.  Does not account for any
-      // rotational differences between frames that may occur on stacks
-      for (const annotation of promptAnnotations) {
-        const newAnnotation = <cstTypes.Annotation>structuredClone(annotation);
-
-        // remove the old annotation
-        cornerstoneTools.annotation.state.removeAnnotation(
-          annotation.annotationUID
-        );
-
-        Object.assign(newAnnotation.metadata, viewRef);
-        cornerstoneTools.utilities.moveAnnotationToViewPlane(
-          newAnnotation,
-          viewport
-        );
-        annotations.push(newAnnotation);
-      }
-    }
-
-    for (const annotation of annotations) {
-      annotationState.addAnnotation(annotation, viewport.element);
-    }
-
-    viewport.render();
   }
 
   /**
@@ -649,22 +640,48 @@ export default class ONNXSegmentationController {
 
   /**
    * Gets a list of the include/exclude orientation annotations applying to the
-   * current image id.
+   * current image id. Those of another open mask are no input for this one.
    */
-  protected getPromptAnnotations = (viewport = this.viewport) => {
-    const annotations = [];
-    const { element } = viewport;
-    for (const annotationName of this.promptAnnotationTypes) {
-      annotations.push(
-        ...annotationState.getAnnotations(annotationName, element)
-      );
-    }
-    const currentAnnotations = filterAnnotationsForDisplay(
-      this.viewport,
-      annotations
+  private readonly readPrompts = (viewport = this.viewport) =>
+    ofThisPhase(
+      viewport,
+      filterAnnotationsForDisplay(
+        viewport,
+        LabelmapBaseTool.promptsIn(viewport, this.promptAnnotationTypes)
+      )
     );
-    return currentAnnotations;
-  };
+
+  protected getPromptAnnotations = this.readPrompts;
+
+  /** Whether these are the markers of this package, read by this controller. An
+   * application can choose its own prompts by what is in the mask. */
+  private areMarkers(prompts: Prompt[]) {
+    return (
+      this.getPromptAnnotations === this.readPrompts &&
+      prompts.every(
+        (record) => isMarker(record) && markerTools.includes(toolOf(record))
+      )
+    );
+  }
+
+  /** The markers of the open mask that are still in the pane, also those on a
+   * slice that is not on display. */
+  private placedPrompts(viewport: Types.IViewport) {
+    return LabelmapBaseTool.askedIn(viewport).flatMap(
+      ({ annotationUID }) => annotationState.getAnnotation(annotationUID) ?? []
+    );
+  }
+
+  /** Take markers away without asking for another mask. */
+  private removePrompts(records: Prompt[]) {
+    this.restoring = true;
+    try {
+      for (const record of records)
+        annotationState.removeAnnotation(record.annotationUID);
+    } finally {
+      this.restoring = false;
+    }
+  }
 
   /**
    * Gets the active segmentation of the connected viewport.
@@ -679,9 +696,27 @@ export default class ONNXSegmentationController {
     if (!viewport) {
       return;
     }
-    return cornerstoneTools.segmentation.activeSegmentation.getActiveSegmentation(
-      viewport.id
+    const { activeSegmentationId } =
+      cornerstoneTools.context.forViewport(viewport);
+    return (
+      activeSegmentationId &&
+      cornerstoneTools.segmentation.state.getSegmentation(activeSegmentationId)
     );
+  }
+
+  /**
+   * The first image id of the volume that the viewport shows: the sample
+   * image for a view of a volume that names no single image. The image ids
+   * come from the volume of the cache, so `getImageIds` gets no argument,
+   * which a next viewport does not take. A viewport whose volume is not in
+   * the cache, or that gives no volume id, gives its own first image id.
+   */
+  protected getVolumeSampleImageId(viewport): string | undefined {
+    const volumeId = viewport.getVolumeId?.();
+    const volume = volumeId ? cache.getVolume(volumeId) : undefined;
+
+    const shown = volume && utilities.getViewportVolume(viewport, volume);
+    return shown?.imageIds?.[0] ?? viewport.getImageIds()[0];
   }
 
   /**
@@ -706,9 +741,7 @@ export default class ONNXSegmentationController {
       return;
     }
     if (desiredImage.imageId.startsWith('volumeId:')) {
-      desiredImage.sampleImageId = viewport.getImageIds(
-        viewport.getVolumeId()
-      )[0];
+      desiredImage.sampleImageId = this.getVolumeSampleImageId(viewport);
     } else {
       desiredImage.sampleImageId = desiredImage.imageId;
     }
@@ -721,109 +754,32 @@ export default class ONNXSegmentationController {
       return;
     }
 
+    // Undo and Redo show a slice again, with the masks that it had.
+    const replay = LabelmapBaseTool.showsReplay(viewport);
+    this.seen = promptKey(this.getPromptAnnotations(viewport));
     if (segmentation && this._enabled && this._autoSegmentMode) {
-      if (
-        'isInAcquisitionPlane' in viewport &&
-        !viewport.isInAcquisitionPlane()
-      ) {
+      if (!utilities.isInAcquisitionPlane(viewport)) {
         cs3dLogger.warn(
           'Non acquisition plane viewports and auto segment mode is not yet supported'
         );
         return;
       }
 
-      const segmentIndex =
-        cornerstoneTools.segmentation.segmentIndex.getActiveSegmentIndex(
-          segmentation.segmentationId
-        );
-
-      // Get all image IDs
-      const imageIds = viewport.getImageIds();
-      const currentImageIdIndex = viewport.getCurrentImageIdIndex();
-
-      const pointLists = [];
-      let foundPrevious = false;
-      let foundNext = false;
-
-      // Check slices with increasing offset until we find points or reach max breadth
-      for (let offset = 1; offset <= this._searchBreadth; offset++) {
-        if (!foundPrevious) {
-          const previousImageIdIndex = currentImageIdIndex - offset;
-          if (previousImageIdIndex >= 0) {
-            const previousImageId = imageIds[previousImageIdIndex];
-            const previousLabelmapImage =
-              cache.getImageByReferencedImageId(previousImageId);
-            const previousLabelmapVoxelManager =
-              previousLabelmapImage?.voxelManager;
-
-            if (previousLabelmapVoxelManager) {
-              let foundInThisSlice = false;
-              previousLabelmapVoxelManager.forEach(({ value, pointIJK }) => {
-                if (value === segmentIndex) {
-                  const worldCoords = utilities.imageToWorldCoords(
-                    previousLabelmapImage.imageId,
-                    [pointIJK[0], pointIJK[1]]
-                  );
-                  pointLists.push(worldCoords);
-                  foundInThisSlice = true;
-                }
-              });
-
-              if (foundInThisSlice) {
-                foundPrevious = true;
-              }
-            }
-          }
-        }
-
-        // Check next slice if we haven't found points in that direction yet
-        if (!foundNext) {
-          const nextImageIdIndex = currentImageIdIndex + offset;
-          if (nextImageIdIndex < imageIds.length) {
-            const nextImageId = imageIds[nextImageIdIndex];
-            const nextLabelmapImage =
-              cache.getImageByReferencedImageId(nextImageId);
-            const nextLabelmapVoxelManager = nextLabelmapImage?.voxelManager;
-
-            if (nextLabelmapVoxelManager) {
-              let foundInThisSlice = false;
-              nextLabelmapVoxelManager.forEach(({ value, pointIJK }) => {
-                if (value === segmentIndex) {
-                  const worldCoords = utilities.imageToWorldCoords(
-                    nextLabelmapImage.imageId,
-                    [pointIJK[0], pointIJK[1]]
-                  );
-                  pointLists.push(worldCoords);
-                  foundInThisSlice = true;
-                }
-              });
-
-              if (foundInThisSlice) {
-                foundNext = true;
-              }
-            }
-          }
-        }
-
-        // If we have found points in both directions, we can stop
-        if (foundPrevious && foundNext) {
-          break;
-        }
-      }
-
-      // Pick random points from the pointLists
-      this.randomPoints =
-        pointLists.length > 0
-          ? pointLists
-              .sort(() => Math.random() - 0.5)
-              .slice(0, Math.min(pointLists.length, this.numRandomPoints))
-          : [];
+      this.randomPoints = replay
+        ? []
+        : propagationPoints(
+            viewport,
+            segmentation,
+            this._searchBreadth,
+            this.numRandomPoints
+          );
     }
 
     const { canvasMask } = this;
     const ctxMask = canvasMask.getContext('2d');
     ctxMask.clearRect(0, 0, canvasMask.width, canvasMask.height);
 
+    this.annotationsNeedUpdating = true;
     this.tryLoad({ resetImage: true });
   };
 
@@ -841,49 +797,79 @@ export default class ONNXSegmentationController {
    * decoder starts running, and that encoding a new image may not start until
    * an ongoing decoder operations has completed.
    */
-  protected annotationModifiedListener = cornerstoneTools.utilities.debounce(
-    (_event?) => {
-      const currentAnnotations = this.getPromptAnnotations();
-      if (!currentAnnotations.length) {
-        return;
-      }
-      this.annotationsNeedUpdating = true;
-      this.tryLoad();
-    },
-    300
-  );
+  protected annotationModifiedListener = (event: CustomEvent) => {
+    if (!this.enabled || this.restoring || !this.viewport) return;
+    const { annotation, viewportId, renderingEngineId, changeType } =
+      event.detail;
+    if (!this.promptAnnotationTypes.includes(annotation?.metadata?.toolName))
+      return;
+    if (
+      (viewportId && viewportId !== this.viewport.id) ||
+      (renderingEngineId &&
+        renderingEngineId !== this.viewport.renderingEngineId)
+    )
+      return;
+    // A draw can also calculate the statistics of a finding that did not move.
+    const last = this.seen;
+    this.seen = promptKey(this.getPromptAnnotations(this.viewport));
+    if (changeType === ChangeTypes.StatsUpdated && this.seen === last) return;
+    if (!LabelmapBaseTool.promptChanged(this.viewport)) return;
+    // A tool adds a marker before the user finishes it.
+    if (event.type === toolsEvents.ANNOTATION_ADDED) queueMicrotask(this.retry);
+    else this.retry();
+  };
 
-  /**
-   * Disconnects the given viewport, removing the listeners.
-   */
   public disconnectViewport(viewport) {
+    if (this.viewport !== viewport) return;
+    this.viewportGeneration++;
     viewport.element.removeEventListener(
       Events.IMAGE_RENDERED,
       this.viewportRenderedListener
     );
-    const boundListener = this.annotationModifiedListener;
-    eventTarget.removeEventListener(
-      toolsEvents.ANNOTATION_ADDED,
-      boundListener
-    );
-    eventTarget.removeEventListener(
-      toolsEvents.ANNOTATION_MODIFIED,
-      boundListener
-    );
-    eventTarget.removeEventListener(
-      toolsEvents.ANNOTATION_COMPLETED,
-      boundListener
-    );
+    for (const event of promptEvents) {
+      eventTarget.removeEventListener(event, this.annotationModifiedListener);
+    }
+    this.viewport = undefined;
   }
 
-  /**
-   * Does the actual load, separated from the public method to allow starting
-   * the AI to load and then waiting for it once other things are also ready.
-   * This is done internally so that only a single load/setup is created, allowing
-   * for the load to be started and only waited for when other things are ready.
-   */
+  // A history entry may outlive both the controller and its original pane.
+  private promptRestorer(viewport: Types.IViewport) {
+    const origin = new WeakRef(viewport);
+    const controller = new WeakRef(this);
+    return (enter: Prompt[], leave: Prompt[]) => {
+      const pane = origin.deref();
+      if (pane) controller.deref()?.changePrompts(pane, enter, leave);
+    };
+  }
+
+  /** Put markers in a pane and take others away, without asking for a mask. */
+  private changePrompts(
+    viewport: Types.IViewport,
+    enter: Prompt[],
+    leave: Prompt[]
+  ) {
+    const placed = [...leave, ...enter].flatMap(
+      ({ annotationUID }) => annotationState.getAnnotation(annotationUID) ?? []
+    );
+    this.removePrompts([...new Set(placed)].filter(isMarker));
+    this.restoring = true;
+    try {
+      if (!viewport.isDestroyed) {
+        for (const record of enter.filter(isMarker))
+          annotationState.addAnnotation(record, { viewport });
+        viewport.render();
+      }
+    } finally {
+      this.restoring = false;
+    }
+    if (viewport === this.viewport)
+      this.seen = promptKey(this.getPromptAnnotations(viewport));
+  }
+
   protected async load() {
-    const { sessions } = this;
+    // A new attempt does not go on with the sessions of a failed one.
+    const sessions = (this.sessions = []);
+    let loaded = true;
     this.canvas.style.cursor = 'wait';
 
     let loader;
@@ -905,14 +891,27 @@ export default class ONNXSegmentationController {
           sessions[i]
         ).catch((e) => {
           this.log(Loggers.Log, "Couldn't load models", e);
+          loaded = false;
+          this.loadingAI = undefined;
+          // An encoder is of no use without its decoder.
+          sessions[0].encoder = null;
+          triggerEvent(eventTarget, aiEvents.MODEL_LOADING_ERROR, {
+            modelConfig: this.config.model,
+            error: e,
+          });
         });
+        // An image that is asked for meanwhile waits for the model.
+        sessions[i].loader = loader;
         await loader;
       } else {
         // Only the encoder is needed otherwise
         sessions[i].encoder = sessions[0].encoder;
+        sessions[i].loader = loader;
       }
-      sessions[i].loader = loader;
     }
+    // A viewport that was connected after a failed attempt.
+    if (loaded) this.tryLoad();
+    return loaded;
   }
 
   /**
@@ -922,13 +921,15 @@ export default class ONNXSegmentationController {
   public clear(viewport) {
     this.points = [];
     this.labels = [];
-    this.getPromptAnnotations(viewport).forEach((annotation) =>
-      annotationState.removeAnnotation(annotation.annotationUID)
-    );
-
-    if (this.tool) {
-      this.tool.rejectPreview(this.viewport.element);
-    }
+    // The user can have scrolled away from the markers of the open mask.
+    const records = new Set([
+      ...this.placedPrompts(viewport).filter(isMarker),
+      ...this.getPromptAnnotations(viewport),
+    ]);
+    if (!records.size) return;
+    this.removePrompts([...records]);
+    LabelmapBaseTool.promptChanged(viewport);
+    this.retry();
   }
 
   /**
@@ -952,8 +953,8 @@ export default class ONNXSegmentationController {
     length = 1000_000
   ) {
     const { viewport, imageEncodings } = this;
-    if (offset >= length) {
-      // We are done.
+    if (!viewport || offset >= length) {
+      // We are done, or the pane has closed.
       return;
     }
     const index = (offset + current) % length;
@@ -982,9 +983,12 @@ export default class ONNXSegmentationController {
 
     this.log(Loggers.Log, 'Caching', index, imageId);
     const sampleImageId = viewport.getImageIds()[0];
-    this.handleImage({ imageId, sampleImageId }, this.sessions[1]).then(() => {
-      this.cacheImageEncodings(current, offset + 1, length);
-    });
+    this.handleImage({ imageId, sampleImageId }, this.sessions[1]).then(
+      (encoded) => {
+        if (encoded === false) return;
+        this.cacheImageEncodings(current, offset + 1, length);
+      }
+    );
   }
 
   /**
@@ -995,12 +999,25 @@ export default class ONNXSegmentationController {
    *
    * At the end of the handle, tries calling the tryLoad method to see if there
    * are other high priority tasks to complete.
+   *
+   * After a failure the session no longer has the image. A new connection or
+   * another visit to the image tries it once more, a draw does not.
+   *
+   * @returns false when the image failed.
    */
   protected async handleImage({ imageId, sampleImageId }, imageSession) {
     if (imageId === imageSession.imageId || this.isGpuInUse || !this.enabled) {
       return;
     }
-    const { viewport, desiredImage } = this;
+    const { viewport, desiredImage, viewportGeneration } = this;
+    const { failure } = imageSession;
+    if (
+      failure?.imageId === imageId &&
+      failure.viewportGeneration === viewportGeneration
+    ) {
+      return;
+    }
+    imageSession.failure = undefined;
     this.isGpuInUse = true;
     imageSession.imageId = imageId;
     imageSession.sampleImageId = sampleImageId;
@@ -1063,6 +1080,10 @@ export default class ONNXSegmentationController {
           canvas.style.cursor = 'default';
         }
       } else {
+        // The model says how it takes the image, so it has to be there first.
+        await imageSession.loader;
+        const session = await imageSession.encoder;
+        if (!session) throw new Error('The model is not loaded');
         const t = await ort.Tensor.fromImage(this.imageImageData, {
           resizedWidth: this.modelWidth,
           resizedHeight: this.modelHeight,
@@ -1072,12 +1093,6 @@ export default class ONNXSegmentationController {
           (feedType === 'pixelValues' && { pixel_values: t }) || {
             input_image: t,
           };
-        await imageSession.loader;
-        const session = await imageSession.encoder;
-        if (!session) {
-          this.log(Loggers.Log, '****** No session');
-          return;
-        }
         const start = performance.now();
         imageSession.imageEmbeddings = session.run(feed);
         const data = await imageSession.imageEmbeddings;
@@ -1092,11 +1107,21 @@ export default class ONNXSegmentationController {
           canvas.style.cursor = 'default';
         }
       }
+    } catch (error) {
+      // No other image starts before this one ends, so the session is its own.
+      imageSession.imageId = undefined;
+      imageSession.failure = { imageId, viewportGeneration };
+      this.log(Loggers.Encoder, 'Unable to encode', imageId, error);
+      // A pane that closes takes its drawing along, and that is no error.
+      if (!viewport.isDestroyed)
+        cs3dLogger.error('Unable to encode', imageId, error);
     } finally {
       this.isGpuInUse = false;
     }
 
+    const encoded = !imageSession.failure;
     this.tryLoad();
+    return encoded;
   }
 
   /**
@@ -1104,23 +1129,40 @@ export default class ONNXSegmentationController {
    * checks for whether hte GPU is in use, whether the decode has otherwise completed,
    * and a general try/catch around the decode.
    */
-  protected async runDecode() {
-    const { canvas } = this;
+  protected async runDecode(request?: MaskRequest, prompts?: Prompt[]) {
     if (
       this.isGpuInUse ||
       !this.currentImage?.imageEmbeddings ||
-      // No segmentation to preview into: keep the encode, skip the decode.
       !this.getActiveSegmentation()
-    ) {
+    )
       return;
-    }
+    const input = request ?? this.tool?.prepareMask(this.viewport);
+    if (!input?.needsMask) return;
+    const generation = this.viewportGeneration;
     this.isGpuInUse = true;
+    this.inFlight = prompts && promptKey(prompts);
     try {
       this.canvas.style.cursor = 'wait';
-      await this.decode(this.points, this.labels);
+      await this.decode(
+        this.points,
+        this.labels,
+        this.currentImage,
+        input,
+        prompts
+      );
     } finally {
-      canvas.style.cursor = 'default';
+      this.canvas.style.cursor = 'default';
       this.isGpuInUse = false;
+      this.inFlight = undefined;
+      if (
+        this.viewport &&
+        this.enabled &&
+        (generation !== this.viewportGeneration ||
+          (this.annotationsNeedUpdating && !this._autoSegmentMode) ||
+          this.desiredImage.imageId !== this.currentImage?.imageId)
+      ) {
+        this.tryLoad();
+      }
     }
   }
 
@@ -1135,6 +1177,7 @@ export default class ONNXSegmentationController {
    */
   public tryLoad(options = { resetImage: false }) {
     const { viewport, desiredImage } = this;
+    if (!viewport || !this.enabled || !this.sessions.length) return;
     if (!desiredImage.imageId || options.resetImage) {
       desiredImage.imageId =
         viewport.getCurrentImageId() || viewport.getViewReferenceId();
@@ -1201,46 +1244,86 @@ export default class ONNXSegmentationController {
    * it will run the update again once the tryLoad is done at the end of the task.
    */
   updateAnnotations(useSession = this.currentImage) {
+    const { viewport } = this;
     if (
-      this.isGpuInUse ||
+      viewport?.isDestroyed ||
       !this.annotationsNeedUpdating ||
-      !this.currentImage
+      !viewport ||
+      !this.tool ||
+      this._autoSegmentMode
+    )
+      return;
+    const promptAnnotations = this.getPromptAnnotations(viewport);
+    // Only taking markers away asks for an empty mask. Scrolling away from them
+    // does not, and neither does a mask that has none in this pane.
+    if (
+      !promptAnnotations.length &&
+      (!LabelmapBaseTool.askedIn(viewport).length ||
+        this.placedPrompts(viewport).length)
     ) {
+      this.annotationsNeedUpdating = false;
       return;
     }
-    const promptAnnotations = this.getPromptAnnotations();
+    const key = promptKey(promptAnnotations);
+    const carry = this.carried.get(viewport);
+    const request = this.tool.prepareMask(
+      viewport,
+      {
+        key,
+        carry: carry?.key === key ? carry : undefined,
+        annotations: promptAnnotations,
+        restore: this.promptRestorer(viewport),
+      },
+      this.retry
+    );
+    if (request && carry) this.carried.delete(viewport);
+    if (!request?.needsMask) {
+      this.annotationsNeedUpdating = false;
+      return;
+    }
+    const shown =
+      viewport.getCurrentImageId?.() || viewport.getViewReferenceId?.();
+    if (
+      shown !== this.desiredImage.imageId ||
+      this.isGpuInUse ||
+      !useSession?.canvasPosition ||
+      !useSession.imageEmbeddings ||
+      useSession.imageId !== this.desiredImage.imageId
+    ) {
+      this.annotationsNeedUpdating = this.inFlight !== key;
+      return;
+    }
     this.annotationsNeedUpdating = false;
     this.points = [];
     this.labels = [];
     this.worldPoints = [];
 
-    if (!promptAnnotations?.length || !useSession?.canvasPosition) {
-      return;
-    }
     for (const annotation of promptAnnotations) {
-      const handle = annotation.data.handles.points[0];
-      const point = this.mapAnnotationPoint(handle, useSession.canvasPosition);
-      this.points.push(...point);
+      const { points } = annotation.data.handles;
+      const mapped = points.map((point) =>
+        this.mapAnnotationPoint(point, useSession.canvasPosition)
+      );
       if (
         annotation.metadata.toolName === ONNXSegmentationController.BoxPrompt
       ) {
-        // 2 and 3 are the codes for the handles on a box prompt
+        // 2 and 3 are the codes for the top left and the bottom right corner
+        // of a box. Order them in the image, where the axes are the same in
+        // every plane, since the drag can start at any corner.
+        const xs = mapped.map(([x]) => x);
+        const ys = mapped.map(([, y]) => y);
+        this.points.push(Math.min(...xs), Math.min(...ys));
+        this.points.push(Math.max(...xs), Math.max(...ys));
         this.labels.push(2, 3);
-        this.points.push(
-          ...this.mapAnnotationPoint(
-            annotation.data.handles.points[3],
-            useSession.canvasPosition
-          )
-        );
       } else {
         const label = annotation.metadata.toolName === this.excludeTool ? 0 : 1;
+        this.points.push(...mapped[0]);
         if (label) {
-          this.worldPoints.push(handle);
+          this.worldPoints.push(points[0]);
         }
         this.labels.push(label);
       }
     }
-    this.runDecode();
+    this.runDecode(request, promptAnnotations);
   }
 
   /**
@@ -1328,92 +1411,28 @@ export default class ONNXSegmentationController {
    * segmentation data is visible.  Replaces existing segmentation on that
    * image.
    */
-  createLabelmap(mask, canvasPosition, _points, _labels) {
-    const { canvas, viewport } = this;
-    const preview = this.tool.addPreview(viewport.element);
-    if (!preview) {
-      return;
-    }
-    const {
-      previewSegmentIndex,
-      memo,
-      segmentationId,
-      segmentIndex,
-      segmentationVoxelManager,
-    } = preview;
-    const previewVoxelManager = memo?.voxelManager;
-    const { dimensions } = previewVoxelManager;
-    const { data } = mask;
-
-    const { origin, rightVector, downVector } = canvasPosition;
-
-    const worldPointJ = vec3.create();
-    const worldPoint = vec3.create();
-    const imageData = viewport.getDefaultImageData();
-
-    // Assumes that the load to canvas size is bigger than the destination
-    // size - if that isn't true, then this should super-sample the data
-    for (let j = 0; j < canvas.height; j++) {
-      vec3.scaleAndAdd(worldPointJ, origin, downVector, j);
-      for (let i = 0; i < canvas.width; i++) {
-        vec3.scaleAndAdd(worldPoint, worldPointJ, rightVector, i);
-        const ijkPoint = imageData.worldToIndex(worldPoint).map(Math.round);
-        if (
-          ijkPoint.findIndex((v, index) => v < 0 || v >= dimensions[index]) !==
-          -1
-        ) {
-          continue;
-        }
-        // 4 values - RGBA - per pixel
-        const maskIndex = 4 * (i + j * this.maxWidth);
-        const v = data[maskIndex];
-
-        const segmentValue = segmentationVoxelManager.getAtIJKPoint(ijkPoint);
-
-        if (segmentValue !== 0 && segmentValue !== 255) {
-          continue;
-        }
-
-        if (v > this.pCutoff) {
-          previewVoxelManager.setAtIJKPoint(ijkPoint, previewSegmentIndex);
-        } else {
-          previewVoxelManager.setAtIJKPoint(ijkPoint, null);
-        }
-      }
-    }
-
-    if (this._autoSegmentMode) {
-      this.tool.doneEditMemo();
-    }
-    this.tool._previewData.isDrag = true;
-
-    const voxelManager =
-      previewVoxelManager.sourceVoxelManager || previewVoxelManager;
-
-    if (this.islandFillOptions) {
-      const islandRemoval = new IslandRemoval(this.islandFillOptions);
-      if (
-        islandRemoval.initialize(viewport, voxelManager, {
-          previewSegmentIndex,
-          segmentIndex,
-          points: this.worldPoints.map((point) =>
-            imageData.worldToIndex(point).map(Math.round)
-          ),
-        })
-      ) {
-        islandRemoval.floodFillSegmentIsland();
-        islandRemoval.removeExternalIslands();
-        islandRemoval.removeInternalIslands();
-      }
-    }
-
-    triggerSegmentationDataModified(segmentationId);
+  createLabelmap(mask: ImageData, canvasPosition, request: MaskRequest) {
+    const indices = predictedVoxels(
+      this.viewport,
+      mask,
+      canvasPosition,
+      request.dimensions,
+      request.worldToIndex,
+      this.pCutoff,
+      this.worldPoints,
+      this.islandFillOptions
+    );
+    return request.publish(indices);
   }
 
-  /**
-   * Runs the GPU decoder operation itself.
-   */
-  async decode(points, labels, useSession = this.currentImage) {
+  async decode(
+    points,
+    labels,
+    useSession = this.currentImage,
+    request?: MaskRequest,
+    prompts?: Prompt[]
+  ) {
+    const key = prompts && promptKey(prompts);
     const {
       canvas,
       canvasMask,
@@ -1430,7 +1449,11 @@ export default class ONNXSegmentationController {
     canvasMask.width = imageImageData.width;
     canvasMask.height = imageImageData.height;
 
-    if (!useSession || useSession.imageId !== desiredImage.imageId) {
+    if (
+      !request ||
+      !useSession ||
+      useSession.imageId !== desiredImage.imageId
+    ) {
       this.log(
         Loggers.Log,
         '***** Image not current, need to wait for current image'
@@ -1442,47 +1465,83 @@ export default class ONNXSegmentationController {
     ctx.putImageData(imageImageData, 0, 0);
 
     if (points.length) {
-      // need to wait for encoder to be ready
-      if (!useSession.imageEmbeddings) {
-        await useSession.encoder;
-      }
+      const imageId = useSession.imageId;
+      const current = () =>
+        this.enabled &&
+        viewport === this.viewport &&
+        viewportGeneration === this.viewportGeneration &&
+        imageId === desiredImage.imageId &&
+        imageId === useSession.imageId &&
+        request.isShown() &&
+        // The user can work on another mask by now, so read these markers only.
+        (!key || promptKey(prompts) === key);
+      let decoded = false;
+      const calculate = () =>
+        this.tool.runPreview(
+          viewport,
+          async (signal) => {
+            // Escape takes the markers back along with the calculation.
+            signal.addEventListener('abort', () => request.cancel());
+            // Wait for the encoder and decoder without holding a pixel writer.
+            if (!useSession.imageEmbeddings) {
+              await useSession.encoder;
+            }
 
-      // wait for encoder to deliver embeddings
-      const emb = await useSession.imageEmbeddings;
+            // wait for encoder to deliver embeddings
+            const emb = await useSession.imageEmbeddings;
 
-      // the decoder
-      const session = useSession.decoder;
+            // the decoder
+            const session = useSession.decoder;
 
-      const feed = feedForSam(emb, points, labels);
-      const res = await session.run(feed);
-      // initViewport may have switched viewports while the decoder ran, also
-      // away and back to the same viewport.
-      if (
-        viewport !== this.viewport ||
-        viewportGeneration !== this.viewportGeneration
-      ) {
-        return;
-      }
+            const feed = feedForSam(emb, points, labels);
+            const kept = request.kept() as Answer;
+            if (
+              kept?.decoder === session &&
+              kept.generation === viewportGeneration &&
+              sameInput(kept.input, feed)
+            )
+              return kept.result;
+            const input = feedForSam(emb, points, labels);
+            const result = await session.run(feed);
+            request.keep({
+              decoder: session,
+              input,
+              result,
+              generation: viewportGeneration,
+            } satisfies Answer);
+            return result;
+          },
+          (res) => {
+            if (!current()) return;
+            for (let i = 0; i < points.length; i += 2) {
+              const label = labels[i / 2];
+              ctx.fillStyle = label ? 'blue' : 'pink';
 
-      for (let i = 0; i < points.length; i += 2) {
-        const label = labels[i / 2];
-        ctx.fillStyle = label ? 'blue' : 'pink';
-
-        ctx.fillRect(
-          points[i] - boxRadius,
-          points[i + 1] - boxRadius,
-          2 * boxRadius,
-          2 * boxRadius
+              ctx.fillRect(
+                points[i] - boxRadius,
+                points[i + 1] - boxRadius,
+                2 * boxRadius,
+                2 * boxRadius
+              );
+            }
+            const mask = res.masks;
+            this.maskImageData = mask.toImageData();
+            decoded = this.createLabelmap(
+              this.maskImageData,
+              useSession.canvasPosition,
+              request
+            );
+          },
+          key ? request.target : undefined
         );
-      }
-      const mask = res.masks;
-      this.maskImageData = mask.toImageData();
-      this.createLabelmap(
-        this.maskImageData,
-        useSession.canvasPosition,
-        points,
-        labels
-      );
+      // An edit during the calculation refuses the result before it arrives.
+      let arrived: boolean;
+      do {
+        arrived = await calculate();
+        if (!arrived && key && request.isShown() && !this.areMarkers(prompts))
+          request.keep(undefined);
+      } while (!arrived && key && current() && request.afterRefusal());
+      if (!decoded) return;
       ctx.globalAlpha = 0.3;
       const { data } = this.maskImageData;
       const counts = [];
@@ -1501,11 +1560,16 @@ export default class ONNXSegmentationController {
         }
       }
       const bitmap = await createImageBitmap(this.maskImageData);
+      if (!current()) {
+        bitmap.close();
+        return;
+      }
       ctx.drawImage(bitmap, 0, 0);
 
       const ctxMask = canvasMask.getContext('2d');
       ctxMask.globalAlpha = 0.9;
       ctxMask.drawImage(bitmap, 0, 0);
+      bitmap.close();
     }
   }
 
@@ -1552,7 +1616,12 @@ export default class ONNXSegmentationController {
         error,
       });
 
-      return await fetch(url).then((response) => response.arrayBuffer());
+      const response = await fetch(url);
+      // The page of a missing file is no model.
+      if (!response.ok) {
+        throw new Error(`${url}: HTTP status ${response.status}`);
+      }
+      return await response.arrayBuffer();
     }
   }
 

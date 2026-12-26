@@ -4,12 +4,8 @@ import { Events } from '../enums';
 const { beginVolume3DInteraction, endVolume3DInteraction } = utilities;
 
 /**
- * Arms legacy Volume3D interactive quality for the element, and restores full
+ * Arms Volume3D interactive quality for the element, and restores full
  * quality on mouseup / touchend / touchcancel.
- *
- * The double-click detection can send MOUSE_DOWN after the native mouseup of a
- * quick click, so the tools events MOUSE_UP and MOUSE_CLICK also end the
- * interaction.
  *
  * With Target FPS on (the default), the viewport steers the quality and
  * `sampleDistanceFactor` is ignored. With Target FPS off, `sampleDistanceFactor`
@@ -32,15 +28,17 @@ export default function armVolume3DInteraction(
     document.removeEventListener('touchcancel', cleanup);
     element.removeEventListener(Events.MOUSE_UP, cleanup);
     element.removeEventListener(Events.MOUSE_CLICK, cleanup);
-    if (endVolume3DInteraction(viewport)) {
+    if (endVolume3DInteraction(viewport) && !viewport.isDestroyed) {
       viewport.render();
     }
   };
 
+  // Double-click detection can deliver MOUSE_DOWN after native mouseup.
+  // The matching tool event still ends that interaction on this element.
+  element.addEventListener(Events.MOUSE_UP, cleanup, { once: true });
+  element.addEventListener(Events.MOUSE_CLICK, cleanup, { once: true });
   document.addEventListener('mouseup', cleanup, { once: true });
   document.addEventListener('touchend', cleanup, { once: true });
   document.addEventListener('touchcancel', cleanup, { once: true });
-  element.addEventListener(Events.MOUSE_UP, cleanup);
-  element.addEventListener(Events.MOUSE_CLICK, cleanup);
   return true;
 }

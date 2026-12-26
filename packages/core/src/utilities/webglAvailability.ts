@@ -310,7 +310,7 @@ function getWebGLWaitEndCount(): number {
 /**
  * True while new WebGL contexts and large GPU allocations wait.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 function isWebGLBlocked(): boolean {
   return getWebGLBlock() !== undefined;
@@ -320,7 +320,7 @@ function isWebGLBlocked(): boolean {
  * Resolves when WebGL is available: at once when no wait runs, else when the
  * wait ends. `WEBGL_AVAILABILITY_CHANGED` fires at the same time.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 function whenWebGLAvailable(): Promise<void> {
   if (!isWebGLBlocked()) {

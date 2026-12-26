@@ -5,7 +5,16 @@ import { rasToLps } from './helpers/convert';
 import Events from './enums/Events';
 import { NIFTI_LOADER_SCHEME } from './constants';
 import makeVolumeMetadata from './helpers/makeVolumeMetadata';
-import { getArrayConstructor } from './helpers/dataTypeCodeHelper';
+import {
+  NIFTI1_HEADER_SIZE,
+  NIFTI2_HEADER_SIZE,
+  readNiftiHeader,
+} from './helpers/readNiftiHeader';
+import type { ScaledArrayType } from './helpers/scaledArrayType';
+import {
+  describeArrayType,
+  getScaledArrayType,
+} from './helpers/scaledArrayType';
 import { getOptions } from './internal';
 
 const cs3dLogger = utilities.logger.niftiVolumeLoaderLog.getLogger(
@@ -13,8 +22,6 @@ const cs3dLogger = utilities.logger.niftiVolumeLoaderLog.getLogger(
 );
 
 export const urlsMap = new Map();
-const NIFTI1_HEADER_SIZE = 348;
-const NIFTI2_HEADER_SIZE = 540;
 const HEADER_CHECK_SIZE = Math.max(NIFTI1_HEADER_SIZE, NIFTI2_HEADER_SIZE);
 
 // Note: I spent several hours attempting to use the stream request in dicomImageLoader,
@@ -26,12 +33,9 @@ export async function fetchArrayBuffer({
   url,
   onProgress,
   controller,
-  onLoad,
   onHeader,
   loadFullVolume = false,
 }) {
-  const _url = new URL(url);
-  const isCompressed = _url.pathname.endsWith('.gz');
   let receivedData = new Uint8Array(0);
   let niftiHeader = null;
   const sliceInfo = null;
@@ -63,6 +67,10 @@ export async function fetchArrayBuffer({
     contentLength = response.headers.get('Content-Length');
 
     const reader = response.body.getReader();
+    const start = await readStart(reader);
+    // The URL does not tell: a blob URL has no file name, and a server may
+    // unpack a .gz file on the way.
+    const isCompressed = start[0] === 0x1f && start[1] === 0x8b;
 
     const decompressionStream = isCompressed
       ? new DecompressionStream('gzip')
@@ -71,16 +79,22 @@ export async function fetchArrayBuffer({
       ? decompressionStream.writable.getWriter()
       : null;
 
-    readStream(
+    const reading = readStream(
       reader,
+      start,
       decompressionWriter,
       isCompressed,
       receivedLength,
       processChunk,
       controller
-    ).catch(cs3dLogger.error);
+    );
 
     if (isCompressed) {
+      // A failed download ends the decompressed stream as well.
+      reading.catch((error) =>
+        decompressionWriter.abort(error).catch(() => {})
+      );
+
       const decompressedStream = decompressionStream.readable.getReader();
 
       // eslint-disable-next-line no-constant-condition
@@ -95,11 +109,16 @@ export async function fetchArrayBuffer({
           break;
         }
       }
+    } else {
+      await reading;
     }
 
-    if (onLoad && typeof onLoad === 'function') {
-      onLoad();
+    // A small file ends before it reaches the size of the longest header.
+    if (!loadFullVolume && !niftiHeader) {
+      niftiHeader = handleNiftiHeader(receivedData);
+      onHeader?.(niftiHeader);
     }
+
     return { data: receivedData, headerInfo: niftiHeader, sliceInfo };
   } catch (error) {
     // @ts-ignore
@@ -130,9 +149,8 @@ export async function fetchArrayBuffer({
       receivedData.length >= HEADER_CHECK_SIZE
     ) {
       niftiHeader = handleNiftiHeader(receivedData);
-      if (niftiHeader && niftiHeader.isValid) {
-        controller.abort(); // Abort the fetch request once the header is retrieved
-      }
+      // The header is all that is needed, also when it cannot be used.
+      controller.abort();
 
       // create imageIds and cache metadata
       onHeader?.(niftiHeader);
@@ -140,17 +158,38 @@ export async function fetchArrayBuffer({
   }
 }
 
+/** The first bytes of a file: two at least, unless the file is shorter. */
+async function readStart(reader): Promise<Uint8Array> {
+  let start = new Uint8Array(0);
+
+  while (start.length < 2) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    const longer = new Uint8Array(start.length + value.length);
+    longer.set(start);
+    longer.set(value, start.length);
+    start = longer;
+  }
+
+  return start;
+}
+
 async function readStream(
   reader,
+  start: Uint8Array,
   decompressionWriter,
   isCompressed,
   receivedLength,
   processChunk,
   controller
 ) {
+  let next = { done: false, value: start };
+
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = next;
     if (done) {
       if (isCompressed) {
         decompressionWriter.close();
@@ -169,11 +208,14 @@ async function readStream(
     if (controller.signal.aborted) {
       break;
     }
+
+    next = await reader.read();
   }
 }
 
 function handleNiftiHeader(data): {
   dimensions: number[];
+  numDimensionGroups: number;
   direction: mat3;
   isValid: boolean;
   message: string;
@@ -182,30 +224,29 @@ function handleNiftiHeader(data): {
   orientation: number[];
   spacing: number[];
   header: unknown;
-  arrayConstructor: unknown;
+  arrayType: ScaledArrayType;
 } {
-  if (data.length < HEADER_CHECK_SIZE) {
+  if (data.length < NIFTI1_HEADER_SIZE) {
     // @ts-ignore
     return { isValid: false, message: 'Not enough data to check header' };
   }
 
   try {
     const headerBuffer = data.slice(0, HEADER_CHECK_SIZE).buffer;
-    const header = NiftiReader.readHeader(headerBuffer);
-
-    // @ts-ignore
-    const version = header.sizeof_hdr === NIFTI2_HEADER_SIZE ? 2 : 1;
+    const header = readNiftiHeader(headerBuffer);
+    const version = NiftiReader.isNIFTI2(headerBuffer) ? 2 : 1;
     const { orientation, origin, spacing } = rasToLps(header);
+    // The loader scales the voxels, so the metadata describes the scaled ones.
+    const arrayType = getScaledArrayType(header);
     const { dimensions, direction } = makeVolumeMetadata(
       header,
       orientation,
-      1 // pixelRepresentation
+      describeArrayType(arrayType).pixelRepresentation
     );
-
-    const arrayConstructor = getArrayConstructor(header.datatypeCode);
 
     return {
       dimensions,
+      numDimensionGroups: header.dims[4],
       direction,
       isValid: true,
       message: `Valid Nifti-${version} header detected`,
@@ -214,12 +255,14 @@ function handleNiftiHeader(data): {
       orientation,
       spacing,
       header,
-      arrayConstructor,
+      arrayType,
     };
   } catch (error) {
-    cs3dLogger.error('Error reading Nifti header:', error);
     // @ts-ignore
-    return { isValid: false, message: 'Error reading Nifti header' };
+    return {
+      isValid: false,
+      message: `Error reading Nifti header: ${(error as Error).message}`,
+    };
   }
 }
 
@@ -231,25 +274,20 @@ async function fetchAndAllocateNiftiVolume(url) {
     triggerEvent(eventTarget, Events.NIFTI_VOLUME_PROGRESS, { data });
   };
 
-  const onLoad = () => {
-    const data = { volumeId: url };
-    triggerEvent(eventTarget, Events.NIFTI_VOLUME_LOADED, { data });
-  };
-
   const controller = new AbortController();
 
   urlsMap.set(niftiURL, { controller, loading: true });
 
-  const niftiHeader = (await new Promise((resolve) => {
+  const niftiHeader = (await new Promise((resolve, reject) => {
     fetchArrayBuffer({
       url: niftiURL,
       onProgress,
       controller,
-      onLoad,
       onHeader: resolve, // Pass the resolve function to handle image IDs
-    });
-  })) as {
+    }).catch(reject);
+  }).finally(() => urlsMap.delete(niftiURL))) as {
     dimensions: number[];
+    numDimensionGroups: number;
     direction: mat3;
     isValid: boolean;
     message: string;
@@ -258,11 +296,12 @@ async function fetchAndAllocateNiftiVolume(url) {
     orientation: number[];
     spacing: number[];
     header: unknown;
-    arrayConstructor: unknown;
+    arrayType: ScaledArrayType;
   };
 
   const {
     dimensions,
+    numDimensionGroups,
     direction,
     isValid,
     message,
@@ -270,20 +309,19 @@ async function fetchAndAllocateNiftiVolume(url) {
     version,
     header,
     spacing,
-    arrayConstructor,
+    arrayType,
   } = niftiHeader;
 
-  const numImages = dimensions[2];
-
   if (!isValid) {
-    cs3dLogger.error(message);
-    return;
+    throw new Error(`${message} (${niftiURL})`);
   }
 
+  const numSlices = dimensions[2];
+  const numImages = numSlices * numDimensionGroups;
   const imageIds = [];
   for (let i = 0; i < numImages; i++) {
     const imageId = `nifti:${niftiURL}?frame=${i}`;
-    const imageIdIndex = i;
+    const sliceIndex = i % numSlices;
     imageIds.push(imageId);
 
     const imageOrientationPatient = [
@@ -296,23 +334,14 @@ async function fetchAndAllocateNiftiVolume(url) {
     ];
 
     const precision = 6;
-    const imagePositionPatient = [
+    // The slices lie one after the other along the third axis of the file.
+    const imagePositionPatient = origin.map((value, axis) =>
       parseFloat(
-        (origin[0] + imageIdIndex * direction[6] * spacing[0]).toFixed(
+        (value + sliceIndex * direction[6 + axis] * spacing[2]).toFixed(
           precision
         )
-      ),
-      parseFloat(
-        (origin[1] + imageIdIndex * direction[7] * spacing[1]).toFixed(
-          precision
-        )
-      ),
-      parseFloat(
-        (origin[2] + imageIdIndex * direction[8] * spacing[2]).toFixed(
-          precision
-        )
-      ),
-    ];
+      )
+    );
     // Create metadata for the image
     const imagePlaneMetadata = {
       frameOfReferenceUID: '1.2.840.10008.1.4',
@@ -323,8 +352,8 @@ async function fetchAndAllocateNiftiVolume(url) {
       columnCosines: direction.slice(3, 6),
       imagePositionPatient,
       sliceThickness: spacing[2],
-      sliceLocation: origin[2] + i * spacing[2],
-      pixelSpacing: [spacing[0], spacing[1]],
+      sliceLocation: origin[2] + sliceIndex * spacing[2],
+      pixelSpacing: [spacing[1], spacing[0]],
       rowPixelSpacing: spacing[1],
       columnPixelSpacing: spacing[0],
     };
@@ -334,13 +363,7 @@ async function fetchAndAllocateNiftiVolume(url) {
       photometricInterpretation: 'MONOCHROME2',
       rows: dimensions[1],
       columns: dimensions[0],
-      // @ts-expect-error
-      bitsAllocated: arrayConstructor.BYTES_PER_ELEMENT * 8,
-      // @ts-expect-error
-      bitsStored: arrayConstructor.BYTES_PER_ELEMENT * 8,
-      // @ts-expect-error
-      highBit: arrayConstructor.BYTES_PER_ELEMENT * 8 - 1,
-      pixelRepresentation: 1,
+      ...describeArrayType(arrayType),
       planarConfiguration: 0,
       pixelAspectRatio: '1\\1',
       redPaletteColorLookupTableDescriptor: [],
@@ -377,6 +400,16 @@ async function fetchAndAllocateNiftiVolume(url) {
       metadata: generalSeriesMetadata,
     });
 
+    if (numDimensionGroups > 1) {
+      // The volumes of a file differ in time, or in another way that the header
+      // does not name. This number tells them apart for `splitImageIdsBy4DTags`,
+      // by which a dynamic volume makes its dimension groups.
+      utilities.genericMetadataProvider.add(imageId, {
+        type: 'TemporalPositionIdentifier',
+        metadata: Math.floor(i / numSlices) + 1,
+      });
+    }
+
     utilities.genericMetadataProvider.add(imageId, {
       type: 'niftiVersion',
       metadata: {
@@ -393,11 +426,24 @@ async function fetchAndAllocateNiftiVolume(url) {
     });
   }
 
-  urlsMap.delete(niftiURL);
-
   return imageIds;
 }
 
+/**
+ * Reads the header of a NIfTI file, and stores the metadata of its images.
+ *
+ * A file of four dimensions gives the images of all its volumes, in the order of
+ * the file: every slice of the first volume, then every slice of the second one.
+ * They are the images of a 4D series. The dynamic volume loader
+ * (`cornerstoneStreamingDynamicImageVolume:`) makes a dimension group of each
+ * volume, and `utilities.splitImageIdsBy4DTags` gives the images of each.
+ *
+ * @param options.url - the URL of the .nii or .nii.gz file
+ * @returns the image ids
+ * @throws when the request fails, and when the file cannot be shown: it is no
+ * NIfTI file, its voxels have an unsupported type, or it has more than four
+ * dimensions
+ */
 async function createNiftiImageIdsAndCacheMetadata({ url }) {
   const imageIds = await fetchAndAllocateNiftiVolume(url);
   return imageIds;

@@ -38,13 +38,13 @@ function createStackSegmentation(
     segmentationId,
     label: 'Segmentation',
     cachedStats: {},
+    activeSegmentIndex: 1,
     segments: {
       1: {
         segmentIndex: 1,
         label: 'Segment 1',
         locked: false,
         cachedStats: {},
-        active: true,
       },
     },
     representationData: {
@@ -69,7 +69,7 @@ function getPrimaryLayer() {
 async function convert() {
   await internalConvertStackToVolumeLabelmap({
     segmentationId,
-    options: { viewportId: 'viewport', volumeId: convertedVolumeId },
+    options: { volumeId: convertedVolumeId },
   });
 }
 

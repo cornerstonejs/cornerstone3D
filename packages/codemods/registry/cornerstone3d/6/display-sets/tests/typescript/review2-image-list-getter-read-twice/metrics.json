@@ -1,0 +1,44 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "17",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+      },
+      "count": 1
+    }
+  ]
+}

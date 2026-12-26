@@ -1,7 +1,7 @@
 import getEllipseWorldCoordinates from '../src/utilities/getEllipseWorldCoordinates';
 
 describe('getEllipseWorldCoordinates', () => {
-  it('uses the resolved camera for a Planar GenericViewport', () => {
+  it('uses the resolved camera for a PlanarViewport', () => {
     const viewport = {
       getResolvedView: () => ({
         toICamera: () => ({
@@ -13,7 +13,7 @@ describe('getEllipseWorldCoordinates', () => {
       }),
       getViewReference: () => ({}),
       setDisplaySets: jest.fn(),
-      setDisplaySetPresentation: jest.fn(),
+      setDisplaySetAppearance: jest.fn(),
       setViewState: jest.fn(),
     };
 

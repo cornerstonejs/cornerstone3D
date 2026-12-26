@@ -1,0 +1,149 @@
+// Follows the page "React, Vue, Angular, etc." of the docs with the built packages.
+// Run AFTER building them.
+//
+// 1. With default resolution webpack and Rspack find the DICOM worker and
+//    every binary. The other packages also build without extra settings.
+// 2. Each file listed for wasmBasePath is needed to start all the decoders.
+
+import assert from 'node:assert/strict';
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
+import { findPackageJSON } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { rspack } from '@rspack/core';
+import webpack from 'webpack';
+
+const page = 'packages/docs/docs/getting-started/vue-angular-react-vite.md';
+const text = readFileSync(page, 'utf8');
+const bundlers = { webpack, rspack };
+const loader = ['dicomImageLoader'];
+const others = readdirSync('packages').filter(
+  (name) => !['codemods', 'docs', ...loader].includes(name)
+);
+
+async function withFolder(use) {
+  const path = mkdtempSync(join(tmpdir(), 'cs3d-bundler-'));
+  try {
+    return await use(path);
+  } finally {
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+const build = (name, packages) =>
+  withFolder(async (path) => {
+    const stats = await new Promise((done, fail) =>
+      bundlers[name](
+        {
+          mode: 'production',
+          devtool: false,
+          performance: false,
+          optimization: { minimize: false },
+          entry: packages.map((folder) =>
+            resolve('packages', folder, 'dist/esm/index.js')
+          ),
+          output: { path },
+        },
+        (error, result) => (error ? fail(error) : done(result))
+      )
+    );
+    const { errors, warnings } = stats.toJson({ errors: true, warnings: true });
+    return {
+      problems: [...errors, ...warnings].map(({ message }) => message),
+      files: readdirSync(path),
+    };
+  });
+
+/** The rows of the table: the name of a file and the package that ships it. */
+const table = [
+  ...text.matchAll(/^\| `([^`]+\.wasm)` +\| `(@cornerstonejs\/[^`]+)`/gm),
+].map(([, file, name]) => ({ file, name }));
+
+/** The decoders of the loader that do not start with only these files. */
+const decodersThatFail = (rows) =>
+  withFolder(async (wasmBasePath) => {
+    const loaderJson = pathToFileURL(
+      resolve('packages/dicomImageLoader/package.json')
+    );
+    for (const { file, name } of rows)
+      copyFileSync(
+        join(dirname(findPackageJSON(name, loaderJson)), 'dist', file),
+        join(wasmBasePath, file)
+      );
+
+    // Some decoders read a file in Node, others only know fetch.
+    const { fetch } = globalThis;
+    globalThis.fetch = async (path) =>
+      new Response(readFileSync(path), {
+        headers: { 'content-type': 'application/wasm' },
+      });
+    // A decoder without its file writes to the console.
+    const { log, warn, error } = console;
+    Object.assign(console, { log() {}, warn() {}, error() {} });
+
+    const folder = resolve(
+      'packages/dicomImageLoader/dist/esm/shared/decoders'
+    );
+    const failed = [];
+    try {
+      for (const file of readdirSync(folder)) {
+        if (!file.endsWith('.js')) continue;
+        // The query gives a new copy, as a decoder starts only once.
+        const url = pathToFileURL(join(folder, file)) + '?' + wasmBasePath;
+        const { initialize } = await import(url);
+        await initialize?.({ wasmBasePath }).catch(() => failed.push(file));
+      }
+    } finally {
+      globalThis.fetch = fetch;
+      Object.assign(console, { log, warn, error });
+    }
+    return failed;
+  });
+
+const checks = {
+  async 'image loader with default resolution'(name) {
+    const { problems, files } = await build(name, loader);
+    assert.deepEqual(problems, []);
+    const count = (end) => files.filter((file) => file.endsWith(end)).length;
+    assert.equal(count('.wasm'), table.length, 'a binary for each table row');
+    assert(count('.js') > 1, 'the decode worker is a file of its own');
+  },
+  async 'the other packages without a setup'(name) {
+    assert.deepEqual((await build(name, others)).problems, []);
+  },
+};
+
+assert.deepEqual(
+  await decodersThatFail(table),
+  [],
+  'With the files of the table these decoders do not start'
+);
+for (const row of table) {
+  const failed = await decodersThatFail(table.filter((other) => other !== row));
+  assert(failed.length, `Every decoder starts without ${row.file}`);
+}
+
+const results = await Promise.allSettled(
+  Object.keys(bundlers).flatMap((name) =>
+    Object.entries(checks).map(async ([title, check]) => {
+      try {
+        await check(name);
+      } catch (error) {
+        throw new Error(`${name}, ${title}: ${error.message}`);
+      }
+    })
+  )
+);
+const failures = results.filter(({ status }) => status === 'rejected');
+for (const { reason } of failures) console.error(reason.message);
+if (failures.length) process.exit(1);
+console.log(
+  `The webpack and Rspack setup of the docs passes ${results.length} checks, and the ${table.length} files of its table start all decoders.`
+);

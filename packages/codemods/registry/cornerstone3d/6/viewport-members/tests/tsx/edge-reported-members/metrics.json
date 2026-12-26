@@ -1,0 +1,100 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "10",
+        "rule": "setProperties"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "11",
+        "rule": "resetCamera. In 6.0 it is resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "12",
+        "rule": "setCamera"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "13",
+        "rule": "setCamera"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "14",
+        "rule": "isDisabled"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "16",
+        "rule": "getCamera"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "16",
+        "rule": "getProperties"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "16",
+        "rule": "scaling"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "20",
+        "rule": "setProperties"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "24",
+        "rule": "viewportSupportsStackCompatibility"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "8",
+        "rule": "setProperties"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "9",
+        "rule": "setProperties"
+      },
+      "count": 1
+    }
+  ]
+}

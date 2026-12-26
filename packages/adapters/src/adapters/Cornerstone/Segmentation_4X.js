@@ -508,7 +508,7 @@ export function _createSegFromImages(
  * @param  {string[]} referencedImageIds - An array for referenced image imageIds.
  * @param  {ArrayBuffer} arrayBuffer - The SEG arrayBuffer.
  * @param  {*} metadataProvider.
- * @param  {obj} options - Options object.
+ * @param  {Object} options - Options object.
  *
  * @return {[]ArrayBuffer}a list of array buffer for each labelMap
  * @return {Object} an object from which the segment metadata can be derived
@@ -1022,13 +1022,18 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  *      cannot identify the frame. Other top-level item counts give no item.
  *
  * @param  {Object}      multiframe        dicom metadata
- * @param  {Int}         frameSegment      frame dicom index
+ * @param  {number}      frameSegment      frame dicom index
  * @param  {String[]}    imageIds          A list of imageIds.
  * @param  {Object}      metadataProvider  The metadata provider, for the geometry match
- * @param  {Float}       tolerance         The tolerance parameter
+ * @param  {number}      tolerance         The tolerance parameter
  * @param  {Object}      sopUIDImageIdIndexMap  A map of SOPInstanceUID to the
  *                                         list of imageIds of that instance
  *                                         (see buildSopUIDImageIdIndexMap)
+ * @param  {Object}      [options]
+ * @param  {Boolean}     [options.useUnidentifiedFrame=true]  When false, a
+ *                                         reference that does not identify one
+ *                                         source frame gives undefined if no
+ *                                         rule finds the frame.
  *
  * @returns {String}     Returns the imageId
  */
@@ -1038,7 +1043,8 @@ export function findReferenceSourceImageId(
   imageIds,
   metadataProvider,
   tolerance,
-  sopUIDImageIdIndexMap
+  sopUIDImageIdIndexMap,
+  { useUnidentifiedFrame = true } = {}
 ) {
   let imageId = undefined;
 
@@ -1128,7 +1134,7 @@ export function findReferenceSourceImageId(
     }
   }
 
-  if (imageId === undefined && unidentifiedItem) {
+  if (imageId === undefined && unidentifiedItem && useUnidentifiedFrame) {
     warnOnce(
       multiframe,
       'SEG frames reference a multi-frame source with no ReferencedFrameNumber, or with ' +
@@ -1554,7 +1560,7 @@ export function insertPixelDataPlanar(
   // Below, we chunk the processing of the frames to avoid blocking the main thread
   // if the segmentation is large. We also use a promise to allow the caller to
   // wait for the processing to finish.
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     function processInChunks() {
       // process one chunk
       for (let end = Math.min(i + chunkSize, groupsLen); i < end; ++i) {
@@ -1678,7 +1684,14 @@ export function insertPixelDataPlanar(
 
       // schedule next chunk
       if (i < groupsLen) {
-        setTimeout(processInChunks, 0);
+        setTimeout(() => {
+          // Nobody else sees an error that is thrown in a timer.
+          try {
+            processInChunks();
+          } catch (error) {
+            reject(error);
+          }
+        }, 0);
       } else {
         // resolve the Promise when all chunks have been processed
         resolve(overlapping);
@@ -1848,7 +1861,7 @@ function isMultiframeImage(imageMetadata) {
  * @param  {Object}    PerFrameFunctionalGroup        Sequence describing segmentation reference attributes per frame.
  * @param  {String[]}  imageIds                       A list of imageIds.
  * @param  {Object}    sopUIDImageIdIndexMap          A map of SOPInstanceUIDs to imageIds.
- * @param  {Float}     tolerance                      The tolerance parameter
+ * @param  {number}    tolerance                      The tolerance parameter
  *
  * @return {String}                                   The corresponding imageId.
  */
@@ -1880,7 +1893,6 @@ export function getImageIdOfSourceImagebyGeometry(
     }
 
     if (
-      !sourceImageMetadata.ImagePositionPatient ||
       sourceImageMetadata.FrameOfReferenceUID !== FrameOfReferenceUID ||
       sourceImageMetadata.SeriesInstanceUID !== ReferencedSeriesInstanceUID
     ) {
@@ -1994,12 +2006,12 @@ const ORIENTATION_ALIGNMENTS = [
  * values are not truncated. A frame that is not aligned already is copied in
  * one pass.
  *
- * @param {Ndarray} pixelData2D - The SEG frame, with shape [Rows, Columns].
+ * @param {Object} pixelData2D - The SEG frame, with shape [Rows, Columns].
  * @param {Number[6]|String[6]} iop - The orientation of the SEG frame. DS
  *   strings are converted to numbers.
  * @param {Number[8][6]} orientations - The result of getValidOrientations.
  * @param {Number} tolerance - The tolerance of the IOP comparison.
- * @return {Ndarray|undefined} The aligned frame, with shape
+ * @return {Object|undefined} The aligned frame, with shape
  *   [source Rows, source Columns], or undefined when the frame is not in-plane.
  */
 export function alignPixelDataWithSourceData(
@@ -2188,17 +2200,25 @@ export function calculateCentroid(
       continue;
     }
 
-    const {
-      imagePositionPatient,
-      rowCosines,
-      columnCosines,
-      rowPixelSpacing,
-      columnPixelSpacing,
-    } = imagePlaneModule;
+    const { rowPixelSpacing, columnPixelSpacing } = imagePlaneModule;
+    // An image without a plane (an ultrasound image, a photograph): a provider
+    // can give null here. These are the values an image without a plane is
+    // shown with.
+    const imagePositionPatient = imagePlaneModule.imagePositionPatient ?? [
+      0, 0, 0,
+    ];
+    const rowCosines = imagePlaneModule.rowCosines ?? [1, 0, 0];
+    const columnCosines = imagePlaneModule.columnCosines ?? [0, 1, 0];
+
+    // The buffer indices address the source image grid (the SEG frame is
+    // aligned to it before insertion), so the row length is the source
+    // Columns. For a SEG whose frame is transposed by the alignment this
+    // differs from multiframe.Columns.
+    const rowLength = imagePlaneModule.columns || multiframe.Columns;
 
     for (const bufferIndex of bufferIndices) {
-      const y = Math.floor(bufferIndex / multiframe.Rows);
-      const x = bufferIndex % multiframe.Rows;
+      const y = Math.floor(bufferIndex / rowLength);
+      const x = bufferIndex % rowLength;
 
       // Image coordinates
       xAcc += x;

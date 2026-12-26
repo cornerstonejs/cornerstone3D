@@ -1,4 +1,4 @@
-import { test } from 'playwright-test-coverage';
+import { test, expect } from 'playwright-test-coverage';
 import type { Page, Locator } from '@playwright/test';
 import {
   checkForCanvasSnapshot,
@@ -8,7 +8,7 @@ import {
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
-  await visitExample(page, 'splineContourSegmentationTools', 2000);
+  await visitExample(page, 'splineContourSegmentationTools', { delay: 2000 });
 });
 
 test.describe('Spline Contour Segmentation Tools', async () => {
@@ -82,7 +82,7 @@ test.describe('Spline Contour Segmentation Tools', async () => {
     );
   });
 
-  test.skip('should apply the styles to the splines appropriately when splines are drawn with different styles', async ({
+  test('should style all three splines and restore solid outlines', async ({
     page,
   }) => {
     const canvas = await page.locator('canvas.cornerstone-canvas');
@@ -105,11 +105,22 @@ test.describe('Spline Contour Segmentation Tools', async () => {
       canvas,
       segmentIndex: 3,
     });
+    const paths = page.locator('svg path[stroke-width="1.7"]');
+    await expect(paths).toHaveCount(3);
+    for (const path of await paths.all()) {
+      await expect(path).toHaveAttribute('stroke-dasharray', '3,3');
+      await expect(path).toHaveAttribute('stroke', /, 0\.5\)$/);
+      await expect(path).toHaveAttribute('fill-opacity', '0');
+    }
     await checkForCanvasSnapshot(
       page,
       'canvas.cornerstone-canvas',
-      screenShotPaths.splineContourSegmentationTools.splinesOnSegmentTwo
+      screenShotPaths.splineContourSegmentationTools.dashedSplines
     );
+
+    await page.locator('#outlineDash').fill('0');
+    await expect(page.locator('svg path[stroke-dasharray]')).toHaveCount(0);
+    await expect(paths).toHaveCount(3);
   });
 });
 

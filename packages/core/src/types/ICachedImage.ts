@@ -16,7 +16,17 @@ interface ICachedImage {
    */
   imageLoadObject?: IImageLoadObject;
   loaded: boolean;
+  /**
+   * The id of a cached volume that contains this image. The cache never evicts
+   * an image that has one.
+   */
   sharedCacheKey?: string;
+  /**
+   * True while the cache holds the only copy of the voxels, as for a derived
+   * image, which no loader can bring back. The cache never evicts such an image.
+   * `cache.releaseImages` clears it.
+   */
+  pinned?: boolean;
   timeStamp: number;
   sizeInBytes: number;
 }

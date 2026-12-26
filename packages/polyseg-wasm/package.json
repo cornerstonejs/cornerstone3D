@@ -1,0 +1,62 @@
+{
+  "name": "@cornerstonejs/polyseg-wasm",
+  "version": "6.0.0-beta.40",
+  "description": "WebAssembly converters for planar contours, surfaces, ribbons and labelmaps",
+  "files": [
+    "dist",
+    "THIRD_PARTY_NOTICES.txt"
+  ],
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "default": "./dist/esm/index.js"
+    },
+    "./js": {
+      "types": "./dist/esm/generated/ICRPolySeg.d.ts",
+      "import": "./dist/esm/generated/ICRPolySeg.js",
+      "default": "./dist/esm/generated/ICRPolySeg.js"
+    },
+    "./wasm": {
+      "types": "./dist/esm/generated/ICRPolySeg.wasm.d.ts",
+      "default": "./dist/esm/generated/ICRPolySeg.wasm"
+    },
+    "./version": {
+      "types": "./dist/esm/version.d.ts",
+      "import": "./dist/esm/version.js",
+      "default": "./dist/esm/version.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "clean": "rimraf dist",
+    "build": "pnpm run build:esm",
+    "build:wasm": "sh scripts/build-wasm.sh && pnpm run build:esm",
+    "build:profile": "sh scripts/build-wasm.sh --profile",
+    "verify:wasm": "sh scripts/build-wasm.sh --verify",
+    "build:esm": "node ../../scripts/generate-version.js ./ && tsc --project tsconfig.json && node scripts/copy-wasm.mjs && tsc-alias -p ./tsconfig.json --resolve-full-paths && node ../../scripts/write-dist-esm-package-json.js ./",
+    "build:esm:watch": "sh -c 'node scripts/copy-wasm.mjs && node ../../scripts/write-dist-esm-package-json.js ./ || exit 1; tsc-alias -p ./tsconfig.json --resolve-full-paths --watch & alias_pid=$!; trap \"kill $alias_pid\" EXIT; tsc --project ./tsconfig.json --watch'",
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "pnpm run clean && pnpm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cornerstonejs/cornerstone3D.git",
+    "directory": "packages/polyseg-wasm"
+  },
+  "author": "@cornerstonejs",
+  "contributors": [
+    "Mo Alsad",
+    "Rodrigo Basilio"
+  ],
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/cornerstonejs/cornerstone3D/issues"
+  },
+  "homepage": "https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/polyseg-wasm"
+}

@@ -1,3 +1,4 @@
+import whenIdle from './whenIdle';
 import type {
   EdgeSearchOptions,
   RenderingLimitsProbeResult,
@@ -40,6 +41,83 @@ const log = coreLog.getLogger('utilities', 'renderingCapabilities');
  */
 export const RENDERING_CAPABILITIES_PROBE_VERSION = 5;
 
+const CANVAS_COPY_PROBE_SIZE = 2;
+const CANVAS_COPY_PROBE_COLOR = [64, 128, 192];
+const CANVAS_COPY_PROBE_TOLERANCE = 2;
+
+/**
+ * Measures whether `drawImage` copies what WebGL drew on a canvas into a 2D
+ * canvas: the WebGL canvas is cleared to a known colour and the copy must
+ * hold that colour. Some graphics stacks draw correctly and hand an empty
+ * picture to `drawImage`. A browser in which the check itself cannot run
+ * counts as able to copy, because that is the path every browser takes today.
+ */
+function canCopyWebGLCanvas(
+  canvas: HTMLCanvasElement,
+  gl: WebGL2RenderingContext
+): boolean {
+  try {
+    const [red, green, blue] = CANVAS_COPY_PROBE_COLOR;
+    const target = document.createElement('canvas');
+
+    canvas.width = CANVAS_COPY_PROBE_SIZE;
+    canvas.height = CANVAS_COPY_PROBE_SIZE;
+    target.width = CANVAS_COPY_PROBE_SIZE;
+    target.height = CANVAS_COPY_PROBE_SIZE;
+
+    const context = target.getContext('2d');
+
+    if (!context) {
+      return true;
+    }
+
+    gl.clearColor(red / 255, green / 255, blue / 255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    context.drawImage(canvas, 0, 0);
+
+    const pixel = context.getImageData(0, 0, 1, 1).data;
+
+    return (
+      pixel[3] === 255 &&
+      CANVAS_COPY_PROBE_COLOR.every(
+        (value, channel) =>
+          Math.abs(pixel[channel] - value) <= CANVAS_COPY_PROBE_TOLERANCE
+      )
+    );
+  } catch {
+    return true;
+  }
+}
+
+/** Releases a context of the probes. */
+function releaseContext(gl: WebGL2RenderingContext): void {
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
+/**
+ * Measures `webglCanvasCopy` (`canCopyWebGLCanvas`) on a WebGL2 context of
+ * its own, which it releases. A browser in which that context cannot be made
+ * counts as able to copy, as a check that cannot run does.
+ */
+function measureWebGLCanvasCopy(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+
+    if (!gl) {
+      return true;
+    }
+
+    const copies = canCopyWebGLCanvas(canvas, gl);
+
+    releaseContext(gl);
+
+    return copies;
+  } catch {
+    return true;
+  }
+}
+
 const STORAGE_KEY = 'cornerstone3D.renderingCapabilities';
 const PENDING_KEY_PREFIX = `${STORAGE_KEY}.pending.`;
 
@@ -70,6 +148,18 @@ let readMaxTextureEdge: () => unknown = () => undefined;
 
 export function setMaxTextureEdgeReader(reader: () => unknown): void {
   readMaxTextureEdge = reader;
+}
+
+/**
+ * Reads whether CPU rendering is chosen (`rendering.planar.renderBackend`
+ * is 'cpu'). The probes that only a WebGL draw needs then wait for their
+ * first read instead of running in the first idle periods. `init` sets the
+ * reader, because `init` imports this module.
+ */
+let readCpuRenderingChosen: () => boolean = () => false;
+
+export function setCpuRenderingChosenReader(reader: () => boolean): void {
+  readCpuRenderingChosen = reader;
 }
 
 /**
@@ -164,6 +254,8 @@ export interface RenderingCapabilities extends TextureFormatSupport {
    * path, and the profile is detected again when the wait ends.
    */
   webglBlocked?: boolean;
+  /** Can the engine copy the GL canvas into a 2D canvas without a readback? */
+  webglCanvasCopy: boolean;
 }
 
 /**
@@ -262,6 +354,7 @@ const RECOVERED_PENDING_KEPT = 20;
 export type RendererClass = 'none' | 'software' | 'mobile' | 'desktop';
 
 interface WebGLContextInfo {
+  max3DTextureSize?: number;
   webgl: boolean;
   maxTextureSize: number;
   renderer: string;
@@ -347,8 +440,12 @@ let pageId: string | undefined;
 /** The channel on which a page answers whether it still runs. */
 const PAGES_CHANNEL = 'cornerstone3D.pages';
 
-/** How long a start waits for an earlier page of its tab to answer. */
-const ALIVE_WAIT_MS = 300;
+/**
+ * Give an earlier page time to finish a synchronous texture upload before
+ * it handles the message. Only a young pending record for the same tab needs
+ * this check. Normal initialization and rendering continue during the wait.
+ */
+const ALIVE_WAIT_MS = 2000;
 
 /**
  * The id of this page load, created with the channel on which the page
@@ -480,6 +577,8 @@ function getWebGLContextInfo(): WebGLContextInfo {
     }
 
     info.webgl = true;
+    info.max3DTextureSize =
+      Number(gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)) || 0;
     noteWebGLContextCreated();
     info.maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
 
@@ -1211,6 +1310,7 @@ export function detectRenderingCapabilities({
       max3DTextureSize: record?.max3DTextureSize ?? 0,
       softwareRasterizer: SOFTWARE_RASTERIZER_PATTERN.test(renderer),
       webglBlocked: true,
+      webglCanvasCopy: false,
     };
   }
 
@@ -1222,6 +1322,7 @@ export function detectRenderingCapabilities({
       ...NO_GPU_FORMATS,
       max3DTextureSize: 0,
       softwareRasterizer: false,
+      webglCanvasCopy: false,
     };
   }
 
@@ -1241,7 +1342,22 @@ export function detectRenderingCapabilities({
     Boolean(record.edge.failed) &&
     !isEdgeFailureConfirmed(record);
 
-  if (!formats || retestFailedEdge) {
+  const needsProbe = !formats || retestFailedEdge;
+  let measured = !needsProbe;
+  const readFormats = (): TextureFormatSupport => {
+    if (measured) {
+      return formats;
+    }
+    // A detached profile must never update a different renderer's record. A
+    // wait for WebGL allows no probe: the next read after it measures.
+    if (
+      !record ||
+      record.renderer !== contextInfo.renderer ||
+      isWebGLBlocked()
+    ) {
+      return formats ?? NO_GPU_FORMATS;
+    }
+    measured = true;
     unconfirmedEdgeTested = true;
     const start = performance.now();
     const probed = probeRenderingLimits(
@@ -1266,9 +1382,17 @@ export function detectRenderingCapabilities({
         applyEdgeSearch(target, probed, searchStartEdge());
       });
       edgeRetest = false;
+    } else if (isWebGLBlocked()) {
+      // The browser refused the context of the probe, which started a wait.
+      measured = false;
+      return formats ?? NO_GPU_FORMATS;
     }
 
     formats = probed?.formats ?? formats ?? { ...NO_GPU_FORMATS };
+    return formats;
+  };
+  if (!useCache || retestFailedEdge) {
+    readFormats();
   }
 
   const handled: RecoveryResult = {
@@ -1291,10 +1415,48 @@ export function detectRenderingCapabilities({
     setTimeout(() => detectionListeners.forEach((listener) => listener()));
   }
 
+  let copies: boolean | undefined;
   return {
     ...contextInfo,
-    ...formats,
-    max3DTextureSize: record.max3DTextureSize ?? 0,
+    get norm16() {
+      return readFormats().norm16;
+    },
+    get norm16Linear() {
+      return readFormats().norm16Linear;
+    },
+    get unorm16() {
+      return readFormats().unorm16;
+    },
+    get unorm16Linear() {
+      return readFormats().unorm16Linear;
+    },
+    get float() {
+      return readFormats().float;
+    },
+    get floatLinear() {
+      return readFormats().floatLinear;
+    },
+    get halfFloat() {
+      return readFormats().halfFloat;
+    },
+    get halfFloatLinear() {
+      return readFormats().halfFloatLinear;
+    },
+    get webglCanvasCopy() {
+      return (copies ??= measureWebGLCanvasCopy());
+    },
+    get max3DTextureSize() {
+      if (!contextInfo.max3DTextureSize) {
+        readFormats();
+      }
+      return (
+        contextInfo.max3DTextureSize ||
+        (record?.renderer === contextInfo.renderer
+          ? record.max3DTextureSize
+          : 0) ||
+        0
+      );
+    },
     softwareRasterizer: SOFTWARE_RASTERIZER_PATTERN.test(contextInfo.renderer),
   };
 }
@@ -1314,7 +1476,17 @@ export function getRenderingCapabilities(): RenderingCapabilities {
   }
 
   if (!cachedCapabilities) {
-    cachedCapabilities = detectRenderingCapabilities();
+    const profile = detectRenderingCapabilities();
+    cachedCapabilities = profile;
+    if (profile.webgl && !profile.webglBlocked) {
+      // Each opens a WebGL context of its own, which CPU rendering does not
+      // need: with the CPU chosen, the first WebGL draw reads them.
+      const warmsUp = () =>
+        cachedCapabilities === profile && !readCpuRenderingChosen();
+
+      whenIdle(() => warmsUp() && profile.norm16);
+      whenIdle(() => warmsUp() && profile.webglCanvasCopy);
+    }
   }
 
   return cachedCapabilities;
@@ -1365,7 +1537,8 @@ export function getStoredRenderingCapabilities(): StoredRenderingCapabilities | 
  * must not change it.
  */
 export function peekStoredRenderingCapabilities(): Readonly<StoredRenderingCapabilities> | null {
-  getRenderingCapabilities();
+  // A consumer of the edge limits needs the texture probe now.
+  void getRenderingCapabilities().norm16;
 
   return record;
 }

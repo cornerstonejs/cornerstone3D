@@ -1,0 +1,87 @@
+# Advisory. Leave this workflow outside branch protection requirements.
+# Simulators, the emulator and real phones run on request in
+# mobile-devices.yml.
+name: Mobile rendering
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packages/core/**'
+      - 'packages/tools/**'
+      - 'packages/dicomImageLoader/**'
+      - 'tests/vitest-browser/**'
+      - 'scripts/ci/mobile/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/mobile*.yml'
+permissions:
+  contents: read
+concurrency:
+  group: mobile-render-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ env.TEST_SHA }}
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Test the smoke runner
+        run: node --test scripts/ci/mobile/*.test.mjs
+      - name: Bundle browser checks and the two verified public inputs
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ctenv"
+          "$RUNNER_TEMP/ctenv/bin/pip" install -q pydicom==3.0.2 numpy==2.2.6
+          "$RUNNER_TEMP/ctenv/bin/python" scripts/ci/mobile/ct/prepare.py "$RUNNER_TEMP/ct" mobile-dist
+          node scripts/ci/mobile/build.mjs
+          cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
+      - name: Check phone and tablet frames in Chromium
+        run: |
+          pnpm exec playwright install --with-deps chromium --only-shell
+          CS3D_TEST_DPR=2.625 pnpm run test:vitest:browser mobileLabelmap smoothEdges viewportDisplayExample
+          node scripts/ci/mobile/desktop.mjs mobile-dist captures/phone 2.625 2
+          node scripts/ci/mobile/desktop.mjs mobile-dist captures/tablet 2 4
+      - name: Compare captured frames with the source
+        if: always()
+        run: node scripts/ci/mobile/verify.mjs mobile-dist captures/*/*
+      - name: Include public CT attribution
+        if: always()
+        run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: mobile-desktop-${{ env.TEST_SHA }}
+          path: captures/
+          retention-days: 3
+
+  # publish.yml starts this workflow on the version commit that it pushes to
+  # beta. GitHub leaves the checks of such a run off the pull request, so this
+  # job reports the result there as a commit status.
+  report:
+    name: Report the result on the version commit
+    needs: [browser]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$STATE" \
+            -f context="$GITHUB_WORKFLOW" \
+            -f description='Run on the version commit of the release' \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

@@ -2,12 +2,39 @@ name: Run Unit Tests
 
 on:
   pull_request:
+  # A push to beta is tested here and not as part of its pull request into
+  # main, so that beta is tested once, and also while no such pull request is
+  # open.
+  push:
+    branches: [beta]
   workflow_dispatch:
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
+# A new push to a pull request stops the run of the push before it. On beta each
+# push is a release, so every run ends.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24.22.2'
+
+# The three suites run at the same time, each in parts of about equal time. How a
+# suite is split: scripts/ci/shards/split.cjs. To change the number of parts of a
+# suite, change its list and the number after the slash.
+jobs:
+  jest:
+    name: Jest (${{ matrix.part }}/2)
+    # The pull request from beta: the push has its own run.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6.0.3
@@ -18,11 +45,120 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6.4.0
         with:
-          node-version: '24.22.2'
+          node-version: ${{ env.NODE_VERSION }}
           cache: 'pnpm'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The compiled sources, which take Jest half of its time. They are keyed by
+      # content, so an old cache is never wrong, only smaller. It is saved once a
+      # week, because the repository has 10 GB for all caches.
+      - name: Name the week
+        id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Jest cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .jest-cache/every-project
+          key: jest-${{ runner.os }}-${{ matrix.part }}-${{ steps.week.outputs.week }}
+          restore-keys: |
+            jest-${{ runner.os }}-${{ matrix.part }}-
+
+      # The coverage is not measured here, because nothing read it.
+      # `pnpm run test:unit` measures it.
+      - name: Run Jest
+        # An absolute path: Jest takes a relative one from each package.
+        run: pnpm exec jest --ci --shard=${{ matrix.part }}/2 --cacheDirectory="$GITHUB_WORKSPACE/.jest-cache"
+
+  karma:
+    name: Karma (${{ matrix.part }}/2)
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6.0.3
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Karma
+        run: pnpm exec karma start --single-run
+        env:
+          KARMA_SHARD: ${{ matrix.part }}/2
+
+      - name: Run the decoder tests
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: pnpm exec karma start ./karma.decoders.conf.js
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v7.0.1
+        if: failure()
+        with:
+          name: karma-results-${{ matrix.part }}
+          path: ./junit/
+
+  browser:
+    name: Vitest in Chromium (${{ matrix.part }}/4)
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    # ubuntu-latest is Ubuntu 26.04 now, and Playwright 1.59.1 cannot install
+    # its Chromium there. Move on when Playwright is raised to 1.61 or later.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6.0.3
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Run Vitest in Chromium
+        run: pnpm run test:vitest:browser --shard=${{ matrix.part }}/4
+
+  scripts:
+    name: CI scripts
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6.0.3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       # The PR's copy of the dependency-audit script. The Dependency Audit
       # workflow always runs main's copy, so changes are tested here.
@@ -30,30 +166,33 @@ jobs:
         working-directory: scripts/ci/dependency-audit
         run: npm ci --ignore-scripts --no-audit --no-fund && npm test
 
-      - name: Run unit tests (Jest)
-        run: pnpm run test:unit
+      - name: Tests of the split into parts
+        run: node --test scripts/ci/shards/split.test.mjs
+
+  # One check that stands for all parts.
+  test:
+    name: test
+    needs: [jest, karma, browser, scripts]
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a part failed
         env:
-          JUNIT_REPORT_PATH: ./junit/
-          JUNIT_REPORT_NAME: test-results.xml
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for RESULT in $RESULTS; do
+            [ "$RESULT" = success ] || exit 1
+          done
 
-      # Runs only if the unit tests above passed, so a failure here clearly
-      # means the Karma tests failed (not the unit tests).
-      - name: Run Karma tests
-        run: pnpm run test:ci
-        env:
-          JUNIT_REPORT_PATH: ./junit/
-          JUNIT_REPORT_NAME: test-results.xml
-
-      - name: Upload test results
-        uses: actions/upload-artifact@v7.0.1
-        if: always() # Upload even if the test step fails
-        with:
-          name: test-results
-          path: ./junit/
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v7.0.1
-        if: always() # Upload even if the test step fails
-        with:
-          name: coverage-report
-          path: ./coverage/
+  report:
+    name: Report the result on the version commit
+    needs: [test]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/beta' }}
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/report-on-version-commit.yml
+    with:
+      result: ${{ needs.test.result }}

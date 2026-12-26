@@ -1,9 +1,7 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import { projectedContours } from '../../display/projectedContours';
 import type { Types } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-  getChildAnnotations,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import type {
   Annotation,
   ContourAnnotation,
@@ -13,6 +11,7 @@ import type {
   SVGDrawingHelper,
   AnnotationRenderContext,
 } from '../../types';
+import { contourSequence } from '../../utilities/contours/rtContour';
 import { drawPath as drawPathSvg } from '../../drawingSvg';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import AnnotationTool from './AnnotationTool';
@@ -81,7 +80,8 @@ abstract class ContourBaseTool extends AnnotationTool {
   protected getCalibratedContourArea(
     viewport: Types.IViewport,
     image: Types.IImageData | Types.CPUIImageData,
-    points: Types.Point3[]
+    points: Types.Point3[],
+    holes: NonNullable<Annotation['data']['contour']>['holes'] = []
   ) {
     const calibrate = this.getContourCalibration(image, points);
 
@@ -100,8 +100,18 @@ abstract class ContourBaseTool extends AnnotationTool {
       worldPoint,
       viewport.canvasToWorld([x, y + 1])
     );
+    const cutouts = holes.reduce(
+      (area, { polyline }) =>
+        area +
+        math.polyline.getArea(
+          polyline.map((point) => viewport.worldToCanvas(point))
+        ),
+      0
+    );
     const worldArea =
-      math.polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
+      (math.polyline.getArea(canvasCoordinates) - cutouts) *
+      deltaInX *
+      deltaInY;
 
     const area = getCalibratedWorldArea(image, calibrate, worldArea);
 
@@ -109,27 +119,7 @@ abstract class ContourBaseTool extends AnnotationTool {
   }
 
   static getContourSequence(toolData, metadataProvider) {
-    const { data } = toolData;
-
-    const ContourData = [];
-    for (const point of data.contour.polyline) {
-      for (const v of point) {
-        ContourData.push(v.toFixed(2));
-      }
-    }
-
-    const { referencedImageId } = toolData.metadata;
-    const ContourImageSequence = metadataProvider.get(
-      'ImageSopInstanceReference',
-      referencedImageId
-    );
-
-    return {
-      NumberOfContourPoints: ContourData.length / 3,
-      ContourImageSequence,
-      ContourGeometricType: 'CLOSED_PLANAR',
-      ContourData,
-    };
+    return contourSequence(toolData, metadataProvider);
   }
 
   /**
@@ -152,7 +142,11 @@ abstract class ContourBaseTool extends AnnotationTool {
       return renderStatus;
     }
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    const name = this.getToolName();
+    let annotations = getToolCandidates(name, element) ?? [];
+    // Cross-sections are render-only. They are never hit-tested, saved or selected.
+    const cuts = projectedContours(viewport, name);
+    if (cuts.length) annotations = [...annotations, ...cuts];
 
     if (!annotations?.length) {
       return renderStatus;
@@ -171,6 +165,7 @@ abstract class ContourBaseTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -197,10 +192,22 @@ abstract class ContourBaseTool extends AnnotationTool {
       });
 
       renderStatus ||= annotationRendered;
-      annotation.invalidated = false;
+      // The statistics are throttled. The pass that measures the annotation
+      // clears the flag, and sends the event that draws the new numbers.
+      if (!this.awaitsStatistics(annotation)) annotation.invalidated = false;
     }
 
     return renderStatus;
+  }
+
+  /**
+   * Whether the tool still measures an annotation that changed. A contour that
+   * it does not measure is up to date once it is drawn.
+   */
+  protected awaitsStatistics(annotation: Annotation): boolean {
+    return (
+      !!this.configuration.calculateStats && !!annotation.data.contour?.closed
+    );
   }
 
   /**
@@ -247,12 +254,7 @@ abstract class ContourBaseTool extends AnnotationTool {
   }
 
   /**
-   * Move an annotation and all its child annotations in a recursive way.
-   *
-   * That is useful when clicking on a spline contour to completely translate
-   * it to a different place. In that case all holes (child annotations) must
-   * also be translated too.
-   *
+   * Translate the region and all of its controls as one gesture.
    * @param annotation - Annotation
    * @param worldPosDelta - Delta in world space
    */
@@ -260,21 +262,18 @@ abstract class ContourBaseTool extends AnnotationTool {
     annotation: Annotation,
     worldPosDelta: Types.Point3
   ): void {
-    const { points } = annotation.data.handles;
-
-    for (let i = 0, numPoints = points.length; i < numPoints; i++) {
-      const point = points[i];
-
-      point[0] += worldPosDelta[0];
-      point[1] += worldPosDelta[1];
-      point[2] += worldPosDelta[2];
+    const { handles, contour } = annotation.data;
+    const points = new Set<Types.Point3>([
+      ...(handles?.points ?? []),
+      ...(contour?.polyline ?? []),
+    ]);
+    for (const hole of contour?.holes ?? []) {
+      for (const point of hole.polyline) points.add(point);
+      for (const point of hole.handles?.points ?? []) points.add(point);
     }
-
+    for (const point of points)
+      for (let i = 0; i < 3; i++) point[i] += worldPosDelta[i];
     annotation.invalidated = true;
-
-    getChildAnnotations(annotation).forEach((childAnnotation) =>
-      this.moveAnnotation(childAnnotation, worldPosDelta)
-    );
   }
 
   protected updateContourPolyline(
@@ -324,11 +323,6 @@ abstract class ContourBaseTool extends AnnotationTool {
     const { enabledElement, annotationStyle, svgDrawingHelper } = renderContext;
     const annotation = renderContext.annotation as ContourAnnotation;
 
-    // Do not render the contour because it must be rendered by the parent annotation
-    if (annotation.parentAnnotationUID) {
-      return;
-    }
-
     const { annotationUID } = annotation;
     const { viewport } = enabledElement;
     const { worldToCanvas } = viewport;
@@ -338,8 +332,8 @@ abstract class ContourBaseTool extends AnnotationTool {
     const { lineWidth, lineDash, color, fillColor, fillOpacity } =
       annotationStyle;
 
-    const childContours = getContourHolesDataCanvas(annotation, viewport);
-    const allContours = [polylineCanvasPoints, ...childContours];
+    const innerContours = getContourHolesDataCanvas(annotation, viewport);
+    const allContours = [polylineCanvasPoints, ...innerContours];
 
     drawPathSvg(
       svgDrawingHelper,

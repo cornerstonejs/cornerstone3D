@@ -1,5 +1,6 @@
 import { AsyncDicomReader } from '@dcmjs-org/legacy';
-import { MetadataModules } from '../../enums';
+import { DeflatedReadBufferStream } from '@dcmjs-org/core';
+import { MetadataModules, TransferSyntaxes } from '../../enums';
 import { addAddProvider, addTypedProvider } from '../../metaData';
 import { MetaDataIterator, NaturalTagListener } from '../dicomStream';
 import { baseImageIdQueryFilter } from './imageIdsProviders';
@@ -45,15 +46,56 @@ export function naturalizeDicomwebMetadata(metadata: Record<string, unknown>) {
   return listener.pop();
 }
 
+/** The parts of dcmjs's `AsyncDicomReader` used here; dcmjs has no types. */
+type Part10Reader = {
+  stream: { addBuffer(buffer: ArrayBuffer): void; setComplete(): void };
+  syntax: string | string[];
+  dict: Record<string, unknown>;
+  readMeta(options?: unknown): Promise<unknown>;
+  readFile(options: { listener: unknown }): Promise<unknown>;
+};
+
+const DicomReader: new () => Part10Reader = AsyncDicomReader;
+
+/**
+ * Reads a Part 10 file like `AsyncDicomReader`, and inflates the data set of
+ * Deflated Explicit VR Little Endian, which that reader reads as raw tags.
+ * Only the data set is deflated, never the file meta information, so the
+ * rest of the file is inflated once, right after the meta is read, and the
+ * data set is read from the inflated bytes. The meta, the transfer syntax
+ * and the listener stay as they are.
+ */
+class InflatingDicomReader extends DicomReader {
+  async readMeta(options?: unknown) {
+    const meta = await super.readMeta(options);
+
+    if (this.syntax === TransferSyntaxes.DEFLATED_EXPLICIT_VR_LITTLE_ENDIAN) {
+      try {
+        this.stream = new DeflatedReadBufferStream(this.stream);
+      } catch (error) {
+        // pako throws a string for corrupt data, and a truncated stream
+        // inflates to nothing.
+        throw new Error(
+          `The deflated data set of this Part 10 file does not inflate, so the file is truncated or corrupt (${error instanceof Error ? error.message : String(error)})`
+        );
+      }
+    }
+
+    return meta;
+  }
+}
+
 /**
  * Naturalizes a Part10 payload into a DICOM dictionary-like object.
  *
  * Supports direct binary input or a lazy resolver function and preserves
- * transfer syntax information on the returned naturalized object.
+ * transfer syntax information on the returned naturalized object. A
+ * deflated data set (Deflated Explicit VR Little Endian) is inflated; one
+ * that does not inflate rejects, so nothing is cached for it.
  */
 export async function naturalizePart10Buffer(part10: Part10Input) {
   const arrayBuffer = await resolvePart10Input(part10);
-  const reader = new AsyncDicomReader();
+  const reader = new InflatingDicomReader();
   const listener = NaturalTagListener.createMetadataListener();
 
   reader.stream.addBuffer(arrayBuffer);

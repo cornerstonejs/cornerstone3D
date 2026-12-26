@@ -1,3 +1,4 @@
+import { viewportKey } from '../store/viewportKey';
 import { state } from '../store/state';
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { SVGDrawingHelper } from '../types';
@@ -11,8 +12,7 @@ const VIEWPORT_ELEMENT = 'viewport-element';
  */
 function getSvgDrawingHelper(element: HTMLDivElement): SVGDrawingHelper {
   const enabledElement = getEnabledElement(element);
-  const { viewportId, renderingEngineId } = enabledElement;
-  const canvasHash = `${viewportId}:${renderingEngineId}`;
+  const canvasHash = viewportKey(enabledElement);
   const svgLayerElement = _getSvgLayer(element);
 
   // Reset touched

@@ -1,4 +1,19 @@
-import type { Types } from '@cornerstonejs/core';
+import type { Enums, Types } from '@cornerstonejs/core';
+
+/** Options shared by the tool hydration helpers. An explicit image wins
+ * over the displayed slice. Otherwise the world points locate the image. */
+export type HydrateOptions<T = unknown> = {
+  annotationUID?: string;
+  toolInstance?: T;
+  referencedImageId?: string;
+  displaySetId?: string;
+  dimensionGroupNumber?: number;
+  viewPlaneNormal?: Types.Point3;
+  viewUp?: Types.Point3;
+  collectionId?: string;
+  readOnly?: boolean;
+  recordHistory?: boolean;
+};
 
 export type AnnotationMetadata = Types.ViewReference & {
   /**
@@ -14,11 +29,12 @@ export type AnnotationMetadata = Types.ViewReference & {
    */
   viewUp?: Types.Point3;
 
+  /** Segment-linked measurements follow their segmentation's collection. */
+  segmentationId?: string;
+  segmentIndex?: number;
+
   /** The color of the segmentation - really this is annotation data */
   segmentColor?;
-
-  /** The enable element of the annotation */
-  enabledElement?: Types.IEnabledElement;
 };
 
 export type StatItem = {
@@ -59,7 +75,7 @@ export interface CachedStats {
 
 export interface VolumeStats {
   /** Points in volume for projection-based annotations */
-  pointsInVolume: Types.Point3[];
+  pointsInVolume: Types.PointInShape[][];
   /** Projection points for multi-slice annotations */
   projectionPoints: Types.Point3[] | Types.Point3[][];
   /** Image IDs for projection points */
@@ -113,6 +129,8 @@ export type AnnotationDataStatsByTargetId = Omit<
  * typescript doesn't properly handle extending interfaces.
  */
 export type Annotation = {
+  /** The owning collection. Set to "default" on insertion when omitted. */
+  collectionId?: string;
   /** A unique identifier for this annotation */
   annotationUID?: string;
   /**
@@ -161,35 +179,44 @@ export type Annotation = {
   predecessorImageId?: string;
 };
 
+/**
+ * A boundary in the coordinate system of its owning contour. holeId is
+ * assigned on insertion. Use interpolationKey for cross-slice correspondence.
+ */
+export type ContourHole = {
+  polyline: Types.Point3[];
+  holeId?: string;
+  interpolationKey?: string;
+  handles?: Handles;
+  spline?: { type: string; resolution?: number };
+};
+
 export type Contour = {
+  /** Inner boundaries of a closed region. Islands have their own annotation. */
+  holes?: ContourHole[];
   /** world location of the polyline in the space */
   polyline?: Types.Point3[];
   /** PointsManager */
   pointsManager?: Types.IPointsManager<Types.Point3>;
   /** boolean indicating if the contour is closed */
   closed?: boolean;
+  /** The RTSTRUCT type of an imported marker or open line, for the export. A
+   * closed contour has none. */
+  geometricType?: Enums.ContourType;
 };
 
 /** Array of annotations */
 export type Annotations = Array<Annotation>;
 
-export type GroupSpecificAnnotations = {
-  /** Each tool annotations */
-  [toolName: string]: Annotations;
+/** Data selection shared by list, count, remove and measurement snapshots. */
+export type AnnotationQuery = {
+  toolName?: string;
+  collectionId?: string;
+  FrameOfReferenceUID?: string;
 };
-
-/**
- * All frame of reference specific annotations for all tools.
- */
-export type AnnotationState = {
-  /**
-   * A string representing the key that can be used
-   * to retrieve the key-specific annotations. For instance, our default
-   * annotation state key is the FrameOfReferenceUID which is for our default
-   * frameOfReferenceAnnotationManager. You can write your own annotation manager
-   * that works for a different use case and use a different key.
-   */
-  [key: string]: GroupSpecificAnnotations;
+export type AnnotationSnapshot = {
+  selector: AnnotationQuery;
+  records: Annotations;
 };
 
 export type Handles = {

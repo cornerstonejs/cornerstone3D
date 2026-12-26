@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="350" viewBox="0 0 680 350" role="img" aria-labelledby="dg4d-after-title dg4d-after-desc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+<title id="dg4d-after-title">6.0: each planar viewport holds its own dimension group of a 4D series</title>
+<desc id="dg4d-after-desc">Two planar viewports show one 4D series of chest CT. In 6.0 each viewport holds its own dimension group, with no link between them: Viewport A stays pinned on group 10 and shows the larger cavity, while Viewport B shows group 20 and the smaller cavity, so the two phases can be compared side by side. Each dimension group change of the 64 × 64 × 60 volume uploads only the shown slice to the GPU as one 2D texture: 1 slice, 4 KiB, 60 times less than the 240 KiB of 5.x.</desc>
+<defs>
+<g id="dg4d-after-ct">
+<rect width="284" height="128" rx="8" fill="#060b13"/>
+<ellipse cx="142" cy="66" rx="114" ry="53" fill="#4b5668" stroke="#6e7b8f" stroke-width="2"/>
+<ellipse cx="142" cy="20" rx="7" ry="4" fill="#c8d0dc"/>
+<ellipse cx="86" cy="62" rx="37" ry="38" fill="#0c131e"/>
+<ellipse cx="200" cy="64" rx="34" ry="36" fill="#0c131e"/>
+<circle cx="148" cy="60" r="27" fill="#8b97aa"/>
+<circle cx="142" cy="106" r="9" fill="#e3e9f1"/>
+<circle cx="160" cy="98" r="5" fill="#6e7b8f"/>
+</g>
+</defs>
+<rect x="1" y="1" width="678" height="348" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+
+<rect x="20" y="14" width="52" height="26" rx="13" fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5"/>
+<text x="46" y="32.5" text-anchor="middle" font-size="15" font-weight="700" fill="#4ee0bc">6.0</text>
+<text x="86" y="33" font-size="18" font-weight="700">Per-viewport state · each viewport holds <tspan fill="#4ee0bc">its own group</tspan></text>
+
+<text x="22" y="73" font-size="14.5" font-weight="700">Viewport A</text>
+<rect x="156" y="54" width="148" height="26" rx="13" fill="#0d2c3d" stroke="#5acce6" stroke-width="1.5"/>
+<text x="230" y="72" text-anchor="middle" font-size="14" font-weight="700" fill="#5acce6">Pinned: Group 10</text>
+<text x="378" y="73" font-size="14.5" font-weight="700">Viewport B</text>
+<rect x="564" y="54" width="96" height="26" rx="13" fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5"/>
+<text x="612" y="72" text-anchor="middle" font-size="14" font-weight="700" fill="#4ee0bc">Group 20</text>
+
+<use href="#dg4d-after-ct" x="20" y="86"/>
+<circle cx="168" cy="146" r="16" fill="#f3f7fc"/>
+<rect x="20" y="86" width="284" height="128" rx="8" fill="none" stroke="#5acce6" stroke-width="2.5"/>
+<use href="#dg4d-after-ct" x="376" y="86"/>
+<circle cx="524" cy="146" r="7" fill="#f3f7fc"/>
+<rect x="376" y="86" width="284" height="128" rx="8" fill="none" stroke="#4ee0bc" stroke-width="2.5"/>
+
+<circle cx="28" cy="230" r="8" fill="#4ee0bc"/>
+<path d="M24.2 230.2l2.8 2.9 5.2-5.6" fill="none" stroke="#0e3438" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="44" y="237" font-size="14.5"><tspan font-weight="700" fill="#4ee0bc">Side-by-side comparison works</tspan><tspan fill="#aefce8"> on planar viewports</tspan></text>
+
+<rect x="14" y="252" width="652" height="90" rx="10" fill="#16263d" stroke="#2b4566" stroke-width="1.5"/>
+<text x="30" y="273" font-size="14"><tspan font-weight="700">GPU upload per dimension group change</tspan><tspan fill="#9cb4d2"> (64 × 64 × 60 volume)</tspan></text>
+<path d="M28 305l10-8v3l-10 8z" fill="#2aa88c"/>
+<path d="M28 305l10-8h24l-10 8z" fill="#4ee0bc" stroke="#aefce8" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M28 305h24v3h-24z" fill="#2aa88c"/>
+<rect x="76" y="284" width="420" height="20" rx="5" fill="#0f1b2d" stroke="#f08060" stroke-opacity=".5" stroke-dasharray="4 3"/>
+<path d="M496 278v32" stroke="#f08060" stroke-opacity=".7" stroke-width="1.5"/>
+<rect x="76" y="284" width="7" height="20" rx="2" fill="#4ee0bc"/>
+<text x="91" y="299.5" font-size="15" font-weight="700"><tspan fill="#4ee0bc">1 slice · 4 KiB</tspan><tspan fill="#aefce8"> · 60× less</tspan></text>
+<text x="508" y="299.5" font-size="13.5" fill="#9cb4d2">5.x · 240 KiB</text>
+<text x="76" y="329" font-size="13.5"><tspan fill="#9cb4d2">one 2D texture per change · </tspan><tspan font-weight="700" fill="#aefce8">only the shown slice</tspan></text>
+</svg>

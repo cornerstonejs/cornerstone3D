@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations: pass the annotations first and use { segmentation, ...options } for stored contours. Omit segmentation for threshold ROIs"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations: pass the annotations first and use { segmentation, ...options } for stored contours. Omit segmentation for threshold ROIs"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations: pass the annotations first and use { segmentation, ...options } for stored contours. Omit segmentation for threshold ROIs"
+      },
+      "count": 1
+    }
+  ]
+}

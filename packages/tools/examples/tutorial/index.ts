@@ -1,9 +1,10 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
-  Types,
+  type Types,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addTool,
@@ -44,6 +45,7 @@ element.style.height = '512px';
 content.appendChild(element);
 
 const renderingEngineId = 'myRenderingEngine';
+const displaySetId = 'tutorial:ct';
 
 async function run() {
   // Init Cornerstone and related libraries
@@ -54,7 +56,7 @@ async function run() {
   const viewportInput = {
     viewportId,
     element,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
   };
 
   renderingEngine.enableElement(viewportInput);
@@ -67,9 +69,16 @@ async function run() {
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
 
-  const viewport = renderingEngine.getViewport(viewportId);
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  viewport.setStack(imageIds, 60);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 60 },
+  });
 
   viewport.render();
 }

@@ -1,0 +1,62 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "annotation.config.style.getDefaultToolStyles: use annotation.getDefaultStyle() or pass the tool name"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "annotation.config.style.setToolGroupToolStyles: ToolGroup controls interactions. Choose annotation.setDefaultStyle(toolName, style) or context.forViewport(viewport).setDefaultStyle({ toolName }, style) for each intended viewport"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "annotation.config.style.setViewportToolStyles: use context.forViewport(viewport).setDefaultStyle({ toolName }, style)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "annotation.config.style.setDefaultToolStyles: use annotation.setDefaultStyle(style) or annotation.setDefaultStyle(toolName, style)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "annotation.config.style.setDefaultToolStyles: use annotation.setDefaultStyle(style) or annotation.setDefaultStyle(toolName, style)"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "annotation.config.style.setDefaultToolStyles: setDefaultStyle merges properties. Check any old defaults that this call was meant to replace"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "annotation.config.style.setViewportToolStyles: setDefaultStyle merges properties. Check any old defaults that this call was meant to replace"
+      },
+      "count": 1
+    }
+  ]
+}

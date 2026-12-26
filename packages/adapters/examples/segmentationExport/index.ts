@@ -1,12 +1,12 @@
 /* eslint-disable */
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   cache,
   metaData,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -27,11 +27,7 @@ console.warn(
 
 const { Cornerstone3D } = adaptersSEG;
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { Enums: csToolsEnums, segmentation } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -39,8 +35,8 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'segmentationExport:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
-const toolGroupId = 'MY_TOOLGROUP_ID';
 // Create the viewports
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
@@ -75,9 +71,8 @@ viewportGrid.appendChild(element2);
 viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 let segmentationVolume;
-let segmentationRepresentationUID;
 
 function generateMockMetadata(segmentIndex, color) {
   const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
@@ -109,20 +104,27 @@ addButtonToToolbar({
   title: 'Create SEG',
   onClick: async () => {
     const volume = cache.getVolume(volumeId);
-    const segUID = segmentationRepresentationUID[0];
 
     const images = volume.getCornerstoneImages();
 
-    const labelmapObj =
-      Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D(segmentationVolume);
+    // The adapter reads the labelmap as one array of labels.
+    const { dimensions, voxelManager } = segmentationVolume;
+    const scalarData = voxelManager.getCompleteScalarDataArray();
+    const labelmapObj = {
+      ...Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D({
+        scalarData,
+        dimensions,
+      }),
+      metadata: [],
+    };
 
-    // Generate fake metadata as an example
-    labelmapObj.metadata = [];
+    // Supply the segment metadata used by this export. The color is the one
+    // the segment is drawn with: its display color if one was set, else its
+    // own color, else the default palette color.
+    const mask = segmentation.get(segmentationId);
     labelmapObj.segmentsOnLabelmap.forEach((segmentIndex) => {
-      const color = segmentation.config.color.getSegmentIndexColor(
-        segUID,
-        segmentIndex
-      );
+      const segment = mask.segment(segmentIndex);
+      const color = segment.display.getColor();
 
       const segmentMetadata = generateMockMetadata(segmentIndex, color);
       labelmapObj.metadata[segmentIndex] = segmentMetadata;
@@ -149,7 +151,7 @@ function createMockEllipsoidSegmentation(
   center,
   labels = [1, 2]
 ) {
-  const { dimensions, scalarData } = segmentationVolume;
+  const { dimensions, voxelManager } = segmentationVolume;
 
   const centerToUse =
     center === 'center'
@@ -167,9 +169,9 @@ function createMockEllipsoidSegmentation(
             (z - centerToUse[2]) * (z - centerToUse[2])
         );
         if (distanceFromCenter < innerRadius) {
-          scalarData[voxelIndex] = labels[0];
+          voxelManager.setAtIndex(voxelIndex, labels[0]);
         } else if (distanceFromCenter < outerRadius) {
-          scalarData[voxelIndex] = labels[1];
+          voxelManager.setAtIndex(voxelIndex, labels[1]);
         }
 
         voxelIndex++;
@@ -187,10 +189,16 @@ async function addSegmentationsToState() {
     }
   );
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
+  // The mock data below writes labels 1 and 2, so declare both segments, with
+  // the names the SEG gives them.
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: {
+        1: { label: 'Tissue 1' },
+        2: { label: 'Tissue 2' },
+      },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -216,11 +224,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
-
-  // Define tool groups to add the segmentation display tool to
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
@@ -246,7 +262,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -255,7 +271,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -264,7 +280,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -275,40 +291,25 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  toolGroup.addViewport(viewportId1, renderingEngineId);
-  toolGroup.addViewport(viewportId2, renderingEngineId);
-  toolGroup.addViewport(viewportId3, renderingEngineId);
-
   // Set the volume to load
   volume.load();
 
   // Set volumes on the viewports
-  setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    [viewportId1, viewportId2, viewportId3]
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map((viewportId) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId })
+    )
   );
 
-  // // Add the segmentation representation to the viewport
-  segmentationRepresentationUID =
-    await segmentation.addSegmentationRepresentations(viewportId1, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportId3, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  // Each viewport makes its only segmentation the active one when the CT
+  // mounts, so the example does not select it.
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

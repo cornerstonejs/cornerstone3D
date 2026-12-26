@@ -1,14 +1,15 @@
 import { internalComputeVolumeLabelmapFromStack } from '../SegmentationStateManager';
 
 /**
- * Computes a volume segmentation from a stack of image IDs.
+ * Returns data and changes no segmentation: the id of a volume in the cache
+ * over the given labelmap images. The volume belongs to no segmentation.
+ * Each call without `options.volumeId` adds a volume to the cache; an id
+ * that the cache holds already gives the volume that it holds.
  *
- * @async
- * @param params - The parameters for computing the volume segmentation.
- * @param params.imageIds - An array of image IDs representing the stack.
- * @param [params.options={}] - Optional parameters for the computation.
- * @param [params.options.volumeId] - The ID to use for the created volume. If not provided, a new UUID will be generated.
- * @returns A promise that resolves to an object containing the volumeId of the created volume.
+ * @param args.imageIds - The image ids of the labelmap.
+ * @param args.options.volumeId - The id of the volume; a new id when it is
+ *   not given.
+ * @returns The id of the volume.
  */
 export async function computeVolumeLabelmapFromStack(args) {
   return internalComputeVolumeLabelmapFromStack(args);

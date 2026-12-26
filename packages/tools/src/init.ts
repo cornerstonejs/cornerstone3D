@@ -1,11 +1,13 @@
+import { allRecords } from './stateManagement/annotation/annotationIndex';
+import { removeRecords } from './stateManagement/annotation/removeRecords';
+import { initializeDisplay } from './display/settings';
+import { resetDisplay } from './display';
 import { eventTarget, Enums } from '@cornerstonejs/core';
-import { getAnnotationManager } from './stateManagement/annotation/annotationState';
 import { Events as TOOLS_EVENTS } from './enums';
 import { addEnabledElement, removeEnabledElement } from './store';
 import { resetCornerstoneToolsState } from './store/state';
 import {
   annotationCompletedListener,
-  annotationRemovedListener,
   annotationSelectionListener,
   annotationModifiedListener,
   segmentationDataModifiedEventListener,
@@ -15,7 +17,6 @@ import { annotationInterpolationEventDispatcher } from './eventDispatchers';
 
 import * as ToolGroupManager from './store/ToolGroupManager';
 import { defaultSegmentationStateManager } from './stateManagement/segmentation/SegmentationStateManager';
-import segmentationRepresentationModifiedListener from './eventListeners/segmentation/segmentationRepresentationModifiedListener';
 import { setConfig } from './config';
 import type { Config } from './config';
 import segmentationRemovedListener from './eventListeners/segmentation/segmentationRemovedEventListener';
@@ -23,6 +24,13 @@ import renderingPipelineChangedListener from './eventListeners/segmentation/rend
 import dynamicVolumeDimensionGroupChangedListener from './eventListeners/segmentation/dynamicVolumeDimensionGroupChangedListener';
 import { registerBuiltInSegmentationRepresentationDisplays } from './tools/displayTools/registerBuiltInSegmentationRepresentationDisplays';
 
+import { installInteractionHistory } from './eventListeners/interactionHistory';
+import { takeViewerGestures } from '@cornerstonejs/core/utilities/viewerGestureBridge';
+import takesViewerGesture from './eventDispatchers/shared/takesViewerGesture';
+import { retainMaskImages } from './stateManagement/segmentation/labelmapModel/maskImageLifetime';
+let stopInteractionHistory: (() => void) | undefined;
+let stopRetainingMaskImages: (() => void) | undefined;
+let stopTakingViewerGestures: (() => void) | undefined;
 let csToolsInitialized = false;
 
 /**
@@ -36,12 +44,16 @@ export function init(defaultConfiguration = {} as Config): void {
     return;
   }
 
+  initializeDisplay(defaultConfiguration.display);
   registerBuiltInSegmentationRepresentationDisplays();
   setConfig(defaultConfiguration);
 
   _addCornerstoneEventListeners();
   _addCornerstoneToolsEventListeners();
 
+  stopInteractionHistory = installInteractionHistory();
+  stopRetainingMaskImages = retainMaskImages();
+  stopTakingViewerGestures = takeViewerGestures(takesViewerGesture);
   csToolsInitialized = true;
 }
 
@@ -51,6 +63,10 @@ export function init(defaultConfiguration = {} as Config): void {
  * event listeners.
  */
 export function destroy(): void {
+  stopInteractionHistory?.();
+  stopInteractionHistory = undefined;
+  stopTakingViewerGestures?.();
+  stopTakingViewerGestures = undefined;
   _removeCornerstoneEventListeners();
   _removeCornerstoneToolsEventListeners();
 
@@ -62,10 +78,12 @@ export function destroy(): void {
   resetCornerstoneToolsState();
 
   // remove all annotation.
-  const annotationManager = getAnnotationManager();
+  removeRecords(allRecords());
   const segmentationStateManager = defaultSegmentationStateManager;
-  annotationManager.restoreAnnotations({});
   segmentationStateManager.resetState();
+  stopRetainingMaskImages?.();
+  stopRetainingMaskImages = undefined;
+  resetDisplay();
   csToolsInitialized = false;
 }
 
@@ -150,11 +168,6 @@ function _addCornerstoneToolsEventListeners() {
     annotationSelectionListener
   );
 
-  eventTarget.addEventListener(
-    TOOLS_EVENTS.ANNOTATION_REMOVED,
-    annotationRemovedListener
-  );
-
   /**
    * Segmentation
    */
@@ -166,16 +179,6 @@ function _addCornerstoneToolsEventListeners() {
   eventTarget.addEventListener(
     TOOLS_EVENTS.SEGMENTATION_DATA_MODIFIED,
     segmentationDataModifiedEventListener
-  );
-
-  eventTarget.addEventListener(
-    TOOLS_EVENTS.SEGMENTATION_REPRESENTATION_MODIFIED,
-    segmentationRepresentationModifiedListener
-  );
-
-  eventTarget.addEventListener(
-    TOOLS_EVENTS.SEGMENTATION_REPRESENTATION_ADDED,
-    segmentationRepresentationModifiedListener
   );
 
   eventTarget.addEventListener(
@@ -211,11 +214,6 @@ function _removeCornerstoneToolsEventListeners() {
     annotationSelectionListener
   );
 
-  eventTarget.removeEventListener(
-    TOOLS_EVENTS.ANNOTATION_REMOVED,
-    annotationRemovedListener
-  );
-
   /**
    * Segmentation
    */
@@ -228,16 +226,6 @@ function _removeCornerstoneToolsEventListeners() {
   eventTarget.removeEventListener(
     TOOLS_EVENTS.SEGMENTATION_DATA_MODIFIED,
     segmentationDataModifiedEventListener
-  );
-
-  eventTarget.removeEventListener(
-    TOOLS_EVENTS.SEGMENTATION_REPRESENTATION_MODIFIED,
-    segmentationRepresentationModifiedListener
-  );
-
-  eventTarget.removeEventListener(
-    TOOLS_EVENTS.SEGMENTATION_REPRESENTATION_ADDED,
-    segmentationRepresentationModifiedListener
   );
 
   eventTarget.removeEventListener(

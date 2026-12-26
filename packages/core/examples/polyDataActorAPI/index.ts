@@ -1,7 +1,8 @@
-import type { Types } from '@cornerstonejs/core';
+import type { VolumeViewport3D, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
+  CONSTANTS,
   init as csRenderInit,
 } from '@cornerstonejs/core';
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
@@ -23,8 +24,8 @@ const viewportId = 'POLYDATA_SAGITTAL';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Poly Data Actor in a Volume Viewport',
-  'Demonstrates how to render poly data with a Volume viewport.'
+  'Render a 3D mesh',
+  'Display polygonal data in a 3D viewport.'
 );
 
 const content = document.getElementById('content');
@@ -97,9 +98,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
   const actor = getSphereActor({
     center: [0, 0, 0],
@@ -110,7 +109,11 @@ async function run() {
     edgeVisibility: true,
   });
 
-  viewport.setActors([{ uid: 'spherePolyData', actor }]);
+  const { viewPlaneNormal, viewUp } = CONSTANTS.MPR_CAMERA_VALUES.sagittal;
+
+  viewport.getRenderer().addActor(actor);
+  viewport.setViewState({ viewPlaneNormal, viewUp });
+  viewport.resetViewState();
 
   // Render the image
   viewport.render();

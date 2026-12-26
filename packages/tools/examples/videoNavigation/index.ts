@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/core';
+import type { Types, VideoViewport } from '@cornerstonejs/core';
 import { RenderingEngine, Enums } from '@cornerstonejs/core';
 import {
   addButtonToToolbar,
@@ -53,10 +53,10 @@ rangeDiv.innerHTML =
 content.appendChild(rangeDiv);
 const rangeElement = document.getElementById('range') as HTMLInputElement;
 rangeElement.onchange = () => {
-  viewport.setTime(Number(rangeElement.value));
+  viewport.seek(Number(rangeElement.value));
 };
 rangeElement.oninput = () => {
-  viewport.setTime(Number(rangeElement.value));
+  viewport.seek(Number(rangeElement.value));
 };
 
 const instructions = document.createElement('p');
@@ -74,13 +74,19 @@ content.append(instructions);
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'videoViewportId';
-let viewport;
+let viewport: VideoViewport;
+let playing = false;
 
 addButtonToToolbar({
   id: 'play',
   title: 'pause',
   onClick() {
-    viewport.togglePlayPause();
+    if (playing) {
+      viewport.pause();
+    } else {
+      viewport.play();
+    }
+    playing = !playing;
 
     // toggle the title
     const button = document.getElementById('play');
@@ -112,7 +118,7 @@ addButtonToToolbar({
   id: 'jump',
   title: 'jump to 50',
   onClick() {
-    viewport.setTime(50);
+    viewport.seek(50);
   },
 });
 
@@ -136,7 +142,8 @@ rateTitle.style.display = 'inline';
 rateTitle.innerText = 'Playback Rate:';
 toolbar.appendChild(rateTitle);
 addDropdownToToolbar({
-  options: { values: playbackSpeeds, defaultValue: '1', id: 'frameRate' },
+  id: 'frameRate',
+  options: { values: playbackSpeeds, defaultValue: '1' },
   onSelectedValueChange: (newSelectedToolNameAsStringOrNumber) => {
     const newPlaybackSpeed = Number(newSelectedToolNameAsStringOrNumber);
     viewport.setPlaybackRate(newPlaybackSpeed);
@@ -154,9 +161,11 @@ addDropdownToToolbar({
   options: { values: scrollSpeeds, defaultValue: '1 f' },
   onSelectedValueChange: (value) => {
     value = value.toString();
-    const unit = value[value.length - 1];
+    const unit = value[value.length - 1] as Enums.VideoEnums.SpeedUnit;
     const newScrollSpeed = Number(value.substring(0, value.length - 2));
-    viewport.setScrollSpeed(newScrollSpeed, unit);
+    viewport.setViewState({
+      scrollStep: { value: newScrollSpeed, unit },
+    });
   },
 });
 
@@ -250,13 +259,12 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  viewport = <Types.IVideoViewport>renderingEngine.getViewport(viewportId);
+  viewport = renderingEngine.getViewport<VideoViewport>(viewportId);
 
   toolGroup.addViewport(viewport.id, renderingEngineId);
 
-  // Drive the viewport from the display set, mirroring the GenericViewport
-  // setDisplaySets API. The displaySetId is the video instance's imageId
-  // (equivalent to the previous viewport.setVideo(videoId, 25) call); the
+  // Drive the viewport from the display set, mirroring the VideoViewport
+  // setDisplaySets API. The displaySetId is the video instance's imageId; the
   // initial frame is forwarded through options.frameNumber.
   await viewport.setDisplaySets({
     displaySetId: displaySet.instances[0].imageId,
@@ -264,6 +272,7 @@ async function run() {
   });
 
   viewport.play();
+  playing = true;
 
   const seconds = (time) => `${Math.round(time * 10) / 10} s`;
 

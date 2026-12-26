@@ -28,6 +28,7 @@ export type FidelityIssue = {
 /** The derived state of a view; see `ViewportFidelityState.shownState`. */
 export type ViewportFidelityShownState =
   | 'hidden'
+  | 'unavailable'
   | 'done'
   | 'loading'
   | 'lod'
@@ -91,14 +92,15 @@ export type ViewportFidelityState = {
   };
   /**
    * The derived state of the view, with the same decision as the built-in
-   * indicator: `hidden` (no data), `done` (lossless), `loading`, `lod` or
-   * `lossy`. `done` is the state of every lossless view; the built-in
+   * indicator: `hidden` (no data), `unavailable` (the data is there, but there
+   * is no graphics memory to show it, and the view shows nothing of it), `done`
+   * (lossless), `loading`, `lod` or `lossy`. `done` is the state of every lossless view; the built-in
    * indicator shows nothing for it (FIDELITY-UI-4).
    */
   shownState?: ViewportFidelityShownState;
   /**
-   * True when the displayed image is lossy (`shownState` is `loading`, `lod`
-   * or `lossy`). An ordinary load of full-resolution frames is not lossy.
+   * True when the displayed image is lossy (`shownState` is `loading`, `lod`,
+   * `lossy` or `unavailable`). An ordinary load of full-resolution frames is not lossy.
    */
   lossy?: boolean;
   /**
@@ -111,9 +113,8 @@ export type ViewportFidelityState = {
 /**
  * Fidelity reporting surface of a viewport (FIDELITY-EVENT, GENVIEW-FIDELITY-8).
  *
- * `IViewport` is the legacy {@link Viewport} class, which implements this
- * surface. {@link GenericViewport} implements it as well. Rendering engines
- * call {@link notifyFidelityStateChanged} after each draw without a cast.
+ * {@link BaseViewport} implements this surface. Rendering engines call
+ * {@link notifyFidelityStateChanged} after each draw without a cast.
  */
 export interface IViewportFidelity {
   /** Whether this viewport can report fidelity (GENVIEW-FIDELITY-8). */

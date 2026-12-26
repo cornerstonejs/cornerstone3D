@@ -1,7 +1,7 @@
 ---
 id: viewports
 title: Viewports
-summary: Core rendering components that act as cameras for displaying medical images with different capabilities including stack viewing, MPR, 3D rendering, and video playback
+summary: Core rendering components that act as cameras for displaying medical images with different capabilities including the acquisition plane, reformats and MPR, 3D rendering, and video playback
 ---
 
 # Viewports
@@ -16,11 +16,10 @@ In `Cornerstone3D` viewports are created from HTML elements, and the consumer sh
 pass the `element` for which the viewport should be created. For example, a CT series can be
 viewed via 4 viewports in a “4-up” view: Axial MPR, Sagittal MPR, Coronal MPR, A 3D perspective volume render.
 
-See [Viewport Reference and Presentation](./viewportReferencePresentation.md) for more details on the reference
-and presentation details that select which image and how that image is presented.
+See [Viewport Reference and Framing](./viewportReferencePresentation.md) for more details on the reference
+and the framing that select which image and how that image is presented.
 
-Generic/Next viewport implementations use semantic `ViewState` as their
-mutation source of truth. Code that needs cross-viewport pan, zoom, rotation,
+Every viewport uses a semantic `ViewState` as its mutation source of truth. Code that needs cross-viewport pan, zoom, rotation,
 scale, or renderer-camera output should use
 [`Viewport Projection`](./generic-viewport/viewport-projection.md) instead of
 copying camera objects between viewport families.
@@ -31,44 +30,90 @@ copying camera objects between viewport families.
 
 </div>
 
-## StackViewport
+## Planar viewport
 
-- Suitable for rendering a stack of images, that might or might not belong to the same image.
-- Stack can include 2D images of various shapes, size and direction
+`PlanarViewport`, made with `ViewportType.PLANAR`. One class shows every 2D
+view of a series. The application says what to show and in which plane:
 
-## VolumeViewport
+- **Acquisition**: the mount names no orientation, or `ACQUISITION`. The
+  viewport shows the images in the plane they were acquired in, also when
+  that plane is tilted. The images might or might not belong to the same
+  series, and can have various shapes, sizes and directions.
+- **Reformat**: the mount names an anatomical plane (`AXIAL`, `SAGITTAL`,
+  `CORONAL`) or view vectors, and the viewport reconstructs that plane from
+  the images, so they need enough geometry for it. Several planar viewports
+  of one series, each in another plane, make an MPR layout. `setOrientation`
+  turns a viewport to another plane in place.
+- **Fusion**: the first display set is the source and the others are
+  overlays, in either plane.
 
-- Suitable for rendering a volumetric data which is considered as one 3D image.
-- Having a VolumeViewport enables Multi-planar reformation or reconstruction (MPR) by design, in which you can visualize the volume from various different orientations without addition of performance costs.
-- For having image fusion between two series
+How the viewport draws is its own choice. In the acquisition plane it draws
+the images as they are, or cuts the slice from the volume of the images, and
+the picture is the same either way. A reformat and a slab are cut from the
+volume. A `volumeId` names the volume in the cache and never chooses how the
+viewport draws. `viewport.getRenderPlan()` reports how each layer is drawn,
+for diagnostics only.
+
+While a stack loads the next image, the viewport keeps showing the image before.
+`getCurrentImageId()` and `getViewReference()` name the image on the screen, and
+`getCurrentImageIdIndex()` the one that was asked for. See
+[The image on the screen](../../migration-guides/6x/for-humans/2-planar-viewport.md#the-image-on-the-screen).
 
 ## 3D Viewport
 
-- Sutiable for actual 3D rendering of a volumetric data.
-- For having different types of presets such as Bone, Soft Tissue, Lung, etc.
+`VolumeViewport3D`, made with `ViewportType.VOLUME_3D`.
+
+- Suitable for actual 3D rendering of a volumetric data. See the tutorial
+  [3D Volume and Surface](../../tutorials/volume-3d-and-surface.md).
+- For having different types of presets such as Bone, Soft Tissue, Lung, etc.,
+  as the `preset` key of the appearance.
+- A surface is a geometry display set of a 3D viewport.
+- Its view state is a camera. A direction alone,
+  `setViewState({ viewPlaneNormal })`, turns it about the point that it looks at.
 
 :::note
 
-Both `StackViewport` and `VolumeViewport`, `VolumeViewport3D` are created via the `RenderingEngine` API.
+Every viewport is created via the `RenderingEngine` API.
 
 :::
 
-## VideoViewport
+## Video Viewport
+
+`VideoViewport`, made with `ViewportType.VIDEO`.
 
 - Suitable for rendering video data
 - Video can include MPEG 4 encoded vide streams. In theory, MPEG2 is also supported,
   but practically the browser doesn't support that.
+- `setFrameNumber(n)` and `seek(seconds)` return a promise that resolves when the
+  frame shows. Until then `getFrameNumber()` is the frame that was asked for, and
+  `getCurrentImageId()` the one on the screen. The promise rejects when the
+  browser cannot decode the frame.
+- `voiRange` in the appearance works as on an image: `lower` is black and `upper`
+  is white.
 
 ## Whole Slide Image Viewport
 
+`WSIViewport`, made with `ViewportType.WHOLE_SLIDE`.
+
 - Suitable for rendering whole slide images
+- `voiRange` and `averageWhite` in the appearance set the window and the white
+  balance.
+
+## ECG Viewport
+
+`ECGViewport`, made with `ViewportType.ECG`.
+
+- Suitable for rendering the waveform of an ECG, in a trace layout
 
 ## Initial Display Area
 
-All viewports inherit from the Viewport class which has a `displayArea` field which can be provided.
-This field can be used to programmatically set the initial zoom/pan on an image. By default, the viewport
-will fit the dicom image to the screen. The `displayArea` takes a `DisplayArea` type which has the following
-fields.
+A planar viewport takes a display area as the key `displayArea` of its view
+state: `viewport.setViewState({ displayArea })`. It can be used to programmatically set
+the zoom and pan on an image. By default, the viewport will fit the dicom image to
+the screen. A display area in the options of a viewport (`defaultOptions.displayArea`)
+is the first one of its view state, and with `storeAsInitialCamera: true` it is the
+one that `resetViewState()` shows. The `displayArea` takes a `DisplayArea` type which
+has the following fields.
 
 ```js
 type DisplayArea = {
@@ -77,9 +122,12 @@ type DisplayArea = {
     imagePoint: [number, number], // imageX, imageY
     canvasPoint: [number, number], // canvasX, canvasY
   },
-  storeAsInitialCamera: boolean,
 };
 ```
+
+The image is meant as the viewport shows it. After
+`viewport.setViewState({ rotation: 90 })` a tall image lies on its side, and
+`imageArea: [1, 1]` fits it by its turned width and height.
 
 Zoom and pan are all relative to the initial "fit to screen" view.
 

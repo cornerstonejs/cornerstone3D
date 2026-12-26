@@ -1,38 +1,41 @@
-import { utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import getNormal3 from './getNormal3';
 
 const epsilon = 1e-6;
 
 /**
- * Projects a polyline from 3D to 2D by reducing one dimension.
- *
- * @param polyline - The polyline to be projected.
- * @returns An object containing the shared dimension index and the projected polyline in 2D.
- * @throws Error if a shared dimension index cannot be found for the polyline.
+ * The world axis on which every point of a polyline has the same coordinate.
+ * Undefined for a polyline on an oblique plane, as the slices of a tilted
+ * series are.
  */
-export function projectTo2D(polyline: Types.Point3[]) {
-  // We need to reduce one dimension to 2D, so basically
-  // we need to find the dimension index that is shared by all points
-  // Use the first three points, two is enough but three is more robust
-  let sharedDimensionIndex;
-
-  const testPoints = utilities.getRandomSampleFromArray(polyline, 50);
-
+export function getSharedDimensionIndex(
+  polyline: Types.Point3[]
+): number | undefined {
   for (let i = 0; i < 3; i++) {
     if (
-      testPoints.every(
-        (point, index, array) => Math.abs(point[i] - array[0][i]) < epsilon
-      )
+      polyline.every((point) => Math.abs(point[i] - polyline[0][i]) < epsilon)
     ) {
-      sharedDimensionIndex = i;
-      break;
+      return i;
     }
   }
+}
+
+/**
+ * Projects a planar polyline from 3D to 2D by dropping one dimension: the one
+ * that all points share, or, on an oblique plane, the one closest to the normal
+ * of the plane. A point of the plane is inside the projected polyline exactly
+ * when it is inside the polyline.
+ *
+ * @param polyline - The polyline to be projected.
+ * @returns The index of the dropped dimension (`sharedDimensionIndex`) and the
+ * projected polyline in 2D.
+ */
+export function projectTo2D(polyline: Types.Point3[]) {
+  let sharedDimensionIndex = getSharedDimensionIndex(polyline);
 
   if (sharedDimensionIndex === undefined) {
-    throw new Error(
-      'Cannot find a shared dimension index for polyline, probably oblique plane'
-    );
+    const [x, y, z] = getNormal3(polyline).map(Math.abs);
+    sharedDimensionIndex = z >= x && z >= y ? 2 : y >= x ? 1 : 0;
   }
 
   // convert polyline list and point to 2D

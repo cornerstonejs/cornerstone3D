@@ -1,9 +1,7 @@
-import { utilities } from '@cornerstonejs/core';
+import PointsManager from '@cornerstonejs/core/utilities/PointsManager';
 import type { NamedStatistics } from '../../../types';
 import { Calculator, InstanceCalculator } from './Calculator';
 import type { Types } from '@cornerstonejs/core';
-
-const { PointsManager } = utilities;
 
 // Define an interface for the internal state used by the basic stats calculators
 interface BasicStatsState {
@@ -182,16 +180,16 @@ function basicGetStatistics(
       label: 'Max Pixel',
       value: state.max.length === 1 ? state.max[0] : state.max,
       unit,
-      pointIJK: state.maxIJK ? [...state.maxIJK] : null,
-      pointLPS: state.maxLPS ? [...state.maxLPS] : null,
+      ...(state.maxIJK && { pointIJK: [...state.maxIJK] }),
+      ...(state.maxLPS && { pointLPS: [...state.maxLPS] }),
     },
     min: {
       name: 'min',
       label: 'Min Pixel',
       value: state.min.length === 1 ? state.min[0] : state.min,
       unit,
-      pointIJK: state.minIJK ? [...state.minIJK] : null,
-      pointLPS: state.minLPS ? [...state.minLPS] : null,
+      ...(state.minIJK && { pointIJK: [...state.minIJK] }),
+      ...(state.minLPS && { pointLPS: [...state.minLPS] }),
     },
     mean: {
       name: 'mean',
@@ -229,18 +227,23 @@ function basicGetStatistics(
       value: kurtosis.length === 1 ? kurtosis[0] : kurtosis,
       unit: null,
     },
-    maxLPS: {
-      name: 'maxLPS',
-      label: 'Max LPS',
-      value: state.maxLPS ? Array.from(state.maxLPS) : null,
-      unit: null,
-    },
-    minLPS: {
-      name: 'minLPS',
-      label: 'Min LPS',
-      value: state.minLPS ? Array.from(state.minLPS) : null,
-      unit: null,
-    },
+    // Without a voxel there is no place for them.
+    ...(state.maxLPS && {
+      maxLPS: {
+        name: 'maxLPS',
+        label: 'Max LPS',
+        value: [...state.maxLPS],
+        unit: null,
+      },
+    }),
+    ...(state.minLPS && {
+      minLPS: {
+        name: 'minLPS',
+        label: 'Min LPS',
+        value: [...state.minLPS],
+        unit: null,
+      },
+    }),
     pointsInShape: state.pointsInShape,
     center: {
       name: 'center',
@@ -258,10 +261,10 @@ function basicGetStatistics(
     named.median,
     named.skewness,
     named.kurtosis,
-    named.count,
-    named.maxLPS,
-    named.minLPS
+    named.count
   );
+  if (named.maxLPS) named.array.push(named.maxLPS);
+  if (named.minLPS) named.array.push(named.minLPS);
   if (named.center.value) {
     named.array.push(named.center);
   }

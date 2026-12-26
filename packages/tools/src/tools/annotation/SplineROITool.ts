@@ -1,16 +1,26 @@
+import { vec3 } from 'gl-matrix';
+import { completeContour } from '../../stateManagement/annotation/helpers/completeContour';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import { areaValues } from '../../stateManagement/annotation/measurementValues';
+import { findContourBoundary } from '../../utilities/contours/region';
+import { beginDrawing, endDrawing, clearNodeRedo } from '../../display/drawing';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
 import {
   getEnabledElement,
   eventTarget,
   triggerEvent,
   utilities,
-  getEnabledElementByViewportId,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import {
   addAnnotation,
-  getChildAnnotations,
   removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import {
   drawHandles as drawHandlesSvg,
   drawPolyline as drawPolylineSvg,
@@ -34,7 +44,7 @@ import type {
 
 import * as math from '../../utilities/math';
 import throttle from '../../utilities/throttle';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import getMouseModifierKey from '../../eventDispatchers/shared/getMouseModifier';
 
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
@@ -42,17 +52,15 @@ import type {
   ContourAnnotation,
   SplineROIAnnotation,
 } from '../../types/ToolSpecificAnnotationTypes';
-import type {
-  AnnotationModifiedEventDetail,
-  ContourAnnotationCompletedEventDetail,
-} from '../../types/EventTypes';
+import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
 import type { ISpline } from '../../types/ISpline';
 import { CardinalSpline } from './splines/CardinalSpline';
 import { LinearSpline } from './splines/LinearSpline';
 import { CatmullRomSpline } from './splines/CatmullRomSpline';
 import { BSpline } from './splines/BSpline';
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
-import { triggerAnnotationRenderForViewportIds } from '../../utilities';
+import { triggerAnnotationRender } from '../../utilities';
+import { reportCanceledTextBox } from '../../internal/reportCanceledTextBox';
 import { convertContourSegmentationAnnotation } from '../../utilities/contourSegmentation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -84,6 +92,11 @@ enum SplineToolActions {
   DeleteControlPoint = 'deleteControlPoint',
 }
 
+/** A copy, or a record from JSON, has only the data of the curve that drew the
+ * original. */
+const isCurve = (instance: unknown): instance is ISpline =>
+  typeof (instance as ISpline)?.setControlPoints === 'function';
+
 const splineToolNames = [
   'CatmullRomSplineROI',
   'LinearSplineROI',
@@ -93,6 +106,12 @@ const splineToolNames = [
 
 class SplineROITool extends ContourSegmentationBaseTool {
   static toolName = 'SplineROI';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const values: ToolMeasurements['SplineROI'] = areaValues(stats);
+    return values;
+  }
   protected splineToolNames = [
     'CatmullRomSplineROI',
     'LinearSplineROI',
@@ -107,7 +126,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: SplineROIAnnotation;
-    viewportIdsToRender: Array<string>;
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -123,11 +142,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
   // the contour. See BaseTool.handlesMultiTouchGestures.
   handlesMultiTouchGestures = true;
   isHandleOutsideImage = false;
-  fireChangeOnUpdate: {
-    annotationUID: string;
-    changeType: ChangeTypes;
-    contourHoleProcessingEnabled: boolean;
-  } = null;
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -190,7 +204,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
            * one, matching the 36px touch proximity used for handle grabs.
            */
           touchCloseCurveDistance: 36,
-          lastControlPointDeletionKeys: ['Backspace', 'Delete'],
         },
         actions: {
           [SplineToolActions.AddControlPoint]: {
@@ -321,14 +334,14 @@ class SplineROITool extends ContourSegmentationBaseTool {
     this.isDrawing = true;
     this.addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
@@ -336,9 +349,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
       contourHoleProcessingEnabled,
     };
 
+    this.createMemo(element, annotation, { newAnnotation: true });
+    beginDrawing(this, element, annotation, this.removeNode);
     this._activateDraw(element);
     evt.preventDefault();
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   }
@@ -360,13 +375,21 @@ class SplineROITool extends ContourSegmentationBaseTool {
     canvasCoords: Types.Point2,
     proximity: number
   ): boolean => {
-    const { instance: spline } = annotation.data.spline;
-
-    if (!spline) {
-      return false;
+    if (annotation.data.contour?.holes?.length) {
+      return !!findContourBoundary(
+        annotation,
+        getEnabledElement(element).viewport,
+        canvasCoords,
+        proximity
+      );
     }
 
-    return spline.isPointNearCurve(canvasCoords, proximity);
+    // The first drawing makes the curve.
+    if (!isCurve(annotation.data.spline.instance)) return false;
+    return this._updateSplineInstance(element, annotation).isPointNearCurve(
+      canvasCoords,
+      proximity
+    );
   };
 
   toolSelectedCallback = (
@@ -378,19 +401,19 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
     this._activateModify(element);
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
     evt.preventDefault();
   };
 
@@ -417,20 +440,20 @@ class SplineROITool extends ContourSegmentationBaseTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
     this._activateModify(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -441,11 +464,12 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       newAnnotation,
       contourHoleProcessingEnabled,
     } = this.editData;
     const { data } = annotation;
+    endDrawing(annotation);
     annotation.autoGenerated = false;
 
     data.handles.activeHandleIndex = null;
@@ -464,57 +488,39 @@ class SplineROITool extends ContourSegmentationBaseTool {
       .map((p) => utilities.transformWorldToIndex(imageData, p))
       .some((index) => !utilities.indexWithinDimensions(index, dimensions));
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
     const changeType = newAnnotation
       ? ChangeTypes.Completed
       : ChangeTypes.HandlesUpdated;
-    if (!this.fireChangeOnUpdate) {
-      this.fireChangeOnUpdate = {
-        annotationUID: annotation.annotationUID,
-        changeType,
-        contourHoleProcessingEnabled,
-      };
-    } else {
-      this.fireChangeOnUpdate.annotationUID = annotation.annotationUID;
-      this.fireChangeOnUpdate.changeType = changeType;
-    }
+    this.updateOutline(annotation, enabledElement.viewport);
+    this.triggerChangeEvent(
+      annotation,
+      enabledElement,
+      changeType,
+      contourHoleProcessingEnabled
+    );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     this.doneEditMemo();
     this.editData = null;
     this.isDrawing = false;
   };
 
-  private _keyDownCallback = (evt: EventTypes.KeyDownEventType) => {
-    const eventDetail = evt.detail;
-    const { element } = eventDetail;
-    const key = eventDetail.key ?? '';
-    const { lastControlPointDeletionKeys } = this.configuration.spline;
-    const deleteLastPoint = lastControlPointDeletionKeys.includes(key);
-
-    if (!deleteLastPoint) {
-      return;
-    }
-
-    const { annotation } = this.editData;
-    const { data } = annotation;
-
-    if (data.handles.points.length === SPLINE_MIN_POINTS) {
-      this.cancel(element);
-      return;
-    } else {
-      const controlPointIndex = data.handles.points.length - 1;
-      this._deleteControlPointByIndex(element, annotation, controlPointIndex);
-    }
-
-    evt.preventDefault();
+  private removeNode = () => {
+    const { annotation, viewportsToRender } = this.editData;
+    const { points } = annotation.data.handles;
+    const point = points.pop();
+    const refresh = () => {
+      annotation.invalidated = true;
+      triggerAnnotationRender(viewportsToRender);
+    };
+    refresh();
+    return () => {
+      points.push(point);
+      refresh();
+    };
   };
 
   private _mouseMoveCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -527,7 +533,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     const { element } = evt.detail;
     const { renderingEngine } = getEnabledElement(element);
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -538,7 +544,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
         ? this.configuration.spline.touchCloseCurveDistance
         : SPLINE_CLICK_CLOSE_CURVE_DIST;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
     evt.preventDefault();
   };
 
@@ -565,19 +571,15 @@ class SplineROITool extends ContourSegmentationBaseTool {
       return;
     }
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
     const { data } = annotation;
 
     if (data.contour.closed) {
       return;
     }
 
-    // Ensure new changes are captured in a new memo - otherwise some types of
-    // changes get merged when an endCallback is missed.
-    this.doneEditMemo();
-
     const eventDetail = evt.detail;
-    const { currentPoints, element } = eventDetail;
+    const { currentPoints } = eventDetail;
     const { canvas: canvasPoint, world: worldPoint } = currentPoints;
     let closeContour =
       data.handles.points.length >= 2 &&
@@ -585,16 +587,12 @@ class SplineROITool extends ContourSegmentationBaseTool {
       !this.configuration.allowOpenSplines;
     let addNewPoint = true;
 
-    if (data.handles.points.length) {
-      this.createMemo(element, annotation, {
-        newAnnotation: data.handles.points.length === 1,
-      });
-    }
-
     // Check if user clicked on the first point to close the curve
     if (data.handles.points.length >= 3) {
-      this.createMemo(element, annotation);
-      const { instance: spline } = data.spline;
+      const spline = this._updateSplineInstance(
+        eventDetail.element,
+        annotation
+      );
       const closeCurveDistance = isTouchEvent
         ? this.configuration.spline.touchCloseCurveDistance
         : SPLINE_CLICK_CLOSE_CURVE_DIST;
@@ -610,12 +608,13 @@ class SplineROITool extends ContourSegmentationBaseTool {
     }
 
     if (addNewPoint) {
+      clearNodeRedo();
       data.handles.points.push(worldPoint);
     }
 
     data.contour.closed = data.contour.closed || closeContour;
     annotation.invalidated = true;
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     const allowOpenSplines =
       doubleClick &&
@@ -670,14 +669,14 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
     } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     if (movingTextBox) {
       // Drag mode - moving text box
@@ -712,7 +711,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   cancel(element: HTMLDivElement) {
@@ -725,18 +724,17 @@ class SplineROITool extends ContourSegmentationBaseTool {
     this._deactivateDraw(element);
     this._deactivateModify(element);
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
 
+    endDrawing(annotation);
     if (newAnnotation) {
-      removeAnnotation(annotation.annotationUID);
+      this.discardAnnotation(annotation);
+    } else {
+      reportCanceledTextBox(element, this.editData);
+      this.doneEditMemo();
     }
-
     super.cancelAnnotation(annotation);
-
-    const enabledElement = getEnabledElement(element);
-    const { renderingEngine } = enabledElement;
-
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     this.editData = null;
     return annotation.annotationUID;
@@ -749,14 +747,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
     annotation: SplineROIAnnotation,
     contourHoleProcessingEnabled: boolean
   ): void => {
-    const eventType = Events.ANNOTATION_COMPLETED;
-    const eventDetail: ContourAnnotationCompletedEventDetail = {
+    completeContour({
       annotation,
-      changeType: ChangeTypes.Completed,
       contourHoleProcessingEnabled,
-    };
-
-    triggerEvent(eventTarget, eventType, eventDetail);
+      changeType: ChangeTypes.Completed,
+    });
   };
 
   /**
@@ -798,7 +793,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
   private _activateDraw = (element) => {
     state.isInteractingWithTool = true;
 
-    element.addEventListener(Events.KEY_DOWN, this._keyDownCallback);
     element.addEventListener(Events.MOUSE_MOVE, this._mouseMoveCallback);
     element.addEventListener(Events.MOUSE_DOWN, this._mouseDownCallback);
     element.addEventListener(
@@ -817,10 +811,9 @@ class SplineROITool extends ContourSegmentationBaseTool {
     );
   };
 
-  private _deactivateDraw = (element) => {
+  protected _deactivateDraw = (element) => {
     state.isInteractingWithTool = false;
 
-    element.removeEventListener(Events.KEY_DOWN, this._keyDownCallback);
     element.removeEventListener(Events.MOUSE_MOVE, this._mouseMoveCallback);
     element.removeEventListener(Events.MOUSE_DOWN, this._mouseDownCallback);
     element.removeEventListener(
@@ -912,47 +905,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     const { drawPreviewEnabled } = this.configuration.spline;
 
-    // Rehydrated annotations restored from SR have type but no instance — create it lazily.
-    if (annotation.data.spline && !annotation.data.spline.instance) {
-      annotation.data.spline.instance = new (this._getSplineConfig(
-        annotation.data.spline.type
-      ).Class)();
-    }
+    const splineConfig = this._getSplineConfig(data.spline.type);
 
-    const splineType = annotation.data.spline.type;
-    const splineConfig = this._getSplineConfig(splineType);
-    const spline = annotation.data.spline.instance;
-
-    const childAnnotations = getChildAnnotations(annotation);
-    const missingAnnotation = childAnnotations.findIndex((it) => !it);
-    if (missingAnnotation !== -1) {
-      // Child annotations go AWOL for a variety of reasons, so report is specifically here
-      throw new Error(
-        `Can't find annotation for child ${annotation.childAnnotationUIDs.join()}`
-      );
-    }
-    // Update current and all child annotations/splines
-    const splineAnnotationsGroup = [annotation, ...childAnnotations].filter(
-      (annotation) => this._isSplineROIAnnotation(annotation)
-    ) as SplineROIAnnotation[];
-
-    splineAnnotationsGroup.forEach((annotation) => {
-      const spline = this._updateSplineInstance(element, annotation);
-      const splinePolylineCanvas = spline.getPolylinePoints();
-
-      this.updateContourPolyline(
-        annotation,
-        {
-          points: splinePolylineCanvas,
-          closed: data.contour.closed,
-          targetWindingDirection: ContourWindingDirection.Clockwise,
-        },
-        viewport,
-        { updateWindingDirection: data.contour.closed }
-      );
-    });
-
-    // Let the base class render the contour
+    if (this._isSplineROIAnnotation(annotation))
+      this.updateOutline(annotation, viewport);
+    const spline = data.spline.instance;
     super.renderAnnotationInstance(renderContext);
 
     this.updateCachedStats(annotation, targetId, enabledElement);
@@ -963,8 +920,13 @@ class SplineROITool extends ContourSegmentationBaseTool {
       // Not locked or creating and hovering over handle, so render handle.
       activeHandleCanvasCoords = [canvasCoordinates[activeHandleIndex]];
     }
+    const handlesShown = !!(
+      activeHandleCanvasCoords ||
+      newAnnotation ||
+      highlighted
+    );
 
-    if (activeHandleCanvasCoords || newAnnotation || highlighted) {
+    if (handlesShown) {
       const handleGroupUID = '0';
 
       // Move this call to the base class (contour seg) in the near future
@@ -1028,7 +990,12 @@ class SplineROITool extends ContourSegmentationBaseTool {
       }
     }
 
-    if (splineConfig.showControlPointsConnectors) {
+    // The connectors help to edit. A spline of a segmentation shows them with
+    // its handles; at rest it looks like every contour of its segmentation.
+    if (
+      splineConfig.showControlPointsConnectors &&
+      (handlesShown || !this.isSegmentationContour(annotation))
+    ) {
       const controlPointsConnectors = [...canvasCoordinates];
 
       // Connect the last point to the first one when the spline is closed
@@ -1048,19 +1015,10 @@ class SplineROITool extends ContourSegmentationBaseTool {
       );
     }
 
-    this._renderStats(annotation, enabledElement, svgDrawingHelper);
+    // A segmentation shows no statistics text, as a labelmap shows none.
+    if (!this.isSegmentationContour(annotation))
+      this._renderStats(annotation, enabledElement, svgDrawingHelper);
 
-    if (this.fireChangeOnUpdate?.annotationUID === annotationUID) {
-      this.triggerChangeEvent(
-        annotation,
-        enabledElement,
-        this.fireChangeOnUpdate.changeType,
-        this.fireChangeOnUpdate.contourHoleProcessingEnabled
-      );
-      this.fireChangeOnUpdate = null;
-    }
-
-    annotation.invalidated = false;
     return true;
   }
 
@@ -1152,13 +1110,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const styleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
       annotationUID: annotation.annotationUID,
     };
     const textLines = this.configuration.getTextLines(data, targetId);
-    if (!textLines || textLines.length === 0) {
-      return;
-    }
     const canvasCoordinates = data.handles.points.map((p) =>
       viewport.worldToCanvas(p)
     );
@@ -1193,7 +1149,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const { renderingEngine, viewport } = enabledElement;
     const { canvasToWorld } = viewport;
 
-    const { instance: spline } = data.spline;
+    const spline = this._updateSplineInstance(element, annotation);
     const canvasPos = evt.detail.currentPoints.canvas;
     const closestPointInfo = spline.getClosestPoint(canvasPos);
 
@@ -1202,19 +1158,28 @@ class SplineROITool extends ContourSegmentationBaseTool {
     }
 
     // Add a point at the `u` position from Parameter Space
+    if (!this.createMemo(element, annotation)) return;
+    if (!this.memo) return;
     const { index, point: canvasPoint } = spline.addControlPointAtU(
       closestPointInfo.uValue
     );
 
     data.handles.points.splice(index, 0, canvasToWorld(canvasPoint));
+    this.updateOutline(annotation, viewport);
+    this.triggerAnnotationModified(
+      annotation,
+      enabledElement,
+      ChangeTypes.HandlesUpdated
+    );
+    this.doneEditMemo();
     annotation.invalidated = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   private _deleteControlPointByIndex(
@@ -1227,20 +1192,30 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     // There is no curve with only 2 points
     if (controlPoints.length === 3) {
-      removeAnnotation(annotation.annotationUID);
+      removeAnnotation(annotation.annotationUID, {
+        viewport: enabledElement.viewport,
+        recordHistory: true,
+      });
     } else {
+      if (!this.createMemo(element, annotation)) return;
+      if (!this.memo) return;
       controlPoints.splice(controlPointIndex, 1);
+      this.updateOutline(annotation, enabledElement.viewport);
+      this.triggerAnnotationModified(
+        annotation,
+        enabledElement,
+        ChangeTypes.HandlesUpdated
+      );
+      this.doneEditMemo();
     }
-
-    const { renderingEngine } = enabledElement;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     annotation.invalidated = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   }
 
   deleteControlPointCallback = (
@@ -1258,7 +1233,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const eventDetail = evt.detail;
     const { element, currentPoints } = eventDetail;
     const { canvas: canvasPos } = currentPoints;
-    const { instance: spline } = annotation.data.spline;
+    const spline = this._updateSplineInstance(element, annotation);
     const closestControlPoint = spline.getClosestControlPointWithinDistance(
       canvasPos,
       maxDist
@@ -1293,6 +1268,43 @@ class SplineROITool extends ContourSegmentationBaseTool {
     return Object.assign({ type }, DEFAULT_SPLINE_CONFIG, splineConfigs[type]);
   }
 
+  private updateOutline(
+    annotation: SplineROIAnnotation,
+    viewport: Types.IViewport
+  ) {
+    const spline = this._updateSplineInstance(viewport.element, annotation);
+    const closed = annotation.data.contour.closed;
+    const { worldToCanvas } = viewport;
+    const [anchor] = annotation.data.handles.points;
+    const normal = annotation.metadata?.viewPlaneNormal;
+    // A volume pane can cut the slice at another depth than the pane where the
+    // points were set. The outline stays in the plane of its points, so that
+    // two such panes do not move it back and forth.
+    const canvasToWorld = (canvasPoint: Types.Point2): Types.Point3 => {
+      const world = viewport.canvasToWorld(canvasPoint);
+      if (!anchor || !normal) return world;
+      const toAnchor = vec3.subtract([0, 0, 0], anchor, world);
+      return vec3.scaleAndAdd(
+        [0, 0, 0],
+        world,
+        normal,
+        vec3.dot(toAnchor, normal)
+      ) as Types.Point3;
+    };
+    this.updateContourPolyline(
+      annotation,
+      {
+        points: spline.getPolylinePoints(),
+        closed,
+        targetWindingDirection: ContourWindingDirection.Clockwise,
+      },
+      { canvasToWorld, worldToCanvas },
+      { updateWindingDirection: closed }
+    );
+  }
+
+  /** The curve of a spline in the canvas space of one pane. All panes share the
+   * curve object, so it holds the points of the pane that asked last. */
   private _updateSplineInstance(
     element: HTMLDivElement,
     annotation: SplineROIAnnotation
@@ -1301,8 +1313,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const { viewport } = enabledElement;
     const { worldToCanvas } = viewport;
     const { data } = annotation;
-    const { type: splineType, instance: spline } = annotation.data.spline;
-    const splineConfig = this._getSplineConfig(splineType);
+    const splineConfig = this._getSplineConfig(data.spline.type);
+    // A record that was restored, copied or read from an SR gets its curve here.
+    if (!isCurve(data.spline.instance))
+      data.spline.instance = new splineConfig.Class();
+    const spline = data.spline.instance;
     const worldPoints = data.handles.points;
     const canvasPoints = worldPoints.map(worldToCanvas);
     const resolution =
@@ -1363,6 +1378,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const { viewport } = enabledElement;
     const { cachedStats } = data;
     const { polyline: points } = data.contour;
+    const finishPass = startStatsPass(annotation);
     const targetIds = Object.keys(cachedStats);
 
     for (let i = 0; i < targetIds.length; i++) {
@@ -1380,7 +1396,8 @@ class SplineROITool extends ContourSegmentationBaseTool {
       const { calibrate, area } = this.getCalibratedContourArea(
         viewport,
         image,
-        points
+        points,
+        annotation.data.contour.holes
       );
 
       cachedStats[targetId] = {
@@ -1389,6 +1406,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
         areaUnit: calibrate.areaUnit,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;
@@ -1406,64 +1424,20 @@ class SplineROITool extends ContourSegmentationBaseTool {
   };
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options?: {
-      annotationUID?: string;
-      splineType?: SplineTypesEnum;
-      toolInstance?: SplineROITool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): SplineROIAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-
+    options?: HydrateOptions<SplineROITool> & { splineType?: SplineTypesEnum }
+  ): SplineROIAnnotation | undefined => {
     if (points.length < SPLINE_MIN_POINTS) {
       cs3dLogger.warn('Spline requires at least 3 control points');
       return;
     }
-
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      viewUp,
-      instance,
-      viewport,
-    } = this.hydrateBase<SplineROITool>(
-      SplineROITool,
-      enabledElement,
-      points,
-      options
-    );
-
-    // Create appropriate spline instance based on type or default
-    const splineType = options?.splineType || SplineTypesEnum.CatmullRom;
-    const splineConfig = instance._getSplineConfig(splineType);
-    const SplineClass = splineConfig.Class;
+    const base = this.hydrateBase(SplineROITool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement, instance } = base;
+    const splineType = options?.splineType ?? SplineTypesEnum.CatmullRom;
+    const SplineClass = instance._getSplineConfig(splineType).Class;
     const splineInstance = new SplineClass();
-
-    /**
-     * The following appears to be done when rendering the spline, so don't need
-     * to do it here. This is helpful anyways because if we are adding an
-     * annotation to an image/plane that is not currently displayed we can't get
-     * the canvas coordinates for the points.
-     */
-    // Convert world points to canvas for the spline
-    // const canvasPoints = points.map((point) => viewport.worldToCanvas(point));
-    // splineInstance.setControlPoints(canvasPoints);
-    // const splinePolylineCanvas = splineInstance.getPolylinePoints();
-    // const splinePolylineWorld = splinePolylineCanvas.map((point) =>
-    //   viewport.canvasToWorld(point)
-    // );
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
     const annotation = {
       annotationUID: options?.annotationUID || utilities.uuidv4(),
       data: {
@@ -1486,18 +1460,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
       invalidated: true,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as SplineROIAnnotation;
   };
 }
 

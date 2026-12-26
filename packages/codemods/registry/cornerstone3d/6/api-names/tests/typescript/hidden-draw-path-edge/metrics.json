@@ -1,0 +1,52 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "ensureVolume: ensureVolume() is internal in 6.0: the library moves a pane to the volume of its images by itself where only a volume draws what is asked (another plane, a slab, Crosshairs; a layer or a segmentation of another series is cut out of its own volume), so delete the call; its answer is always what the pane can draw"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "ensureVolume: ensureVolume() is internal in 6.0: the library moves a pane to the volume of its images by itself where only a volume draws what is asked (another plane, a slab, Crosshairs; a layer or a segmentation of another series is cut out of its own volume), so delete the call; its answer is always what the pane can draw"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "17",
+        "rule": "ensureVolume: ensureVolume() is internal in 6.0: the library moves a pane to the volume of its images by itself where only a volume draws what is asked (another plane, a slab, Crosshairs; a layer or a segmentation of another series is cut out of its own volume), so delete the call; its answer is always what the pane can draw"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "18",
+        "rule": "ensureVolume: ensureVolume() is internal in 6.0: the library moves a pane to the volume of its images by itself where only a volume draws what is asked (another plane, a slab, Crosshairs; a layer or a segmentation of another series is cut out of its own volume), so delete the call; its answer is always what the pane can draw"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "23",
+        "rule": "ensureVolume: ensureVolume() is internal in 6.0: the library moves a pane to the volume of its images by itself where only a volume draws what is asked (another plane, a slab, Crosshairs; a layer or a segmentation of another series is cut out of its own volume), so delete the call; its answer is always what the pane can draw"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "ensureVolume: ensureVolume() is internal in 6.0: the library moves a pane to the volume of its images by itself where only a volume draws what is asked (another plane, a slab, Crosshairs; a layer or a segmentation of another series is cut out of its own volume), so delete the call; its answer is always what the pane can draw"
+      },
+      "count": 1
+    }
+  ]
+}

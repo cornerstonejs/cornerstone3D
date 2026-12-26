@@ -17,8 +17,7 @@
  * So we mock only `getEnabledElement` below, keeping every other real
  * `@cornerstonejs/core` export (this is safe/fast - confirmed empirically
  * that importing the real package in jsdom works fine for the pure-math
- * helpers used elsewhere in this file, e.g. `utilities.isEqual` and the
- * `StackViewport` class reference used for `instanceof` checks).
+ * helpers used elsewhere in this file, e.g. `utilities.isEqual`).
  */
 jest.mock('@cornerstonejs/core', () => {
   const actual = jest.requireActual('@cornerstonejs/core');
@@ -29,7 +28,7 @@ jest.mock('@cornerstonejs/core', () => {
 });
 
 import { describe, it, expect } from '@jest/globals';
-import { StackViewport, getEnabledElement } from '@cornerstonejs/core';
+import { getEnabledElement } from '@cornerstonejs/core';
 
 import containsPoint from '../../src/utilities/math/polyline/containsPoint';
 import containsPoints from '../../src/utilities/math/polyline/containsPoints';
@@ -131,6 +130,49 @@ describe('containsPoint', () => {
     expect(containsPoint(square, [5, 5], { holes: [hole] })).toBe(false);
     expect(containsPoint(square, [1, 1], { holes: [hole] })).toBe(true);
   });
+
+  it('includes the closing edge when closed is true', () => {
+    // Closing [last, first] edge on the right (x = 10)
+    const rightClosing = [
+      [10, 0],
+      [0, 0],
+      [0, 10],
+      [10, 10],
+    ];
+    expect(containsPoint(rightClosing, [5, 5], { closed: true })).toBe(true);
+    expect(containsPoint(square, [-1, 5], { closed: true })).toBe(false);
+  });
+
+  it.each([0, 1, 2, 3])(
+    'gives the same answer for a closed square that starts at corner %i',
+    (start) => {
+      const turned = [...square.slice(start), ...square.slice(0, start)];
+      const repeated = [...turned, turned[0]];
+      for (let x = -2.5; x < 13; x++) {
+        for (let y = -2.5; y < 13; y++) {
+          const inside = x > 0 && x < 10 && y > 0 && y < 10;
+          for (const outline of [turned, repeated]) {
+            expect([x, y, containsPoint(outline, [x, y])]).toEqual([
+              x,
+              y,
+              inside,
+            ]);
+            expect([
+              x,
+              y,
+              containsPoint(outline, [x, y], { closed: true }),
+            ]).toEqual([x, y, inside]);
+          }
+        }
+      }
+    }
+  );
+
+  it('leaves the closing edge out when closed is false', () => {
+    // The closing edge of the square is the left one, at x = 0
+    expect(containsPoint(square, [-1, 5], { closed: false })).toBe(true);
+    expect(containsPoint(square, [5, 5], { closed: false })).toBe(true);
+  });
 });
 
 describe('containsPoints', () => {
@@ -214,6 +256,24 @@ describe('isClosed', () => {
 });
 
 describe('getAABB', () => {
+  it('reads a packed 3D mesh within its typed array view', () => {
+    const mesh = new Float32Array([99, 0, -7, 1, -3, 2, 5, 3, 0, -5, -99]);
+    expect(getAABB(mesh.subarray(1, 10), { numDimensions: 3 })).toEqual({
+      minX: -3,
+      maxX: 3,
+      minY: -7,
+      maxY: 2,
+      minZ: -5,
+      maxZ: 5,
+    });
+  });
+
+  it('rejects a partially packed point', () => {
+    expect(() => getAABB([1, 2, 3, 4], { numDimensions: 3 })).toThrow(
+      RangeError
+    );
+  });
+
   it('computes the bounding box of a 2D polyline', () => {
     expect(getAABB(square)).toEqual({ minX: 0, maxX: 10, minY: 0, maxY: 10 });
   });
@@ -633,34 +693,48 @@ describe('projectTo2D', () => {
     ]);
   });
 
-  it('throws when no shared dimension can be found (oblique plane)', () => {
-    const oblique = [
-      [0, 0, 0],
-      [1, 1, 1],
-      [2, 0, 3],
-    ];
-    expect(() => projectTo2D(oblique)).toThrow();
+  it('drops the dimension closest to the normal of an oblique plane', () => {
+    // The plane z = x / 2 + y / 4, seen from above, and turned on its side.
+    const at = ([x, y]) => [x, y, x / 2 + y / 4];
+    const turn = ([x, y, z]) => [z, x, y];
+    const oblique = square.map(at);
+    expect(projectTo2D(oblique)).toEqual({
+      sharedDimensionIndex: 2,
+      projectedPolyline: square,
+    });
+    expect(projectTo2D(oblique.map(turn)).sharedDimensionIndex).toBe(0);
+    for (const [point, inside] of [
+      [[5, 5], true],
+      [[11, 5], false],
+      [[5, -1], false],
+    ]) {
+      expect(isPointInsidePolyline3D(at(point), oblique)).toBe(inside);
+      expect(isPointInsidePolyline3D(turn(at(point)), oblique.map(turn))).toBe(
+        inside
+      );
+    }
   });
 });
 
 describe('getSubPixelSpacingAndXYDirections', () => {
-  // `isGenericViewport`/`getViewportContentMode` are duck-typed (they only
-  // check for method presence), and `StackViewport` is only used for an
-  // `instanceof` check - so plain stub objects work without needing to
-  // mock `@cornerstonejs/core` for this function specifically.
+  // How the viewport draws comes from its `getCurrentMode`, read where the
+  // member is present. So plain
+  // stub objects work without needing to mock `@cornerstonejs/core` for this
+  // function specifically.
 
   it('reads spacing/direction straight off the image data for a stack (image-slice) viewport', () => {
-    const viewport = Object.create(StackViewport.prototype);
-    viewport.getImageData = () => ({
-      // direction is a 9-element row-major 3x3 matrix: rows are iVector,
-      // jVector, kVector.
-      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      spacing: [0.5, 0.25],
-    });
+    const viewport = {
+      getCurrentMode: () => 'stack',
+      getImageData: () => ({
+        // direction is a 9-element row-major 3x3 matrix: rows are iVector,
+        // jVector, kVector.
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        spacing: [0.5, 0.25],
+      }),
+    };
 
     const result = getSubPixelSpacingAndXYDirections(viewport, 10);
 
-    expect(viewport instanceof StackViewport).toBe(true);
     expect(result.xDir).toEqual([1, 0, 0]);
     expect(result.yDir).toEqual([0, 1, 0]);
     // subPixelResolution divides the native spacing: 0.5/10 and 0.25/10.
@@ -672,13 +746,20 @@ describe('getSubPixelSpacingAndXYDirections', () => {
     // Identity direction matrix (i=x, j=y, k=z), spacing [1,1,2] (mm per
     // voxel along i,j,k). Axial view: normal along +k, up along -y.
     const viewport = {
+      setDisplaySets: () => undefined,
+      setDisplaySetAppearance: () => undefined,
+      setViewState: () => undefined,
+      getCurrentMode: () => 'volume',
       getImageData: () => ({
         direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
         spacing: [1, 1, 2],
       }),
-      getCamera: () => ({
-        viewPlaneNormal: [0, 0, 1],
-        viewUp: [0, -1, 0],
+      getViewReference: () => ({}),
+      getResolvedView: () => ({
+        toICamera: () => ({
+          viewPlaneNormal: [0, 0, 1],
+          viewUp: [0, -1, 0],
+        }),
       }),
     };
 

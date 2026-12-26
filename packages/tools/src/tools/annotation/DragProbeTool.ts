@@ -6,7 +6,7 @@ import {
   drawHandles as drawHandlesSvg,
   drawTextBox as drawTextBoxSvg,
 } from '../../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import { hideElementCursor } from '../../cursors/elementCursor';
 import { Events } from '../../enums';
 import type {
@@ -17,7 +17,7 @@ import type {
   ToolProps,
 } from '../../types';
 
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import ProbeTool from './ProbeTool';
 import type { ProbeAnnotation } from '../../types/ToolSpecificAnnotationTypes';
@@ -29,11 +29,12 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 );
 
 class DragProbeTool extends ProbeTool {
+  static annotationKind = 'toolState' as const;
   static toolName = 'DragProbe';
 
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     newAnnotation?: boolean;
   } | null;
   eventDispatchDetail: {
@@ -105,7 +106,7 @@ class DragProbeTool extends ProbeTool {
       },
     };
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -113,7 +114,7 @@ class DragProbeTool extends ProbeTool {
     this.editData = {
       annotation,
       newAnnotation: true,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateModify(element);
 
@@ -121,7 +122,7 @@ class DragProbeTool extends ProbeTool {
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -157,6 +158,7 @@ class DragProbeTool extends ProbeTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -241,7 +243,21 @@ function defaultGetTextLines(data, targetId): string[] {
 
   textLines.push(`(${index[0]}, ${index[1]}, ${index[2]})`);
 
-  textLines.push(`${value.toFixed(2)} ${modalityUnit}`);
+  // A color image gives an RGB value, and an ultrasound region gives one value
+  // per axis with its own unit, as in ProbeTool.
+  if (value instanceof Array && modalityUnit instanceof Array) {
+    for (let i = 0; i < value.length; i++) {
+      textLines.push(
+        `${cornerstoneUtilities.roundNumber(value[i])} ${modalityUnit[i]}`
+      );
+    }
+  } else if (value instanceof Array) {
+    textLines.push(
+      `${cornerstoneUtilities.roundNumber(value)} ${modalityUnit}`
+    );
+  } else {
+    textLines.push(`${value.toFixed(2)} ${modalityUnit}`);
+  }
 
   return textLines;
 }

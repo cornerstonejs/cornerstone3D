@@ -1,6 +1,6 @@
 import { vtkSharedVolumeMapper } from '../vtkClasses';
 import { getConfiguration, getLossyDownsampling } from '../../init';
-import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkOpenGLTexture from '@kitware/vtk.js/Rendering/OpenGL/Texture';
 import macro from '@kitware/vtk.js/macros';
 import vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
@@ -77,6 +77,16 @@ export function setIdleSampleDistanceMultiplier(
     mapper,
     Number.isFinite(multiplier) ? Math.max(multiplier, 0.001) : 1
   );
+}
+
+/**
+ * Forgets the multiplier that a viewport set for a mapper, which then samples
+ * with the one of the configuration.
+ *
+ * @returns Whether a viewport had set one.
+ */
+export function clearIdleSampleDistanceMultiplier(mapper: object): boolean {
+  return idleSampleDistanceMultipliers.delete(mapper);
 }
 
 /**
@@ -170,6 +180,13 @@ export default function createVolumeMapper(
  * in the memory record, and a grid above the limits of the GPU settings logs a
  * warning.
  *
+ * The new mapper reads its own copy of the image data: the same geometry and
+ * fields, with point data of its own. The image data of the shared mapper is
+ * the volume's, which every other viewport of the volume renders from, so the
+ * scalars set here, and what callers do to them, must stay off it. The copy is
+ * shallow and made once. Read its geometry, don't set it: a shallow copy in
+ * vtk.js shares the index-to-world matrices of its source.
+ *
  * @param sharedMapper - The shared mapper to convert.
  * @returns The converted volume mapper.
  */
@@ -186,8 +203,13 @@ export function convertMapperToNotSharedMapper(sharedMapper: vtkVolumeMapper) {
     values,
   });
 
-  imageData.getPointData().setScalars(scalarArray);
-  volumeMapper.setInputData(imageData);
+  // A shallow copy gets new point data, so the scalars set on it don't reach
+  // the volume's image data.
+  const ownImageData = vtkImageData.newInstance();
+  ownImageData.shallowCopy(imageData);
+  ownImageData.getPointData().setScalars(scalarArray);
+
+  volumeMapper.setInputData(ownImageData);
   volumeMapper.setMaximumSamplesPerRay(sharedMapper.getMaximumSamplesPerRay());
   volumeMapper.setSampleDistance(sharedMapper.getSampleDistance());
 

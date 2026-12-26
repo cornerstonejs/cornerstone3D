@@ -1,0 +1,228 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "100",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "107",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "110",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "117",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "118",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "126",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "126",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "144",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "148",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "153",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "156",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "'planarnext': a removed type in another case, 6.0 has 'planar'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "161",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "164",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "18",
+        "rule": "'volume3dnext': a removed type in another case, 6.0 has 'volume3d'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "35",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "39",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "52",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "54",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "61",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "62",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "71",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "72",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "78",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "79",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "87",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "90",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "98",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    }
+  ]
+}

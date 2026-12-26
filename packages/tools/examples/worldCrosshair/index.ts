@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
   eventTarget,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -33,7 +33,7 @@ const { MouseBindings } = csToolsEnums;
 const { ViewportType, OrientationAxis } = Enums;
 
 const volumeId = 'cornerstoneStreamingImageVolume:WORLD_CROSSHAIR_CT';
-const mprDataId = 'worldCrosshair:ct-mpr';
+const mprDisplaySetId = 'worldCrosshair:ct-mpr';
 const toolGroupId = 'WORLD_CROSSHAIR_TOOLGROUP_ID';
 const viewportIds = ['CT_AXIAL', 'CT_SAGITTAL', 'CT_CORONAL'];
 const orientations = [
@@ -46,7 +46,7 @@ const renderingEngineId = 'myRenderingEngine';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'World Crosshair (Reference Point)',
-  'The WorldCrosshairTool stores one persistent world-space reference point, running on native PLANAR_NEXT (generic) viewports. Click to set the point; it stays fixed in world space while you scroll, pan and zoom. Points off the current slice are drawn dashed with their signed distance.'
+  'The WorldCrosshairTool stores one persistent world-space reference point, running on PLANAR viewports. Click to set the point; it stays fixed in world space while you scroll, pan and zoom. Points off the current slice are drawn dashed with their signed distance.'
 );
 
 const size = '500px';
@@ -131,8 +131,8 @@ addDropdownToToolbar({
       ...instance.configuration,
       offSliceDisplay: selectedValue,
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      viewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      viewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });
@@ -174,7 +174,7 @@ async function run() {
   viewportIds.forEach((viewportId, index) => {
     renderingEngine.enableElement({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: elements[index],
       defaultOptions: {
         orientation: orientations[index],
@@ -184,11 +184,9 @@ async function run() {
   });
 
   // One shared volume display set across the three MPR viewports.
-  utilities.genericViewportDisplaySetMetadataProvider.add(mprDataId, {
+  displaySetRegistry.add(mprDisplaySetId, {
     imageIds,
-    kind: 'planar',
     volumeId,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
   });
 
   await Promise.all(
@@ -197,8 +195,11 @@ async function run() {
         viewportId
       ) as PlanarViewport;
       return viewport.setDisplaySets({
-        displaySetId: mprDataId,
-        options: { orientation: orientations[index] },
+        displaySetId: mprDisplaySetId,
+        options: {
+          orientation: orientations[index],
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
+        },
       });
     })
   );
@@ -207,7 +208,9 @@ async function run() {
     const viewport = getRenderingEngine(renderingEngineId).getViewport(
       viewportId
     ) as PlanarViewport;
-    viewport.setDisplaySetPresentation(mprDataId, { voiRange: ctVoiRange });
+    viewport.setDisplaySetAppearance(mprDisplaySetId, {
+      voiRange: ctVoiRange,
+    });
   });
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);

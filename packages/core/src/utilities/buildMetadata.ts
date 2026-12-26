@@ -4,6 +4,7 @@ import { getValidVOILUTFunction } from './voiLUTFunction';
 import type IImage from '../types/IImage';
 import type { ImagePlaneModule } from '../types';
 import type IImageCalibration from '../types/IImageCalibration';
+import getCalibratedPixelSize, { planeHasPixelSpacing } from './pixelSize';
 
 export interface BuildMetadataResult {
   scalingFactor: number;
@@ -58,6 +59,7 @@ export function getImagePlaneModule(imageId: string): ImagePlaneModule {
   const newImagePlaneModule: ImagePlaneModule = {
     ...imagePlaneModule,
     usingDefaultValues: true,
+    hasPixelSpacing: planeHasPixelSpacing(imagePlaneModule),
   };
 
   newImagePlaneModule.columnPixelSpacing ||= 1;
@@ -94,7 +96,7 @@ export function calibrateImagePlaneModule(
   const calibration = metaData.get('calibratedPixelSpacing', imageId);
   const isUpdated = currentCalibration !== calibration;
   const { scale } = calibration || {};
-  const hasPixelSpacing = scale > 0 || imagePlaneModule.rowPixelSpacing > 0;
+  const hasPixelSpacing = !!getCalibratedPixelSize(imageId, imagePlaneModule);
   imagePlaneModule.calibration = calibration;
 
   if (!isUpdated) {
@@ -131,7 +133,8 @@ export function buildMetadata(image: IImage): BuildMetadataResult {
 
   const { windowWidth, windowCenter, voiLUTFunction } = image;
 
-  const { modality } = metaData.get(MetadataModules.GENERAL_SERIES, imageId);
+  const { modality } =
+    metaData.get(MetadataModules.GENERAL_SERIES, imageId) ?? {};
   const imageIdScalingFactor = metaData.get(MetadataModules.SCALING, imageId);
   const calibration = metaData.get(MetadataModules.CALIBRATION, imageId);
 

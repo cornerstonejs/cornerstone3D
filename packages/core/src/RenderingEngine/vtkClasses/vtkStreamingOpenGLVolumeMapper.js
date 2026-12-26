@@ -1,4 +1,5 @@
 import macro from '@kitware/vtk.js/macros';
+import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import vtkOpenGLVolumeMapper from '@kitware/vtk.js/Rendering/OpenGL/VolumeMapper';
@@ -13,13 +14,165 @@ import canUseFloatOpacityTexture from './canUseFloatOpacityTexture';
 import takeBoundScalarTexture from './takeBoundScalarTexture';
 import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
 import { noteTextureRendered } from '../../utilities/gpuAllocationTracker';
+import { getRenderingCapabilities } from '../../utilities/renderingCapabilities';
 import gridFitsGpuSettings from './gridFitsGpuSettings';
+import trackSharedGraphicsResources from './trackSharedGraphicsResources';
+import { isSampleCountPin } from '../helpers/volume3DTargetFps';
+import {
+  SAMPLE_LIMIT_UNIFORM,
+  skipGradientOfClearSamples,
+  takeSampleLimit,
+} from './volumeFragmentShader';
 import { coreLog } from '../../utilities/logger';
 
 const log = coreLog.getLogger(
   'RenderingEngine',
   'vtkStreamingOpenGLVolumeMapper'
 );
+
+/**
+ * Whether anything else than vtk.js puts code into the shader: an application, a
+ * tool or a render pass. A drag of a 3D view that sets the largest number of
+ * samples (`volume3DTargetFps`) writes a number and no code.
+ */
+function hasCustomCode(model) {
+  const {
+    ShaderReplacements,
+    VertexShaderCode,
+    FragmentShaderCode,
+    GeometryShaderCode,
+  } = model.renderable.getViewSpecificProperties().OpenGL ?? {};
+
+  return Boolean(
+    model.lastRenderPassShaderReplacement ||
+      VertexShaderCode ||
+      FragmentShaderCode ||
+      GeometryShaderCode ||
+      // vtk.js takes all that has a length.
+      Array.from(ShaderReplacements ?? []).some(
+        (replacement) => !isSampleCountPin(replacement)
+      )
+  );
+}
+
+/**
+ * Whether a sample of opacity 0 can end before its light
+ * (`skipGradientOfClearSamples`).
+ *
+ * The gradient scales the opacity by a number between two limits, and only a
+ * finite number keeps 0 at 0. So the voxels are whole numbers, and neither the
+ * limits nor what vtk.js makes of them is near the largest number. Limits with the
+ * same gradient value divide by 0, for example.
+ */
+function canSkipLight(model, actor) {
+  const {
+    numberOfComponents,
+    numberOfLights,
+    colorForValueFunctionId,
+    gradientOpacityEnabled,
+  } = model.previousState;
+
+  if (
+    !numberOfLights ||
+    numberOfComponents !== 1 ||
+    colorForValueFunctionId !== 0 ||
+    // WebGL without a GPU computes both ways of a condition. A preset that
+    // shows air, such as CT-Chest-Vessels, skips next to nothing and is slower.
+    getRenderingCapabilities().softwareRasterizer
+  ) {
+    return false;
+  }
+
+  if (!gradientOpacityEnabled) {
+    return true;
+  }
+
+  const [{ imageData, inputIndex }] = model.currentValidInputs;
+  const { dataType } = model.scalarTextures[0]?.getTextureParameters?.() ?? {};
+  const property = actor.getProperties()[inputIndex];
+  const value = property.getGradientOpacityMinimumValue(0);
+  const opacity = property.getGradientOpacityMinimumOpacity(0);
+  const maximumValue = property.getGradientOpacityMaximumValue(0);
+  const maximumOpacity = property.getGradientOpacityMaximumOpacity(0);
+  const slope = (maximumOpacity - opacity) / (maximumValue - value);
+  const perLength = imageData.getSpacing().map((length) => 1 / length);
+
+  return (
+    /^(Int|Uint)/.test(dataType) &&
+    [
+      value,
+      opacity,
+      maximumValue,
+      maximumOpacity,
+      slope,
+      slope * value,
+      ...perLength,
+    ].every((number) => Math.abs(number) < 1e9)
+  );
+}
+
+/**
+ * Changes the shader that vtk.js has finished, as `volumeFragmentShader` says.
+ * A shader with custom code stays as it is.
+ *
+ * Volumes then share a program more often. Each draw of vtk.js sets all of its
+ * uniforms, so none has the value of another volume.
+ */
+function adaptVolumeShader(publicAPI, model) {
+  const { buildShaders, getNeedToRebuildShaders, setMapperShaderParameters } =
+    publicAPI;
+  /**
+   * What vtk.js wrote last, when it has no custom code. vtk.js takes over some
+   * changes of an application only when it writes the shader for another reason.
+   * `canSkipLight` is no such reason, so it starts from this text.
+   */
+  let shadersOfVtk;
+  /** The number that the shader of this mapper had before; none when it has it. */
+  let sampleLimit;
+  let skipsLight;
+
+  publicAPI.getNeedToRebuildShaders = (cellBO, ren, actor) => {
+    if (getNeedToRebuildShaders(cellBO, ren, actor)) {
+      shadersOfVtk = undefined;
+
+      return true;
+    }
+
+    return Boolean(shadersOfVtk) && skipsLight !== canSkipLight(model, actor);
+  };
+
+  publicAPI.buildShaders = (shaders, ren, actor) => {
+    if (!shadersOfVtk) {
+      buildShaders(shaders, ren, actor);
+      sampleLimit = undefined;
+
+      if (hasCustomCode(model)) {
+        return;
+      }
+
+      shadersOfVtk = { ...shaders };
+    }
+
+    const { Fragment } = shadersOfVtk;
+
+    skipsLight = canSkipLight(model, actor);
+
+    const taken = takeSampleLimit(
+      skipsLight ? skipGradientOfClearSamples(Fragment) : Fragment
+    );
+
+    Object.assign(shaders, shadersOfVtk, { Fragment: taken.shader });
+    sampleLimit = taken.sampleLimit;
+  };
+
+  publicAPI.setMapperShaderParameters = (cellBO, ren, actor) => {
+    setMapperShaderParameters(cellBO, ren, actor);
+
+    if (sampleLimit !== undefined) {
+      cellBO.getProgram()?.setUniformi(SAMPLE_LIMIT_UNIFORM, sampleLimit);
+    }
+  };
+}
 
 /**
  * vtkStreamingOpenGLVolumeMapper - A derived class of the core vtkOpenGLVolumeMapper class.
@@ -32,46 +185,9 @@ const log = coreLog.getLogger(
 function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLVolumeMapper');
 
-  // Associate a reference counter to each graphics resource
-  const graphicsResourceReferenceCount = new Map();
+  const useSharedResource = trackSharedGraphicsResources(publicAPI);
 
-  function decreaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
-    }
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount - 1;
-    if (newCount <= 0) {
-      openGLRenderWindow.unregisterGraphicsResourceUser(coreObject, publicAPI);
-      graphicsResourceReferenceCount.delete(coreObject);
-    } else {
-      graphicsResourceReferenceCount.set(coreObject, newCount);
-    }
-  }
-
-  function increaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
-    }
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount + 1;
-    graphicsResourceReferenceCount.set(coreObject, newCount);
-    if (oldCount <= 0) {
-      openGLRenderWindow.registerGraphicsResourceUser(coreObject, publicAPI);
-    }
-  }
-
-  function replaceGraphicsResource(
-    openGLRenderWindow,
-    oldResourceCoreObject,
-    newResourceCoreObject
-  ) {
-    if (oldResourceCoreObject === newResourceCoreObject) {
-      return;
-    }
-    decreaseGraphicsResourceCount(openGLRenderWindow, oldResourceCoreObject);
-    increaseGraphicsResourceCount(openGLRenderWindow, newResourceCoreObject);
-  }
+  adaptVolumeShader(publicAPI, model);
 
   /**
    * Renders the volume. A texture with no storage, refused by the GPU
@@ -79,6 +195,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
    * would activate it with no handle; the next build tries the upload again.
    */
   publicAPI.renderPiece = (ren, actor) => {
+    // The texture that this node still has is not the one of the view.
+    if (model.renderable.getReferenceByName('drawsNothing')) {
+      return;
+    }
+
     publicAPI.invokeEvent({ type: 'StartEvent' });
 
     // Get the valid image data inputs
@@ -290,12 +411,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     } else {
       model.opacityTexture = opTex.oglObject;
     }
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._opacityTextureCore,
+      'opacity',
       firstScalarOpacityFunc
     );
-    model._opacityTextureCore = firstScalarOpacityFunc;
 
     // rebuild color tfun?
     const colorTransferFunctions = [];
@@ -356,12 +476,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     } else {
       model.colorTexture = cTex.oglObject;
     }
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._colorTextureCore,
+      'colour',
       firstColorTransferFunc
     );
-    model._colorTextureCore = firstColorTransferFunc;
 
     // rebuild scalarTextures using custom streaming approach
     takeBoundScalarTexture(model);
@@ -566,12 +685,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     } else {
       model.labelOutlineThicknessTexture = lTex.oglObject;
     }
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._labelOutlineThicknessTextureCore,
+      'labelOutlineThickness',
       labelOutlineThicknessArray
     );
-    model._labelOutlineThicknessTextureCore = labelOutlineThicknessArray;
 
     if (!model.tris.getCABO().getElementCount()) {
       // build the CABO
@@ -597,13 +715,14 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
         values: ptsArray,
       });
       points.setName('points');
-      const cells = vtkDataArray.newInstance({
-        numberOfComponents: 1,
+      const cells = vtkCellArray.newInstance({
         values: cellArray,
       });
       model.tris.getCABO().createVBO(cells, 'polys', Representation.SURFACE, {
         points,
         cellOffset: 0,
+        // The vtk.js 38 mapper draws triangles with drawArrays, not an index buffer.
+        forceFlatten: true,
       });
     }
 

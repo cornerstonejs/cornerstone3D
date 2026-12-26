@@ -12,9 +12,9 @@ const cs3dLogger = cornerstoneLogging.metadataLog.getLogger(
 
 // TODO: Test remaining implemented tags
 // Supported 4D Tags
-//   (0018,1060) Trigger Time                   [Implemented, not tested]
-//   (0018,0081) Echo Time                      [Implemented, not tested]
-//   (0018,0086) Echo Number                    [Implemented, not tested]
+//   (0018,1060) Trigger Time                   [OK]
+//   (0018,0081) Echo Time                      [OK]
+//   (0018,0086) Echo Number                    [OK]
 //   (0020,0100) Temporal Position Identifier   [OK]
 //   (0054,1300) FrameReferenceTime             [OK]
 //   (0018,9087) Diffusion B Value              [OK]
@@ -34,6 +34,12 @@ interface MappedIPP {
 interface MultiframeSplitResult {
   imageIdGroups: string[][];
   splittingTag: string;
+  /**
+   * The slice number (SliceVector) of each image of `imageIdGroups`. Given only
+   * when the time slots do not hold the same slices, because the place of an
+   * image in its group then does not say on which slice it lies.
+   */
+  sliceNumbers?: number[][];
 }
 
 /**
@@ -159,15 +165,19 @@ function handleMultiframe4D(imageIds: string[]): MultiframeSplitResult | null {
     (a, b) => a - b
   );
 
-  const imageIdGroups: string[][] = sortedTimeSlots.map((timeSlot) => {
-    const frames = timeSlotGroups.get(timeSlot);
-
-    frames.sort((a, b) => a.sliceIndex - b.sliceIndex);
-
-    return frames.map((frame) =>
+  const sortedGroups = sortedTimeSlots.map((timeSlot) =>
+    timeSlotGroups.get(timeSlot).sort((a, b) => a.sliceIndex - b.sliceIndex)
+  );
+  const imageIdGroups: string[][] = sortedGroups.map((frames) =>
+    frames.map((frame) =>
       generateFrameImageId(baseImageId, frame.frameIndex + 1)
-    );
-  });
+    )
+  );
+  const sliceNumbers = sliceVector
+    ? unevenSliceNumbers(
+        sortedGroups.map((frames) => frames.map((frame) => frame.sliceIndex))
+      )
+    : undefined;
 
   const expectedSlicesPerTimeSlot = numberOfSlices || imageIdGroups[0]?.length;
   const allGroupsHaveSameLength = imageIdGroups.every(
@@ -185,7 +195,26 @@ function handleMultiframe4D(imageIds: string[]): MultiframeSplitResult | null {
   return {
     imageIdGroups,
     splittingTag: 'TimeSlotVector',
+    ...(sliceNumbers && { sliceNumbers }),
   };
+}
+
+/**
+ * The sorted slice numbers of the time slots when the slots hold different
+ * slices, else undefined. A number that comes twice in one slot, as with two
+ * detectors, does not tell the slices of that slot apart.
+ */
+function unevenSliceNumbers(groups: number[][]): number[][] | undefined {
+  const isEven = groups.every(
+    (numbers) =>
+      numbers.length === groups[0].length &&
+      numbers.every((number, i) => number === groups[0][i])
+  );
+  const areDistinct = groups.every(
+    (numbers) => new Set(numbers).size === numbers.length
+  );
+
+  return !isEven && areDistinct ? groups : undefined;
 }
 
 function handleCardiac4D(imageIds: string[]): MultiframeSplitResult | null {
@@ -209,7 +238,7 @@ function handleCardiac4D(imageIds: string[]): MultiframeSplitResult | null {
   > = new Map();
 
   for (const imageId of imageIds) {
-    const stackId = metaData.get('StackID', imageId);
+    const stackId = getRawTagValue(imageId, 'StackID');
     const inStackPositionNumber = getFiniteValue(
       imageId,
       'InStackPositionNumber'
@@ -262,6 +291,12 @@ function handleCardiac4D(imageIds: string[]): MultiframeSplitResult | null {
     for (const position of sortedPositions) {
       const frames = positions.get(position);
       frames.sort((a, b) => a.triggerTime - b.triggerTime);
+
+      // Scanners write the cardiac attributes on ordinary series too. One
+      // trigger time for all images of a slice tells no phases apart.
+      if (frames[0].triggerTime === frames[frames.length - 1].triggerTime) {
+        return null;
+      }
 
       if (timeCount === undefined) {
         timeCount = frames.length;
@@ -368,13 +403,32 @@ function test4DTag(
   return frame_groups;
 }
 
+/**
+ * The value of the attribute `tag` (a keyword, for example `'TriggerTime'`) of
+ * `imageId`: from a provider that answers the keyword, else from the instance
+ * metadata, since the default providers do not answer a keyword.
+ */
+function getRawTagValue(imageId: string, tag: string) {
+  return (
+    metaData.get(tag, imageId) ??
+    metaData.get(MetadataModules.INSTANCE, imageId)?.[tag]
+  );
+}
+
 function getTagValue(imageId: string, tag: string): number | undefined {
-  const value = metaData.get(tag, imageId);
+  const value = getRawTagValue(imageId, tag);
   try {
     return parseFloat(value);
   } catch {
     return undefined;
   }
+}
+
+/** (0018,0086) has the keyword EchoNumbers; a provider can answer EchoNumber. */
+function getEchoNumber(imageId: string): number | undefined {
+  const value = getTagValue(imageId, 'EchoNumber');
+
+  return Number.isNaN(value) ? getTagValue(imageId, 'EchoNumbers') : value;
 }
 
 function getFiniteValue(imageId: string, tag: string): number | undefined {
@@ -495,7 +549,9 @@ function getPetFrameReferenceTime(imageId) {
 
 /**
  * Split the imageIds array by 4D tags into groups. Each group must have the
- * same number of imageIds or the same imageIds array passed in is returned.
+ * same number of imageIds or the same imageIds array passed in is returned. Only
+ * the time slots of one multiframe object can be uneven. `sliceNumbers` then
+ * tells on which slice each image lies, when the object says so (SliceVector).
  *
  * For multiframe images (NumberOfFrames > 1), this function checks for
  * TimeSlotVector (0054,0070) which is common in NM (Nuclear Medicine) gated
@@ -508,6 +564,7 @@ function getPetFrameReferenceTime(imageId) {
 function splitImageIdsBy4DTags(imageIds: string[]): {
   imageIdGroups: string[][];
   splittingTag: string | null;
+  sliceNumbers?: number[][];
 } {
   const multiframeResult = handleMultiframe4D(imageIds);
   if (multiframeResult) {
@@ -541,7 +598,7 @@ function splitImageIdsBy4DTags(imageIds: string[]): {
     (imageId) => getTagValue(imageId, tags[1]),
     (imageId) => getTagValue(imageId, tags[2]),
     (imageId) => getTagValue(imageId, tags[3]),
-    (imageId) => getTagValue(imageId, tags[4]),
+    getEchoNumber,
     getPhilipsPrivateBValue,
     getSiemensPrivateBValue,
     getGEPrivateBValue,

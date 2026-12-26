@@ -1,24 +1,23 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   getRenderingEngine,
   getEnabledElement,
-  Viewport,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
   addManipulationBindings,
   getLocalUrl,
   addToggleButtonToToolbar,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 // This is for debugging purposes
@@ -28,7 +27,7 @@ console.warn(
 
 const { ToolGroupManager, synchronizers } = cornerstoneTools;
 
-const { createPresentationViewSynchronizer } = synchronizers;
+const { createViewFramingSynchronizer } = synchronizers;
 
 const { ViewportType } = Enums;
 
@@ -40,7 +39,7 @@ const toolGroupId = 'MY_TOOLGROUP_ID';
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
 const viewportId3 = 'CT_CORONAL';
-const viewportId4 = 'CT_STACK';
+const viewportId4 = 'CT_ACQUISITION';
 const viewportId5 = 'TEST_STACK';
 const viewportIds = [
   viewportId1,
@@ -50,12 +49,18 @@ const viewportIds = [
   viewportId5,
 ];
 
-let viewport;
-const viewports = [];
+let viewport: PlanarViewport;
+const viewports: PlanarViewport[] = [];
 const renderingEngineId = 'myRenderingEngine';
 const synchronizerId = 'SLAB_THICKNESS_SYNCHRONIZER_ID';
-const synchronizerOptions = {
-  ...Viewport.CameraViewPresentation,
+const volumeDisplaySetId = 'resize:ct:volume';
+const ctStackDisplaySetId = 'resize:ct:stack';
+const testStackDisplaySetId = 'resize:test:stack';
+const synchronizerOptions: Types.ViewFramingSelector = {
+  rotation: true,
+  pan: true,
+  zoom: true,
+  displayArea: true,
 };
 
 // ======== Set up page ======== //
@@ -88,8 +93,13 @@ elements.forEach((element) => {
   element.oncontextmenu = (e) => e.preventDefault();
   viewportGrid.appendChild(element);
   element.onclick = (evt) => {
-    const clickViewport = getEnabledElement(element)?.viewport;
-    viewport = clickViewport;
+    const enabledElement = getEnabledElement(element);
+
+    if (enabledElement) {
+      viewport = getRenderingEngine(
+        renderingEngineId
+      ).getViewport<PlanarViewport>(enabledElement.viewportId);
+    }
     return false;
   };
 });
@@ -105,7 +115,6 @@ instructions.innerText = `
 content.append(instructions);
 
 const leftTopDisplayArea = {
-  storeAsInitialCamera: true,
   imageArea: [1.1, 1.1],
   imageCanvasPoint: {
     imagePoint: [0, 0],
@@ -114,7 +123,6 @@ const leftTopDisplayArea = {
 };
 
 const leftDisplayArea = {
-  storeAsInitialCamera: true,
   imageArea: [1.1, 1.1],
   imageCanvasPoint: {
     imagePoint: [0, 0.5],
@@ -123,7 +131,6 @@ const leftDisplayArea = {
 };
 
 const rightDisplayArea = {
-  storeAsInitialCamera: true,
   imageArea: [1.1, 1.1],
   imageCanvasPoint: {
     imagePoint: [1, 1],
@@ -132,7 +139,6 @@ const rightDisplayArea = {
 };
 
 const centerDisplayArea = {
-  storeAsInitialCamera: true,
   imageArea: [1, 1],
   imageCanvasPoint: {
     imagePoint: [0.5, 0.5],
@@ -141,7 +147,6 @@ const centerDisplayArea = {
 };
 
 const defaultDisplayArea = {
-  storeAsInitialCamera: true,
   // imageArea: [1, 1],
   // imageCanvasPoint: {
   //   imagePoint: [0.5, 0.5],
@@ -150,7 +155,6 @@ const defaultDisplayArea = {
 };
 
 const centerSmallDisplayArea = {
-  storeAsInitialCamera: true,
   imageArea: [1.1, 1.1],
   imageCanvasPoint: {
     imagePoint: [0.5, 0.5],
@@ -159,7 +163,6 @@ const centerSmallDisplayArea = {
 };
 
 const centerHeight = {
-  storeAsInitialCamera: true,
   imageArea: [0.1, 1],
   imageCanvasPoint: {
     imagePoint: [0.5, 0.5],
@@ -168,7 +171,6 @@ const centerHeight = {
 };
 
 const centerWidth = {
-  storeAsInitialCamera: true,
   imageArea: [1, 0.1],
   imageCanvasPoint: {
     imagePoint: [0.5, 0.5],
@@ -178,7 +180,6 @@ const centerWidth = {
 
 const scale1 = {
   type: 'SCALE',
-  storeAsInitialCamera: true,
   scale: 1.0,
   imageCanvasPoint: {
     imagePoint: [0.5, 0.5],
@@ -188,7 +189,6 @@ const scale1 = {
 
 const scale15 = {
   type: 'SCALE',
-  storeAsInitialCamera: true,
   scale: 15.0,
   imageCanvasPoint: {
     imagePoint: [0.5, 0.5],
@@ -198,7 +198,6 @@ const scale15 = {
 
 const scaleLeftTop = {
   type: 'SCALE',
-  storeAsInitialCamera: true,
   scale: 1.0,
   imageCanvasPoint: {
     imagePoint: [0, 0],
@@ -207,7 +206,6 @@ const scaleLeftTop = {
 
 const scaleLeft = {
   type: 'SCALE',
-  storeAsInitialCamera: true,
   scale: 1.0,
   imageCanvasPoint: {
     imagePoint: [0, 0.5],
@@ -216,7 +214,6 @@ const scaleLeft = {
 
 const scaleRightBottom = {
   type: 'SCALE',
-  storeAsInitialCamera: true,
   scale: 1.0,
   imageCanvasPoint: {
     imagePoint: [1, 1],
@@ -240,16 +237,6 @@ displayAreaOptions.set('Scale Left', scaleLeft);
 displayAreaOptions.set('Scale Left 2', scaleLeft);
 displayAreaOptions.set('Scale Right Bottom', scaleRightBottom);
 
-let storeAsInitialCamera = true;
-addToggleButtonToToolbar({
-  id: 'storeAsInitialCameraToggle',
-  title: 'Store Display Area',
-  defaultToggle: storeAsInitialCamera,
-  onClick: (toggle) => {
-    storeAsInitialCamera = toggle;
-  },
-});
-
 addDropdownToToolbar({
   id: 'displayArea',
   options: {
@@ -258,8 +245,7 @@ addDropdownToToolbar({
   },
   onSelectedValueChange: (value) => {
     const displayArea = displayAreaOptions.get(value);
-    displayArea.storeAsInitialCamera = storeAsInitialCamera;
-    viewport.setDisplayArea(displayArea);
+    viewport.setViewState({ displayArea });
     viewport.render();
   },
 });
@@ -267,7 +253,7 @@ addDropdownToToolbar({
 addButtonToToolbar({
   title: 'Reset Camera',
   onClick: () => {
-    viewport.resetCamera();
+    viewport.resetViewState();
   },
 });
 
@@ -279,7 +265,7 @@ addDropdownToToolbar({
     defaultValue: rotations[0],
   },
   onSelectedValueChange: (value) => {
-    viewport.setViewPresentation({ rotation: value });
+    viewport.setViewFraming({ rotation: Number(value) });
     viewport.render();
   },
 });
@@ -293,7 +279,11 @@ addDropdownToToolbar({
   },
   onSelectedValueChange: (value) => {
     const aspect = (value as string).split(':').map((it) => Number(it));
-    viewport.setAspectRatio(aspect, { storeAsInitialCamera });
+    const [scaleX] = viewport.getViewFraming({ scale: true })?.scale ?? [1, 1];
+
+    viewport.setViewState({
+      scale: [scaleX, (scaleX * aspect[1]) / aspect[0]],
+    });
     viewport.render();
   },
 });
@@ -378,7 +368,7 @@ addDropdownToToolbar({
 });
 
 function setUpSynchronizers() {
-  const synchronizer = createPresentationViewSynchronizer(
+  const synchronizer = createViewFramingSynchronizer(
     synchronizerId,
     synchronizerOptions
   );
@@ -405,12 +395,13 @@ function resize() {
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
   if (renderingEngine) {
-    const presentations = viewports.map((viewport) =>
-      viewport.getViewPresentation()
-    );
+    // Keep how each viewport frames its image across the new size.
+    const framings = viewports.map((viewport) => viewport.getViewFraming());
     renderingEngine.resize(true, false);
     viewports.forEach((viewport, idx) => {
-      viewport.setViewPresentation(presentations[idx]);
+      if (framings[idx]) {
+        viewport.setViewFraming(framings[idx]);
+      }
     });
   }
 }
@@ -450,7 +441,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -459,7 +450,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -468,7 +459,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -477,7 +468,7 @@ async function run() {
     },
     {
       viewportId: viewportId4,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element4,
       defaultOptions: {
         background: <Types.Point3>[0, 0.5, 0.5],
@@ -485,7 +476,7 @@ async function run() {
     },
     {
       viewportId: viewportId5,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element5,
       defaultOptions: {
         background: <Types.Point3>[0, 0, 0.5],
@@ -499,33 +490,50 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId,
-        callback: setCtTransferFunctionForVolumeActor,
-      },
-    ],
-    [viewportId1, viewportId2, viewportId3]
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
+  displaySetRegistry.add(ctStackDisplaySetId, {
+    imageIds,
+  });
+  displaySetRegistry.add(testStackDisplaySetId, {
+    imageIds: stackImageIds,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const reformatViewport =
+        renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await reformatViewport.setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      });
+      reformatViewport.setDisplaySetAppearance(
+        volumeDisplaySetId,
+        ctPresentation()
+      );
+    })
   );
 
-  const stackViewport5 = renderingEngine.getViewport(
-    viewportId5
-  ) as Types.IStackViewport;
-  await stackViewport5.setStack(stackImageIds);
-  // stackViewport5.setProperties({
+  const testViewport = renderingEngine.getViewport<PlanarViewport>(viewportId5);
+  await testViewport.setDisplaySets({
+    displaySetId: testStackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
+  // testViewport.setProperties({
   //   interpolationType: Enums.InterpolationType.NEAREST,
   // });
 
-  const stackViewport4 = renderingEngine.getViewport(
-    viewportId4
-  ) as Types.IStackViewport;
-  await stackViewport4.setStack(imageIds);
+  const acquisitionViewport =
+    renderingEngine.getViewport<PlanarViewport>(viewportId4);
+  await acquisitionViewport.setDisplaySets({
+    displaySetId: ctStackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
   // Assign the initial viewport
-  viewport = stackViewport4;
+  viewport = acquisitionViewport;
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   addManipulationBindings(toolGroup);
   toolGroup.setToolActive(cornerstoneTools.PanTool.toolName, {
@@ -549,7 +557,9 @@ async function run() {
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);
-  viewportIds.forEach((id) => viewports.push(renderingEngine.getViewport(id)));
+  viewportIds.forEach((id) =>
+    viewports.push(renderingEngine.getViewport<PlanarViewport>(id))
+  );
   resizeObserver.observe(viewportGrid);
 }
 

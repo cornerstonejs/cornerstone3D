@@ -1,29 +1,20 @@
-import type { Types } from '@cornerstonejs/core';
+import type { VolumeViewport3D, Types } from '@cornerstonejs/core';
 import {
   CONSTANTS,
   Enums,
   getRenderingEngine,
   RenderingEngine,
-  setVolumesForViewports,
   volumeLoader,
-  setVolume3DTargetFps,
-  setVolume3DTargetFpsEnabled,
-  getVolume3DTargetFpsSnapshot,
-  VOLUME_3D_DEFAULT_TARGET_FPS,
-  VOLUME_3D_MIN_TARGET_FPS,
-  VOLUME_3D_MAX_TARGET_FPS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   addButtonToToolbar,
-  addCheckboxToToolbar,
   addDropdownToToolbar,
-  addSliderToToolbar,
   addManipulationBindings,
   createImageIdsAndCacheMetaData,
   initDemo,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
 
 // This is for debugging purposes
@@ -31,178 +22,61 @@ console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
 
-const { ToolGroupManager } = cornerstoneTools;
+const { ToolGroupManager, Enums: csToolsEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
+const { MouseBindings } = csToolsEnums;
 
 // Define a unique id for the volume
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const renderingEngineId = 'myRenderingEngine';
-
-const viewportIds = {
-  axial: 'CT_AXIAL',
-  sagittal: 'CT_SAGITTAL',
-  coronal: 'CT_CORONAL',
-  volume3d: 'CT_3D',
-};
-
-/** Sampling Distance dropdown value (baseline multiplier). */
-let sampleDistanceMultiplier = 1;
+const viewportId = '3D_VIEWPORT';
+const displaySetId = 'volumeViewport3D:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  '3D Volume Rendering with MPR',
-  '2×2 layout: axial, sagittal, and coronal MPR plus a legacy VolumeViewport3D. Sampling Distance, presets, and Interactive fidelity degradation apply to the 3D viewport.'
+  '3D Volume Rendering',
+  'Here we demonstrate how to 3D render a volume.'
 );
 
-const size = '400px';
+const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'grid';
-viewportGrid.style.gridTemplateColumns = '1fr 1fr';
-viewportGrid.style.gridTemplateRows = '1fr 1fr';
-viewportGrid.style.gap = '10px';
-viewportGrid.style.width = '820px';
-viewportGrid.style.height = '820px';
+viewportGrid.style.display = 'flex';
+viewportGrid.style.display = 'flex';
+viewportGrid.style.flexDirection = 'row';
 
-function createViewportElement(): HTMLDivElement {
-  const element = document.createElement('div');
-  element.oncontextmenu = () => false;
-  element.style.width = size;
-  element.style.height = size;
-  element.style.border = '1px solid #ccc';
-  return element;
-}
+const element1 = document.createElement('div');
+element1.oncontextmenu = () => false;
 
-function createLabeledContainer(
-  labelText: string,
-  element: HTMLDivElement
-): HTMLDivElement {
-  const container = document.createElement('div');
-  const label = document.createElement('div');
-  label.textContent = labelText;
-  label.style.textAlign = 'center';
-  label.style.fontWeight = 'bold';
-  label.style.marginBottom = '5px';
-  container.appendChild(label);
-  container.appendChild(element);
-  return container;
-}
+element1.style.width = size;
+element1.style.height = size;
 
-const elementAxial = createViewportElement();
-const elementSagittal = createViewportElement();
-const elementCoronal = createViewportElement();
-const element3D = createViewportElement();
-
-const volume3dWrapper = document.createElement('div');
-volume3dWrapper.style.position = 'relative';
-volume3dWrapper.style.width = size;
-volume3dWrapper.style.height = size;
-volume3dWrapper.appendChild(element3D);
-
-const targetFpsOverlay = document.createElement('pre');
-targetFpsOverlay.id = 'target-fps-overlay';
-targetFpsOverlay.style.display = 'none';
-targetFpsOverlay.style.position = 'absolute';
-targetFpsOverlay.style.top = 'auto';
-targetFpsOverlay.style.bottom = '8px';
-targetFpsOverlay.style.left = '8px';
-targetFpsOverlay.style.margin = '0';
-targetFpsOverlay.style.padding = '8px 10px';
-targetFpsOverlay.style.background = 'rgba(0, 0, 0, 0.72)';
-targetFpsOverlay.style.color = '#e8e8e8';
-targetFpsOverlay.style.font =
-  '12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-targetFpsOverlay.style.borderRadius = '4px';
-targetFpsOverlay.style.pointerEvents = 'none';
-targetFpsOverlay.style.zIndex = '2';
-targetFpsOverlay.style.whiteSpace = 'pre';
-volume3dWrapper.appendChild(targetFpsOverlay);
-
-const volume3dContainer = document.createElement('div');
-const volume3dLabel = document.createElement('div');
-volume3dLabel.textContent = '3D';
-volume3dLabel.style.textAlign = 'center';
-volume3dLabel.style.fontWeight = 'bold';
-volume3dLabel.style.marginBottom = '5px';
-volume3dContainer.appendChild(volume3dLabel);
-volume3dContainer.appendChild(volume3dWrapper);
-
-viewportGrid.appendChild(createLabeledContainer('Axial', elementAxial));
-viewportGrid.appendChild(volume3dContainer);
-viewportGrid.appendChild(createLabeledContainer('Coronal', elementCoronal));
-viewportGrid.appendChild(createLabeledContainer('Sagittal', elementSagittal));
+viewportGrid.appendChild(element1);
 
 content.appendChild(viewportGrid);
 
-let targetFpsOverlayRaf = 0;
-
-function formatBudgetPx(pixels: number): string {
-  if (pixels >= 1_000_000) {
-    return `${(pixels / 1_000_000).toFixed(2)}M`;
-  }
-  if (pixels >= 1_000) {
-    return `${Math.round(pixels / 1_000)}k`;
-  }
-  return `${Math.round(pixels)}`;
-}
-
-function renderTargetFpsOverlay(): void {
-  const snapshot = getVolume3DTargetFpsSnapshot(viewportIds.volume3d);
-  const sampleText =
-    snapshot && snapshot.sampleDistance > 0
-      ? snapshot.sampleDistance.toFixed(3)
-      : '—';
-
-  if (snapshot?.enabled) {
-    const emaFpsText = snapshot.emaMs > 0 ? snapshot.emaFps.toFixed(1) : '—';
-    targetFpsOverlay.textContent = [
-      `Target FPS  ${snapshot.targetFps}  (${snapshot.targetMs.toFixed(1)} ms)`,
-      `EMA FPS     ${emaFpsText}`,
-      `Phase       ${snapshot.phase}`,
-      `Budget      ${formatBudgetPx(snapshot.budgetPx)} / ${formatBudgetPx(snapshot.maxPx)} px`,
-      `LOD         steps ${snapshot.steps}  sample ${sampleText}  scale ${snapshot.scale.toFixed(2)}`,
-      `Drag frames ${snapshot.dragFrames}`,
-    ].join('\n');
-    return;
-  }
-
-  const interacting = snapshot?.interacting === true;
-  targetFpsOverlay.textContent = [
-    `LOD         fixedSampleDistance${interacting ? ' (drag)' : ' (idle)'}`,
-    `Multiplier  ${sampleDistanceMultiplier}`,
-    `Sample      ${sampleText}`,
-  ].join('\n');
-}
-
-function startTargetFpsOverlay(): void {
-  targetFpsOverlay.style.display = 'block';
-  const tick = () => {
-    renderTargetFpsOverlay();
-    targetFpsOverlayRaf = requestAnimationFrame(tick);
-  };
-  cancelAnimationFrame(targetFpsOverlayRaf);
-  targetFpsOverlayRaf = requestAnimationFrame(tick);
-}
-
 const instructions = document.createElement('p');
 instructions.innerText =
-  'MPR: pan/zoom/scroll. 3D: click and drag to rotate (pan/zoom with other mouse buttons). Sampling Distance, presets, and Interactive fidelity degradation apply to the 3D viewport only. Interactive fidelity degradation (Target FPS) is on by default; turn it off to use a fixed ×2 sample-distance factor during a 3D drag.';
+  'Click the image to rotate it.  Select the preset and sampling distance from the drop downs';
 
 content.append(instructions);
 
 addButtonToToolbar({
   title: 'Apply random rotation',
   onClick: () => {
+    // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportIds.volume3d
-    ) as Types.IVolumeViewport;
-    viewport.setViewPresentation({ rotation: Math.random() * 360 });
+
+    // Get the volume viewport
+    const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
+
+    // Apply the rotation to the camera of the viewport
+    viewport.setViewFraming({ rotation: Math.random() * 360 });
     viewport.render();
   },
 });
@@ -213,8 +87,10 @@ addDropdownToToolbar({
   },
   onSelectedValueChange: (presetName) => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(viewportIds.volume3d);
-    viewport.setProperties({ preset: presetName as string });
+    const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
+    viewport.setDisplaySetAppearance(displaySetId, {
+      preset: presetName as string,
+    });
     viewport.render();
   },
 });
@@ -224,59 +100,13 @@ addDropdownToToolbar({
     values: Array.from({ length: 16 }, (_, i) => i + 1), // [1, 2, ..., 16]
     defaultValue: 1,
   },
-  onSelectedValueChange: (value) => {
-    sampleDistanceMultiplier = Number(value);
+  onSelectedValueChange: (sampleDistanceMultiplier) => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(viewportIds.volume3d);
-    viewport.setProperties({
-      sampleDistanceMultiplier,
+    const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
+    viewport.setDisplaySetAppearance(displaySetId, {
+      sampleDistanceMultiplier: Number(sampleDistanceMultiplier),
     });
     viewport.render();
-  },
-});
-
-const toolbar = document.getElementById('demo-toolbar');
-
-const fidelityRow = document.createElement('div');
-fidelityRow.style.display = 'flex';
-fidelityRow.style.alignItems = 'center';
-fidelityRow.style.gap = '8px';
-fidelityRow.style.marginTop = '8px';
-fidelityRow.style.flexWrap = 'wrap';
-toolbar?.appendChild(fidelityRow);
-
-addCheckboxToToolbar({
-  id: 'interactive-fidelity-enabled',
-  title: 'Interactive fidelity degradation',
-  checked: true,
-  container: fidelityRow,
-  onChange: (checked) => {
-    setVolume3DTargetFpsEnabled(viewportIds.volume3d, checked);
-    const fpsSlider = document.getElementById(
-      'interactive-fidelity-fps'
-    ) as HTMLInputElement | null;
-    if (fpsSlider) {
-      fpsSlider.disabled = !checked;
-    }
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine?.getViewport(viewportIds.volume3d)?.render();
-  },
-});
-
-addSliderToToolbar({
-  id: 'interactive-fidelity-fps',
-  title: `Target FPS: ${VOLUME_3D_DEFAULT_TARGET_FPS}`,
-  range: [VOLUME_3D_MIN_TARGET_FPS, VOLUME_3D_MAX_TARGET_FPS],
-  defaultValue: VOLUME_3D_DEFAULT_TARGET_FPS,
-  container: fidelityRow,
-  onSelectedValueChange: (value) => {
-    const fps = Number(value);
-    setVolume3DTargetFps(viewportIds.volume3d, fps);
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine?.getViewport(viewportIds.volume3d)?.render();
-  },
-  updateLabelOnChange: (value, label) => {
-    label.innerHTML = `Target FPS: ${value}`;
   },
 });
 
@@ -289,14 +119,14 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  const toolGroupIdMpr = 'TOOL_GROUP_MPR';
-  const toolGroupId3d = 'TOOL_GROUP_3D';
+  const toolGroupId = 'TOOL_GROUP_ID';
 
-  const toolGroupMpr = ToolGroupManager.createToolGroup(toolGroupIdMpr);
-  const toolGroup3d = ToolGroupManager.createToolGroup(toolGroupId3d);
+  // Define a tool group, which defines how mouse events map to tool commands for
+  // Any viewport using the group
+  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
-  addManipulationBindings(toolGroupMpr);
-  addManipulationBindings(toolGroup3d, {
+  // Add the tools to the tool group and specify which volume they are pointing at
+  addManipulationBindings(toolGroup, {
     is3DViewport: true,
   });
 
@@ -312,48 +142,25 @@ async function run() {
   // Instantiate a rendering engine
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportInputArray = [
-    {
-      viewportId: viewportIds.axial,
-      type: ViewportType.ORTHOGRAPHIC,
-      element: elementAxial,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.AXIAL,
+  // Create the viewports
+
+  const viewportInputArray: Parameters<typeof renderingEngine.setViewports>[0] =
+    [
+      {
+        viewportId: viewportId,
+        type: ViewportType.VOLUME_3D,
+        element: element1,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.CORONAL,
+          background: CONSTANTS.BACKGROUND_COLORS.slicer3D,
+        },
       },
-    },
-    {
-      viewportId: viewportIds.sagittal,
-      type: ViewportType.ORTHOGRAPHIC,
-      element: elementSagittal,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.SAGITTAL,
-      },
-    },
-    {
-      viewportId: viewportIds.coronal,
-      type: ViewportType.ORTHOGRAPHIC,
-      element: elementCoronal,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.CORONAL,
-      },
-    },
-    {
-      viewportId: viewportIds.volume3d,
-      type: ViewportType.VOLUME_3D,
-      element: element3D,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.CORONAL,
-        background: CONSTANTS.BACKGROUND_COLORS.slicer3D,
-      },
-    },
-  ];
+    ];
 
   renderingEngine.setViewports(viewportInputArray);
 
-  toolGroupMpr.addViewport(viewportIds.axial, renderingEngineId);
-  toolGroupMpr.addViewport(viewportIds.sagittal, renderingEngineId);
-  toolGroupMpr.addViewport(viewportIds.coronal, renderingEngineId);
-  toolGroup3d.addViewport(viewportIds.volume3d, renderingEngineId);
+  // Set the tool group on the viewports
+  toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Define a volume in memory
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -362,29 +169,18 @@ async function run() {
 
   // Set the volume to load
   volume.load();
-  const viewport3d = renderingEngine.getViewport(viewportIds.volume3d);
+  const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
-  const allViewportIds = [
-    viewportIds.axial,
-    viewportIds.sagittal,
-    viewportIds.coronal,
-    viewportIds.volume3d,
-  ];
-
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    allViewportIds
-  ).then(() => {
-    viewport3d.setProperties({
-      preset: 'CT-Bone',
-    });
-    // The target comes from rendering.volumeRendering.interactiveTargetFps;
-    // the slider overrides it for this viewport.
-    setVolume3DTargetFpsEnabled(viewportIds.volume3d, true);
-    startTargetFpsOverlay();
-    renderingEngine.renderViewports(allViewportIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
   });
+
+  await viewport.setDisplaySets({ displaySetId });
+  viewport.setDisplaySetAppearance(displaySetId, {
+    preset: 'CT-Bone',
+  });
+  viewport.render();
 }
 
 run();

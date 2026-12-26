@@ -1,3 +1,4 @@
+import { setPointerHeld } from '../pointerState';
 import {
   getEnabledElement,
   triggerEvent,
@@ -48,14 +49,20 @@ interface IMouseDownListenerState {
   preventClickTimeout: ReturnType<typeof setTimeout>;
   startPoints: IPoints;
   lastPoints: IPoints;
+  /** Tells whether the pane still shows the picture that was pressed on. */
+  isOnPicture: () => boolean;
 }
 
 interface IDoubleClickState {
   doubleClickTimeout: ReturnType<typeof setTimeout>;
   mouseDownEvent: MouseEvent;
   mouseUpEvent: MouseEvent;
+  /** Where the button went up, on the picture of that moment. */
+  mouseUpPoints: IPoints;
   ignoreDoubleClick: boolean;
 }
+
+const always = () => true;
 
 // STATE
 const defaultState: IMouseDownListenerState = {
@@ -80,6 +87,7 @@ const defaultState: IMouseDownListenerState = {
     canvas: [0, 0],
     world: [0, 0, 0],
   },
+  isOnPicture: always,
 };
 
 let state: IMouseDownListenerState = {
@@ -104,12 +112,14 @@ let state: IMouseDownListenerState = {
     canvas: [0, 0],
     world: [0, 0, 0],
   },
+  isOnPicture: always,
 };
 
 const doubleClickState: IDoubleClickState = {
   doubleClickTimeout: null,
   mouseDownEvent: null,
   mouseUpEvent: null,
+  mouseUpPoints: null,
   ignoreDoubleClick: false,
 };
 
@@ -131,9 +141,11 @@ const doubleClickState: IDoubleClickState = {
  * @private
  */
 function mouseDownListener(evt: MouseEvent) {
+  const separate = _finishSeparatePress(evt);
   if (doubleClickState.doubleClickTimeout) {
     // A second identical click will be a double click event, so ignore it
     if (evt.buttons === doubleClickState.mouseDownEvent.buttons) {
+      doubleClickState.ignoreDoubleClick = false;
       return;
     }
 
@@ -160,7 +172,11 @@ function mouseDownListener(evt: MouseEvent) {
   // First mouse down of a potential double click. So save it and start
   // a timeout to determine a double click.
   doubleClickState.mouseDownEvent = evt;
-  doubleClickState.ignoreDoubleClick = false;
+  // A wheel turn or shortcut may already have delivered the first click.
+  // Keep that decision through the second press and its native dblclick. A press
+  // without a click count can be the second one for the browser too.
+  if (evt.detail !== 2 && !(separate && !evt.detail))
+    doubleClickState.ignoreDoubleClick = false;
 
   state.element = <HTMLDivElement>evt.currentTarget;
 
@@ -168,6 +184,7 @@ function mouseDownListener(evt: MouseEvent) {
 
   const enabledElement = getEnabledElement(state.element);
   if (!enabledElement) {
+    _clearDoubleClickTimeoutAndEvents();
     state = utilities.deepClone(defaultState);
     return;
   }
@@ -184,6 +201,7 @@ function mouseDownListener(evt: MouseEvent) {
 
   const startPoints = getMouseEventPoints(evt, state.element);
   if (!startPoints) {
+    _clearDoubleClickTimeoutAndEvents();
     clearTimeout(state.preventClickTimeout);
     state = utilities.deepClone(defaultState);
     return;
@@ -194,9 +212,58 @@ function mouseDownListener(evt: MouseEvent) {
 
   state.startPoints = _copyPoints(startPoints);
   state.lastPoints = _copyPoints(startPoints);
+  state.isOnPicture = _watchPicture(enabledElement.viewport);
 
   document.addEventListener('mouseup', _onMouseUp);
   document.addEventListener('mousemove', _onMouseDrag);
+  setPointerHeld('mouse', true);
+}
+
+/** Tells whether a press can be the second one of a double click. The browser
+ * counts the clicks. The events of scripts and of some pen and remote desktop
+ * drivers have no count, so those have to go down at the same place. */
+function _isSecondPress(evt: MouseEvent): boolean {
+  const first = doubleClickState.mouseDownEvent;
+  if (!first || evt.currentTarget !== state.element) return false;
+  if (evt.detail) return evt.detail !== 1;
+  return (
+    evt.buttons === first.buttons &&
+    !_isDragPastDoubleClickTolerance([
+      evt.clientX - first.clientX,
+      evt.clientY - first.clientY,
+    ])
+  );
+}
+
+/** Finishes the press before this one, unless the two belong together.
+ * @returns true if there was such a press. */
+function _finishSeparatePress(evt: MouseEvent): boolean {
+  if (!state.element || _isSecondPress(evt)) return false;
+  if (doubleClickState.mouseUpEvent) {
+    flushMouseClick();
+    return true;
+  }
+  // Another button joins the one that is down.
+  if (evt.buttons !== state.mouseButton) return false;
+
+  // A button that is down cannot go down again, so its mouseup never came.
+  const first = doubleClickState.mouseDownEvent;
+  if (first) {
+    const { clientX, clientY, shiftKey, ctrlKey, altKey, metaKey } = first;
+    doubleClickState.mouseUpEvent = new MouseEvent('mouseup', {
+      clientX,
+      clientY,
+      shiftKey,
+      ctrlKey,
+      altKey,
+      metaKey,
+    });
+    doubleClickState.mouseUpPoints = _copyPoints(state.startPoints);
+    flushMouseClick();
+  } else {
+    finishMouseInput();
+  }
+  return true;
 }
 
 /**
@@ -264,8 +331,11 @@ function _onMouseDrag(evt: MouseEvent) {
 
   if (doubleClickState.doubleClickTimeout) {
     if (_isDragPastDoubleClickTolerance(deltaPoints.canvas)) {
-      // Dragging past the tolerance means no double click should occur.
+      // Movement over a panel may reach the document after the button is
+      // up. Resolve the waiting click without sending a drag to a cleared pane.
+      const released = !!doubleClickState.mouseUpEvent;
       _doStateMouseDownAndUp();
+      if (released) return;
     } else {
       return;
     }
@@ -312,7 +382,13 @@ function _onMouseDrag(evt: MouseEvent) {
  * @private
  * @param evt - The mouse event.
  */
-function _onMouseUp(evt: MouseEvent): void {
+function _onMouseUp(
+  evt: MouseEvent,
+  interrupted = false,
+  points = interrupted
+    ? _copyPoints(state.lastPoints)
+    : getMouseEventPoints(evt, state.element)
+): void {
   // Cancel the timeout preventing the click event from triggering
   clearTimeout(state.preventClickTimeout);
 
@@ -322,8 +398,10 @@ function _onMouseUp(evt: MouseEvent): void {
     if (!doubleClickState.mouseUpEvent) {
       // this is the first mouse up during the double click timeout; we'll need it later if the timeout expires
       doubleClickState.mouseUpEvent = evt;
+      doubleClickState.mouseUpPoints = getMouseEventPoints(evt, state.element);
 
       state.element.addEventListener('mousemove', _onMouseMove);
+      setPointerHeld('mouse', false);
     } else {
       // this is the second mouse up of a double click!
       _cleanUp();
@@ -333,9 +411,10 @@ function _onMouseUp(evt: MouseEvent): void {
     // after it expired. In either case this block is being executed after the time out has expired
     // or after a drag started.
 
-    const eventName = state.isClickEvent ? MOUSE_CLICK : MOUSE_UP;
+    const eventName =
+      !interrupted && state.isClickEvent ? MOUSE_CLICK : MOUSE_UP;
 
-    const currentPoints = getMouseEventPoints(evt, state.element);
+    const currentPoints = points;
     if (!currentPoints) {
       _cleanUp();
       return;
@@ -359,9 +438,13 @@ function _onMouseUp(evt: MouseEvent): void {
       deltaPoints,
     };
 
-    triggerEvent(eventDetail.element, eventName, eventDetail);
-
-    _cleanUp();
+    ending = true;
+    try {
+      triggerEvent(eventDetail.element, eventName, eventDetail);
+    } finally {
+      _cleanUp();
+      ending = false;
+    }
   }
 
   // Remove the drag as soon as we get the mouse up because either we have executed
@@ -437,16 +520,35 @@ function _preventClickHandler() {
 function _doStateMouseDownAndUp() {
   doubleClickState.ignoreDoubleClick = true;
 
-  const mouseDownEvent = doubleClickState.mouseDownEvent;
-  const mouseUpEvent = doubleClickState.mouseUpEvent;
+  const { mouseDownEvent, mouseUpEvent, mouseUpPoints } = doubleClickState;
 
   _clearDoubleClickTimeoutAndEvents();
 
-  _doMouseDown(mouseDownEvent);
-
-  if (mouseUpEvent) {
-    _onMouseUp(mouseUpEvent);
+  if (!mouseUpEvent) {
+    // The button is still down, so the gesture starts on what the pane shows now.
+    state.startPoints = _updateMouseEventsLastPoints(
+      state.element,
+      state.startPoints
+    );
+    _doMouseDown(mouseDownEvent);
+  } else if (state.isOnPicture()) {
+    _doMouseDown(mouseDownEvent);
+    _onMouseUp(mouseUpEvent, false, mouseUpPoints);
+  } else {
+    // The picture of the click is gone, and it means nothing on another one.
+    _cleanUp();
   }
+}
+
+/** Watches the image, the plane and the time point that a pane shows, as an
+ * open drawing does. A pan or a zoom leaves them. */
+function _watchPicture(viewport: Types.IViewport): () => boolean {
+  const reference = viewport.getViewReference?.();
+
+  // Some views, as one between two slices, are not viewable by their own rule.
+  return reference && viewport.isReferenceViewable?.(reference)
+    ? () => viewport.isReferenceViewable(reference)
+    : always;
 }
 
 /**
@@ -461,9 +563,47 @@ function _clearDoubleClickTimeoutAndEvents() {
 
   doubleClickState.mouseDownEvent = null;
   doubleClickState.mouseUpEvent = null;
+  doubleClickState.mouseUpPoints = null;
+}
+
+/** The pane of a completed click that waits for a possible second one. */
+export const clickedViewport = () =>
+  doubleClickState.mouseUpEvent && getEnabledElement(state.element)?.viewport;
+
+export function flushMouseClick(next?: PointerEvent) {
+  if (
+    doubleClickState.mouseUpEvent &&
+    !next?.composedPath().includes(state.element)
+  )
+    _doStateMouseDownAndUp();
+}
+
+let ending = false;
+/** Finish a delivered drag at the last known point when no up can arrive.
+ * A press still waiting for click detection hasn't started a tool. */
+export function finishMouseInput(element?: HTMLDivElement) {
+  if (ending || !state.element || (element && state.element !== element))
+    return;
+  if (doubleClickState.mouseUpEvent && !element) flushMouseClick();
+  if (!state.element) return;
+  if (
+    doubleClickState.doubleClickTimeout ||
+    !getEnabledElement(state.element)
+  ) {
+    _cleanUp();
+    return;
+  }
+  const [clientX, clientY] = state.lastPoints.client;
+  _onMouseUp(new MouseEvent('mouseup', { clientX, clientY }), true);
+}
+
+export function clearMouseInput(element?: HTMLDivElement) {
+  if (state.element && (!element || state.element === element)) _cleanUp();
 }
 
 function _cleanUp() {
+  clearTimeout(state.preventClickTimeout);
+  document.removeEventListener('mousemove', _onMouseDrag);
   document.removeEventListener('mouseup', _onMouseUp);
   state.element?.removeEventListener('mousemove', _onMouseMove);
 
@@ -473,6 +613,7 @@ function _cleanUp() {
   _clearDoubleClickTimeoutAndEvents();
 
   state = utilities.deepClone(defaultState);
+  setPointerHeld('mouse', false);
 }
 
 /**

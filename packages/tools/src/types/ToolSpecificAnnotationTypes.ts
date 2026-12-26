@@ -1,6 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import type {
   Annotation,
+  AnnotationMetadata,
   AnnotationData,
   CachedStats,
   VolumeStats,
@@ -107,6 +108,7 @@ export interface AdvancedMagnifyAnnotation extends Annotation {
   data: {
     zoomFactor: number;
     sourceViewportId: string;
+    sourceRenderingEngineId: string;
     magnifyViewportId: string;
     isCanvasAnnotation: boolean;
     handles: {
@@ -212,19 +214,14 @@ export interface BidirectionalAnnotation extends Annotation {
   };
 }
 
+type ThresholdMetadata = AnnotationMetadata & {
+  annotationUID?: string;
+  FrameOfReferenceUID: string;
+  volumeId?: string;
+};
+
 export interface RectangleROIThresholdAnnotation extends Annotation {
-  metadata: {
-    cameraPosition?: Types.Point3;
-    cameraFocalPoint?: Types.Point3;
-    viewPlaneNormal?: Types.Point3;
-    viewUp?: Types.Point3;
-    annotationUID?: string;
-    FrameOfReferenceUID: string;
-    referencedImageId?: string;
-    toolName: string;
-    enabledElement: Types.IEnabledElement; // Todo: how to remove this from the annotation??
-    volumeId: string;
-  };
+  metadata: ThresholdMetadata;
   data: {
     label: string;
     handles: {
@@ -235,19 +232,7 @@ export interface RectangleROIThresholdAnnotation extends Annotation {
 }
 
 export interface RectangleROIStartEndThresholdAnnotation extends Annotation {
-  metadata: {
-    cameraPosition?: Types.Point3;
-    cameraFocalPoint?: Types.Point3;
-    viewPlaneNormal?: Types.Point3;
-    viewUp?: Types.Point3;
-    annotationUID?: string;
-    FrameOfReferenceUID: string;
-    referencedImageId?: string;
-    toolName: string;
-    enabledElement: Types.IEnabledElement; // Todo: how to remove this from the annotation??
-    volumeId: string;
-    spacingInNormal: number;
-  };
+  metadata: ThresholdMetadata & { spacingInNormal: number };
   data: {
     label: string;
     startCoordinate: number;
@@ -271,19 +256,7 @@ export interface RectangleROIStartEndThresholdAnnotation extends Annotation {
 }
 
 export interface CircleROIStartEndThresholdAnnotation extends Annotation {
-  metadata: {
-    cameraPosition?: Types.Point3;
-    cameraFocalPoint?: Types.Point3;
-    viewPlaneNormal?: Types.Point3;
-    viewUp?: Types.Point3;
-    annotationUID?: string;
-    FrameOfReferenceUID: string;
-    referencedImageId?: string;
-    toolName: string;
-    enabledElement: Types.IEnabledElement; // Todo: how to remove this from the annotation??
-    volumeId: string;
-    spacingInNormal: number;
-  };
+  metadata: ThresholdMetadata & { spacingInNormal: number };
   data: {
     label: string;
     startCoordinate: number;
@@ -517,24 +490,19 @@ export interface SegmentBidirectionalAnnotation extends Annotation {
       };
     };
   };
-  metadata: {
-    toolName: string;
-    viewPlaneNormal?: Types.Point3;
-    viewUp?: Types.Point3;
+  metadata: AnnotationMetadata & {
     FrameOfReferenceUID: string;
-    referencedImageId?: string;
     segmentIndex: number;
     segmentationId: string;
   };
 }
 
 export interface VideoRedactionAnnotation extends Annotation {
-  metadata: {
+  metadata: AnnotationMetadata & {
     viewPlaneNormal: Types.Point3;
     viewUp: Types.Point3;
     FrameOfReferenceUID: string;
     referencedImageId: string;
-    toolName: string;
   };
   data: {
     invalidated: boolean;

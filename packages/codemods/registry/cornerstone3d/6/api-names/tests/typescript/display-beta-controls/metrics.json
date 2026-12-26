@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "preview: Use segmentation.getPreview(viewport) on the live viewport for the selected segmentation and phase. A missing preview returns undefined"
+      },
+      "count": 2
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "preview: Use segmentation.getPreview(viewport) on the live viewport for the selected segmentation and phase. A missing preview returns undefined"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "restore: verify any overrides changed after snapshot and preserve the snapshot identities"
+      },
+      "count": 1
+    }
+  ]
+}

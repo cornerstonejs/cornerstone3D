@@ -1,0 +1,7 @@
+packages/codemods/registry/**/tests/**
+packages/polyseg-wasm/src/generated/ICRPolySeg.js
+# Source locations and exact output are part of the CLI test.
+packages/codemods/test/viewer/before.ts
+packages/codemods/test/viewer/automatic.ts
+packages/codemods/test/editor/before.ts
+packages/codemods/test/editor/automatic.ts

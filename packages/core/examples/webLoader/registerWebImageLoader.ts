@@ -1,83 +1,18 @@
 import * as cornerstone from '@cornerstonejs/core';
-const canvas = document.createElement('canvas');
-let lastImageIdDrawn;
 
 // Todo: this loader should exist in a separate package in the same monorepo
 
 /**
- * creates a cornerstone Image object for the specified Image and imageId
+ * creates a cornerstone Image object for the specified pixels and imageId
  *
- * @param image - An Image
+ * The cache keeps this object, so it refers to the RGB pixels only. A callback
+ * that refers to the decoded image would keep a second copy of the pixels.
+ *
+ * @param pixels - The RGB pixels, with their size
  * @param imageId - the imageId for this image
  * @returns Cornerstone Image Object
  */
-function createImage(image, imageId) {
-  // extract the attributes we need
-  const rows = image.naturalHeight;
-  const columns = image.naturalWidth;
-
-  function getPixelData(targetBuffer) {
-    const imageData = getImageData();
-
-    let targetArray;
-
-    // Check if targetBuffer is provided for volume viewports
-    if (targetBuffer) {
-      targetArray = new Uint8Array(
-        targetBuffer.arrayBuffer,
-        targetBuffer.offset,
-        targetBuffer.length
-      );
-    } else {
-      targetArray = new Uint8Array(imageData.width * imageData.height * 3);
-    }
-
-    // modify original image data and remove alpha channel (RGBA to RGB)
-    convertImageDataToRGB(imageData, targetArray);
-
-    return targetArray;
-  }
-
-  function convertImageDataToRGB(imageData, targetArray) {
-    for (let i = 0, j = 0; i < imageData.data.length; i += 4, j += 3) {
-      targetArray[j] = imageData.data[i];
-      targetArray[j + 1] = imageData.data[i + 1];
-      targetArray[j + 2] = imageData.data[i + 2];
-    }
-  }
-
-  function getImageData() {
-    let context;
-
-    if (lastImageIdDrawn === imageId) {
-      context = canvas.getContext('2d');
-    } else {
-      canvas.height = image.naturalHeight;
-      canvas.width = image.naturalWidth;
-      context = canvas.getContext('2d');
-      context.drawImage(image, 0, 0);
-      lastImageIdDrawn = imageId;
-    }
-
-    return context.getImageData(0, 0, image.naturalWidth, image.naturalHeight);
-  }
-
-  function getCanvas() {
-    if (lastImageIdDrawn === imageId) {
-      return canvas;
-    }
-
-    canvas.height = image.naturalHeight;
-    canvas.width = image.naturalWidth;
-    const context = canvas.getContext('2d');
-
-    context.drawImage(image, 0, 0);
-    lastImageIdDrawn = imageId;
-
-    return canvas;
-  }
-
-  // Extract the various attributes we need
+function createImage({ rgb, rows, columns }: RGBPixels, imageId: string) {
   return {
     imageId,
     minPixelValue: 0,
@@ -86,43 +21,56 @@ function createImage(image, imageId) {
     intercept: 0,
     windowCenter: 128,
     windowWidth: 255,
-    getPixelData,
-    getCanvas,
-    getImage: () => image,
+    voiLUTFunction: cornerstone.Enums.VOILUTFunctionType.LINEAR,
+    dataType: 'Uint8Array' as const,
+    getPixelData: () => rgb,
+    // Cornerstone draws the RGB pixels itself when there is no canvas
+    getCanvas: undefined,
     rows,
     columns,
     height: rows,
     width: columns,
     color: true,
-    // we converted the canvas rgba already to rgb above
+    // we converted the canvas rgba already to rgb
     rgba: false,
     columnPixelSpacing: 1, // for web it's always 1
     rowPixelSpacing: 1, // for web it's always 1
     invert: false,
-    sizeInBytes: rows * columns * 3,
+    sizeInBytes: rgb.byteLength,
     numberOfComponents: 3,
   };
 }
 
-function arrayBufferToImage(arrayBuffer) {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    const arrayBufferView = new Uint8Array(arrayBuffer);
-    const blob = new Blob([arrayBufferView]);
-    const urlCreator = window.URL || window.webkitURL;
-    const imageUrl = urlCreator.createObjectURL(blob);
+type RGBPixels = { rgb: Uint8Array; rows: number; columns: number };
 
-    image.src = imageUrl;
-    image.onload = () => {
-      resolve(image);
-      urlCreator.revokeObjectURL(imageUrl);
-    };
+/**
+ * Decodes an image file to RGB pixels, and frees the decoded image and the
+ * canvas right away instead of when the browser collects its garbage.
+ */
+async function decodeToRGB(arrayBuffer: ArrayBuffer): Promise<RGBPixels> {
+  const bitmap = await createImageBitmap(new Blob([arrayBuffer]));
+  const { width: columns, height: rows } = bitmap;
+  const canvas = document.createElement('canvas');
+  canvas.width = columns;
+  canvas.height = rows;
 
-    image.onerror = (error) => {
-      urlCreator.revokeObjectURL(imageUrl);
-      reject(error);
-    };
-  });
+  const context = canvas.getContext('2d');
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+
+  const { data } = context.getImageData(0, 0, columns, rows);
+  canvas.width = 0;
+  canvas.height = 0;
+
+  // remove the alpha channel (RGBA to RGB)
+  const rgb = new Uint8Array(columns * rows * 3);
+  for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
+    rgb[j] = data[i];
+    rgb[j + 1] = data[i + 1];
+    rgb[j + 2] = data[i + 2];
+  }
+
+  return { rgb, rows, columns };
 }
 
 //
@@ -166,26 +114,20 @@ function loadImage(uri, imageId) {
     }
   };
 
-  const promise = new Promise((resolve, reject) => {
-    xhr.onload = function () {
-      const imagePromise = arrayBufferToImage(this.response);
+  const promise = new Promise<ReturnType<typeof createImage>>(
+    (resolve, reject) => {
+      xhr.onload = function () {
+        decodeToRGB(this.response)
+          .then((pixels) => createImage(pixels, imageId))
+          .then(resolve, reject);
+      };
+      xhr.onerror = function (error) {
+        reject(error);
+      };
 
-      imagePromise
-        .then((image) => {
-          const imageObject = createImage(image, imageId);
-
-          resolve(imageObject);
-        }, reject)
-        .catch((error) => {
-          console.error(error);
-        });
-    };
-    xhr.onerror = function (error) {
-      reject(error);
-    };
-
-    xhr.send();
-  });
+      xhr.send();
+    }
+  );
 
   const cancelFn = () => {
     xhr.abort();
@@ -214,40 +156,18 @@ function _loadImageIntoBuffer(
       length: number;
     };
   }
-): { promise: Promise<Record<string, unknown>>; cancelFn: () => void } {
+): cornerstone.Types.IImageLoadObject {
   const uri = imageId.replace('web:', '');
 
-  const promise = new Promise((resolve, reject) => {
-    // get the pixel data from the server
-    loadImage(uri, imageId)
-      .promise.then(
-        (image) => {
-          if (
-            !options?.targetBuffer?.length ||
-            !options?.targetBuffer?.offset
-          ) {
-            resolve(image);
-            return;
-          }
-
-          // @ts-ignore
-          image.getPixelData(options.targetBuffer);
-
-          resolve(true);
-        },
-        (error) => {
-          reject(error);
-        }
-      )
-      .catch((error) => {
-        reject(error);
-      });
+  const request = loadImage(uri, imageId);
+  const promise = request.promise.then((image) => {
+    if (options?.targetBuffer?.length) {
+      const { arrayBuffer, offset, length } = options.targetBuffer;
+      new Uint8Array(arrayBuffer, offset, length).set(image.getPixelData());
+    }
+    return image;
   });
-
-  return {
-    promise,
-    cancelFn: undefined,
-  };
+  return { promise, cancelFn: request.cancelFn };
 }
 
 export default registerWebImageLoader;

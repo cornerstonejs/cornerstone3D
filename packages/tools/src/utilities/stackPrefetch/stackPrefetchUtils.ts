@@ -3,9 +3,10 @@ import {
   Enums,
   utilities,
   cache,
+  imageLoadPoolManager,
 } from '@cornerstonejs/core';
 import { getToolState } from './state';
-import { viewportSupportsImageSlices } from '../viewportCapabilities';
+import { drawsFromVolume } from '../../internal/viewportDrawing';
 
 export const requestType = Enums.RequestType.Prefetch;
 export const priority = 0;
@@ -58,16 +59,8 @@ export function getStackData(element) {
   const { viewport } = enabledElement;
 
   if (
-    !viewportSupportsImageSlices(viewport) ||
-    utilities.viewportIsInVolumeMode(viewport) ||
-    // A legacy VolumeViewport exposes the same image-slice methods as a
-    // StackViewport (so viewportSupportsImageSlices is true) but has no
-    // getCurrentMode, so viewportIsInVolumeMode cannot detect it. Exclude it
-    // here to preserve the old `instanceof StackViewport` behavior; a generic
-    // ("next") viewport that also exposes addVolumes/setVolumes via the legacy
-    // adapter still passes isGenericViewport and stays prefetchable.
-    (utilities.viewportSupportsVolumeCompatibility(viewport) &&
-      !utilities.isGenericViewport(viewport))
+    !utilities.viewportSupportsImageSlices(viewport) ||
+    drawsFromVolume(viewport)
   ) {
     // we shouldn't throw error here, since the viewport might have
     // changed from stack to volume during prefetch
@@ -80,7 +73,32 @@ export function getStackData(element) {
   };
 }
 
-export function getPromiseRemovedHandler(element) {
+const promiseRemovedHandlers = new WeakMap<
+  HTMLDivElement,
+  (event: CustomEvent) => void
+>();
+
+/**
+ * The `IMAGE_CACHE_IMAGE_REMOVED` listener of the prefetch of an element:
+ * one function for each element, so `disable` removes the listener that
+ * `enable` added, and a second `enable` adds none.
+ */
+export function getPromiseRemovedHandler(element: HTMLDivElement) {
+  let handler = promiseRemovedHandlers.get(element);
+
+  if (!handler) {
+    handler = createPromiseRemovedHandler(element);
+    promiseRemovedHandlers.set(element, handler);
+  }
+
+  return handler;
+}
+
+/**
+ * Makes the listener that puts the index of an image of the stack that left
+ * the cache back in the list of images to prefetch.
+ */
+function createPromiseRemovedHandler(element: HTMLDivElement) {
   return function (e) {
     const eventData = e.detail;
 
@@ -134,6 +152,19 @@ export function isLoadedByProgressiveVolume(imageIds: string[]): boolean {
   };
 
   return !!volume?.isLoadingProgressively?.();
+}
+
+/**
+ * Takes the prefetch requests of an element that wait in the image load pool
+ * out of it. A request names its element in its details; the requests of the
+ * other viewports and of the volumes stay.
+ */
+export function removeQueuedRequests(element: HTMLDivElement): void {
+  imageLoadPoolManager.filterRequests(
+    ({ type, additionalDetails }) =>
+      type !== requestType ||
+      (additionalDetails as { element?: HTMLDivElement })?.element !== element
+  );
 }
 
 export const clearFromImageIds = (stack) => {

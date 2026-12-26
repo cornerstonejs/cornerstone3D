@@ -16,7 +16,6 @@ const {
   imageLoader,
   metaData,
   volumeLoader,
-  setVolumesForViewports,
 } = cornerstone3D;
 
 const { Events, ViewportType } = Enums;
@@ -88,7 +87,7 @@ describe('CobbAngleTool:', () => {
   it('Should successfully create a Cobb angle tool with angle less than 90 degrees on a canvas with mouse drag - 512 x 128', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -110,10 +109,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -134,7 +132,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [32, 32, 0];
       const index2 = [index1[0] + 35 * Math.sqrt(3), index1[1], 0];
       const index3 = [index1[0] + 5, index1[1] - 3, 0];
@@ -229,11 +227,7 @@ describe('CobbAngleTool:', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        ).then(() => {
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
           vp.render();
         });
       });
@@ -245,7 +239,7 @@ describe('CobbAngleTool:', () => {
   it('Should successfully create a Cobb Angle tool with angle greater than 90 degrees on a canvas with mouse clicks in a Volume viewport - 512 x 128', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -254,10 +248,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -284,7 +277,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [200, 75, 4];
       const index2 = [index1[0] + 42, index1[1] + 42, 4];
       const index3 = [index1[0] - 13, index1[1] + 10, 4];
@@ -388,11 +381,7 @@ describe('CobbAngleTool:', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        ).then(() => {
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
           vp.render();
         });
       });
@@ -404,7 +393,7 @@ describe('CobbAngleTool:', () => {
   it('Should successfully create a Cobb Angle tool with combined clicks and drag and modify its handle', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -426,10 +415,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -452,7 +440,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [50, 50, 0];
       const index2 = [75, 50, 0];
       const index3 = [50, 35, 0];
@@ -587,11 +575,7 @@ describe('CobbAngleTool:', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        ).then(() => {
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
           vp.render();
         });
       });
@@ -603,7 +587,7 @@ describe('CobbAngleTool:', () => {
   it('Should successfully create a Cobb angle tool with combined clicks and drags and select but not move it', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -625,10 +609,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -651,7 +634,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [20, 20, 0];
       const index2 = [20, 30, 0];
       const index3 = [40, 20, 0];
@@ -782,11 +765,7 @@ describe('CobbAngleTool:', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        ).then(() => {
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
           vp.render();
         });
       });

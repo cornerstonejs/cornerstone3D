@@ -16,8 +16,9 @@ the following core concepts:
 ## Introduction
 
 Cornerstone **DOES NOT** deal with image loading. It delegates image loading to [Image Loaders](../concepts/cornerstone-core/imageLoader.md).
-Cornerstone team have developed commonly used image loaders (`CornerstoneDICOMImageLoader` for loading images from wado-compliant dicom servers
-using `wado-rs` or `wado-uri`, `CornerstoneWebImageLoader` to load web images such as PNG and JPEG and `cornerstone-nifti-image-loader` for loading NIFTI images).
+There are loaders for DICOM (`@cornerstonejs/dicom-image-loader`) and for NIfTI
+(`@cornerstonejs/nifti-volume-loader`), and an
+[example for PNG and JPEG](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/core/examples/webLoader).
 However, you might ask yourself:
 
 :::note How
@@ -76,6 +77,10 @@ function loadImage(imageId) {
 }
 ```
 
+Reject the promise when something goes wrong. The viewport then keeps the image
+before, and a volume counts the slice as failed and asks for it again at the
+next load.
+
 ### Step 2: Ensure Image metadata is also available
 
 Our image loader returns an `imageLoadObject` containing pixel data and related
@@ -92,15 +97,21 @@ wants to support the `custom1` scheme, then any imageId that starts with `custom
 handled by your image loader.
 
 ```js
+import { imageLoader } from '@cornerstonejs/core';
+
 // registration
-cornerstone.imageLoader.registerImageLoader('custom1', loadImage);
+imageLoader.registerImageLoader('custom1', loadImage);
 ```
 
 ## Usage
 
 ```js
-// Images loaded as follows will be passed to our loadImage function:
-stackViewport.setStack(['custom1://example.com/image.dcm']);
+// Images shown as follows will be passed to our loadImage function:
+displaySetRegistry.add('customStack', {
+  imageIds: ['custom1://example.com/image.dcm'],
+});
+
+await viewport.setDisplaySets({ displaySetId: 'customStack' });
 ```
 
 <details>
@@ -108,7 +119,8 @@ stackViewport.setStack(['custom1://example.com/image.dcm']);
 Use Viewport API to load an image
 </summary>
 
-In previous versions of Cornerstone, you could use `loadImage` or `loadAndCacheImage` to load an image. However,
-in `Cornerstone3D`, this task can be achieved using `Viewports` APIs.
+A viewport loads its images itself, so most applications never call a loader. To
+load an image without showing it, use
+`imageLoader.loadAndCacheImage(imageId)`, which gives a promise.
 
 </details>

@@ -1,5 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -58,6 +62,7 @@ content.append(instructions);
 // ============================= //
 let renderingEngine;
 const viewportId = 'CT_STACK';
+const displaySetId = 'ultrasoundColors:us';
 
 addDropdownToToolbar({
   options: {
@@ -226,7 +231,7 @@ async function run() {
 
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -239,12 +244,16 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
   // Set the stack on the viewport
-  viewport.setStack(imageIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   cornerstoneTools.utilities.stackPrefetch.enable(viewport.element);
 

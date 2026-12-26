@@ -100,7 +100,11 @@ interface IImage {
   photometricInterpretation?: string;
   /** image size in number of bytes */
   sizeInBytes: number;
-  /** CPU: custom modality LUT for image  */
+  /**
+   * A table from the stored values to the modality values, for an image loader
+   * that leaves the pixels as they are stored. The pixels go through it once,
+   * when the image is loaded, and the loaded image has none.
+   */
   modalityLUT?: CPUFallbackLUT;
   /** CPU: custom VOI LUT for image  */
   voiLUT?: CPUFallbackLUT;

@@ -12,14 +12,10 @@ import { StrategyCallbacks } from '../../../enums';
 import compositions from './compositions';
 import { pointInSphere } from '../../../utilities/math/sphere';
 import { applyBrushFill, createCircleBrushFill } from './utils/brushVoxelSlab';
-import { getViewSlabDepthOfViewport } from '../../../utilities/genericViewportToolHelpers';
+import { getViewSlabDepthOfViewport } from '../../../utilities/viewportToolHelpers';
+import { getViewStretch } from './utils/getViewStretch';
 
-const {
-  transformWorldToIndex,
-  transformIndexToWorld,
-  isEqual,
-  getNormalizedAspectRatio,
-} = csUtils;
+const { transformWorldToIndex, transformIndexToWorld, isEqual } = csUtils;
 
 /**
  * Returns the corners of an ellipse in canvas coordinates.
@@ -178,6 +174,7 @@ const initializeCircle = {
       segmentationImageData,
       viewUp,
       viewPlaneNormal,
+      toShownSlice = (point) => point,
     } = operationData;
 
     // Happens on a preview setup
@@ -196,14 +193,14 @@ const initializeCircle = {
       vec3.copy(center, points[0]);
     }
 
-    operationData.centerWorld = center as Types.Point3;
+    operationData.centerWorld = toShownSlice(center as Types.Point3);
     operationData.centerIJK = transformWorldToIndex(
       segmentationImageData,
-      center as Types.Point3
+      operationData.centerWorld
     );
 
     // Get your aspect ratio values
-    const aspectRatio = getNormalizedAspectRatio(viewport.getAspectRatio());
+    const aspectRatio = getViewStretch(viewport);
 
     const yRadius =
       points.length >= 2
@@ -249,7 +246,7 @@ const initializeCircle = {
         : [operationData.centerWorld];
 
     const strokeCenters = strokeCentersSource.map(
-      (point) => vec3.clone(point) as Types.Point3
+      (point) => vec3.clone(toShownSlice(point)) as Types.Point3
     );
 
     const strokeCornersWorld = strokeCenters.flatMap((centerPoint) =>

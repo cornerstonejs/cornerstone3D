@@ -1,27 +1,25 @@
 import type { ContourSegmentationAnnotation } from '../../../types';
-import { removeContourSegmentationAnnotation } from '../../../utilities/contourSegmentation';
-import {
-  clearParentAnnotation,
-  removeAnnotation,
-} from '../../annotation/annotationState';
+import { getAnnotation } from '../../annotation/annotationState';
+import { matchAnnotation, scopeContext } from '../../../display/scope';
+import { editable, type ContourEditOptions } from './contourEdits';
+import { removeContours } from '../../../utilities/contourSegmentation/replaceContours';
 
-/**
- * Completely removes a contour segmentation annotation and cleans up all references.
- * This function handles both the annotation state removal and the segmentation data cleanup,
- * including removing parent-child relationships if they exist.
- *
- * @param annotation - The contour segmentation annotation to remove
- */
+/** Remove a stored contour with its holes, or a single hole and its parent link. */
 export function removeCompleteContourAnnotation(
-  annotation: ContourSegmentationAnnotation
+  annotation: ContourSegmentationAnnotation,
+  options: ContourEditOptions = {}
 ) {
-  if (!annotation) {
-    return;
-  }
-  // deleting reference of the child in the parent annotation
-  if (annotation.parentAnnotationUID) {
-    clearParentAnnotation(annotation);
-  }
-  removeAnnotation(annotation.annotationUID);
-  removeContourSegmentationAnnotation(annotation);
+  const target = annotation?.data?.segmentation;
+  if (
+    !target ||
+    getAnnotation(annotation.annotationUID) !== annotation ||
+    !editable(target, options.viewport)
+  )
+    return false;
+  if (
+    options.viewport &&
+    !matchAnnotation(scopeContext(options.viewport), annotation).allowed
+  )
+    return false;
+  return removeContours(target, [annotation], options);
 }

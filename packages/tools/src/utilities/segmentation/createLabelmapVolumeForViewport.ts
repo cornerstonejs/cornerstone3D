@@ -1,15 +1,14 @@
 import {
   getEnabledElementByIds,
   volumeLoader,
-  VolumeViewport,
   utilities as csUtils,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import { getOrCreateRegularImageVolume } from '../../internal/imageVolume';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 /**
- * Create a new 3D segmentation volume from the default imageData presented in
- * the first actor of the viewport. It looks at the metadata of the imageData
- * to determine the volume dimensions and spacing if particular options are not provided.
+ * Create a mask with explicit geometry or derive it from the source grid.
+ * An acquired series is reconstructed only if its images form a regular grid.
  *
  * @param viewportId - The Id of the viewport from which to derive the volume from.
  * @param renderingEngineId - The Id of the rendering engine the viewport belongs to.
@@ -31,19 +30,8 @@ export default async function createLabelmapVolumeForViewport(input: {
     throw new Error('element disabled');
   }
 
-  const { viewport } = enabledElement;
-  if (!(viewport instanceof VolumeViewport)) {
-    throw new Error('Segmentation only supports VolumeViewport');
-  }
-
-  const { uid } = viewport.getDefaultActor();
-
-  if (segmentationId === undefined) {
-    // Name the segmentation volume with the viewport Id
-    segmentationId = `${uid}-based-segmentation-${
-      options?.volumeId ?? csUtils.uuidv4().slice(0, 8)
-    }`;
-  }
+  const viewport = enabledElement.viewport as PlanarViewport;
+  segmentationId ??= `${viewportId}-based-segmentation-${options?.volumeId ?? csUtils.uuidv4()}`;
 
   if (options) {
     // create a new labelmap with its own properties
@@ -52,7 +40,13 @@ export default async function createLabelmapVolumeForViewport(input: {
     await volumeLoader.createLocalVolume(segmentationId, properties);
   } else {
     // create a labelmap from a reference volume
-    const volumeId = viewport.getVolumeId();
+    const volumeId =
+      viewport.getVolumeId?.() ??
+      getOrCreateRegularImageVolume(viewport.getImageIds?.())?.volumeId;
+    if (!volumeId)
+      throw new Error(
+        'A labelmap needs source images on a regular grid or explicit geometry'
+      );
     volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
       volumeId: segmentationId,
     });

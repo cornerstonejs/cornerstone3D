@@ -1,22 +1,26 @@
 import clip from './clip';
-import type {
-  ImageSliceData,
-  IStackViewport,
-  IVolumeViewport,
-  JumpToSliceOptions,
-} from '../types';
+import type { ImageSliceData, IViewport, JumpToSliceOptions } from '../types';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
 import scroll from './scroll';
+import {
+  countPlanarVolumeScrollSteps,
+  getPlanarVolumeScrollSteps,
+} from '../RenderingEngine/Viewports/viewportScroll';
 import getEnabledElement from '../getEnabledElement';
-import StackViewport from '../RenderingEngine/StackViewport';
+import { readContentMode } from '../internal/viewportContentMode';
 /**
  * It uses the imageIndex in the Options to scroll to the slice that is intended.
- * It works for both Stack and Volume viewports. In VolumeViewports, the imageIndex
+ * It works in stack mode and in volume mode. In volume mode, the imageIndex
  * should be given with respect to the index in the 3D image in the view direction
  * (i.e. the index of the slice in Axial, Sagittal, Coronal, or Oblique).
+ * With the `volumeId` of another volume that a planar viewport shows in
+ * volume mode, the imageIndex counts the slices of that volume along the
+ * view, as `utilities.scroll` steps with that `volumeId`.
  *
  * @param element - the HTML Div element scrolling inside
  * @param options - the options used for jumping to a slice
- * @returns Promise that resolves to ImageIdIndex
+ * @returns Resolves when the slice shows. For an image of a stack also when its
+ * load failed, or when a later request came before its load began.
  */
 async function jumpToSlice(
   element: HTMLDivElement,
@@ -33,30 +37,66 @@ async function jumpToSlice(
 
   const { imageIndex: currentImageIndex, numberOfSlices } = _getImageSliceData(
     viewport,
-    debounceLoading
+    volumeId
   );
 
   const imageIndexToJump = _getImageIndexToJump(numberOfSlices, imageIndex);
   const delta = imageIndexToJump - currentImageIndex;
 
-  scroll(viewport, { delta, debounceLoading, volumeId });
+  await scroll(viewport, { delta, debounceLoading, volumeId });
 }
 
+/**
+ * The number of slices of a viewport and the index of the slice it shows.
+ *
+ * A planar viewport gives its current image index, in stack mode and in
+ * volume mode: the index of the last request, which on a stack can be ahead
+ * of the image that is drawn while that image loads. Another viewport gives
+ * its slice index. A viewport that has no `getNumberOfSlices`, as an ECG
+ * viewport, has one slice: a jump on it moves nothing. A viewport that has no
+ * `getSliceIndex`, as a 3D viewport, is at slice 0, as the 5.x 3D viewport
+ * with its one slice: a jump on it moves nothing either.
+ *
+ * With the `volumeId` of another volume that a planar viewport shows in
+ * volume mode, the slices are those of that volume along the view, counted
+ * as `utilities.scroll` counts its steps.
+ */
 function _getImageSliceData(
-  viewport: IStackViewport | IVolumeViewport,
-  debounceLoading?: boolean
+  viewport: IViewport,
+  volumeId?: string
 ): ImageSliceData {
-  if (viewport instanceof StackViewport) {
+  const mode = readContentMode(viewport);
+
+  if (mode === 'stack' || mode === 'volume') {
+    const planarViewport = viewport as PlanarViewport;
+    const steps = volumeId
+      ? getPlanarVolumeScrollSteps(planarViewport, { volumeId })
+      : undefined;
+
+    if (steps) {
+      const { numScrollSteps, currentStepIndex } =
+        countPlanarVolumeScrollSteps(steps);
+
+      return {
+        numberOfSlices: numScrollSteps + 1,
+        imageIndex: currentStepIndex,
+      };
+    }
+
     return {
-      numberOfSlices: viewport.getImageIds().length,
-      imageIndex: debounceLoading
-        ? viewport.getTargetImageIdIndex()
-        : viewport.getCurrentImageIdIndex(),
+      numberOfSlices: planarViewport.getNumberOfSlices(),
+      imageIndex: planarViewport.getCurrentImageIdIndex(),
     };
   }
+
+  const sliceViewport = viewport as IViewport & {
+    getNumberOfSlices?(): number;
+    getSliceIndex?(): number;
+  };
+
   return {
-    numberOfSlices: viewport.getNumberOfSlices(),
-    imageIndex: viewport.getSliceIndex(),
+    numberOfSlices: sliceViewport.getNumberOfSlices?.() ?? 1,
+    imageIndex: sliceViewport.getSliceIndex?.() ?? 0,
   };
 }
 

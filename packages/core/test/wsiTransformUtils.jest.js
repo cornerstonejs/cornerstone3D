@@ -1,13 +1,13 @@
 import { mat4 } from 'gl-matrix';
+import { getWSIImageDataMetadata } from '../src/utilities/WSIUtilities';
 import {
   computeWSITransforms,
   worldToIndexWSIMetadata,
   indexToWorldWSIMetadata,
   buildWSIImageData,
-  buildWSIColorTransform,
   canvasToIndexForWSI,
   indexToCanvasForWSI,
-} from '../src/RenderingEngine/GenericViewport/WSI/wsiTransformUtils';
+} from '../src/RenderingEngine/Viewports/WSI/wsiTransformUtils';
 
 // Identity-oriented WSI: row cosines [1,0,0], column cosines [0,1,0],
 // scan-axis normal (cross product) [0,0,1]. Origin offset from slide corner
@@ -46,6 +46,31 @@ function makeRotatedMetadata(overrides = {}) {
 
 describe('wsiTransformUtils', () => {
   describe('computeWSITransforms', () => {
+    it.each([0, undefined, 0.02])(
+      'round trips a slide with depth %s',
+      (depth) => {
+        const metadata = getWSIImageDataMetadata({
+          imageIds: ['wsi:1'],
+          metadataDicomweb: [
+            {
+              NumberOfFrames: 1,
+              TotalPixelMatrixColumns: 2000,
+              TotalPixelMatrixRows: 1000,
+              ImageOrientationSlide: [0, -1, 0, -1, 0, 0],
+              ImagedVolumeWidth: 20,
+              ImagedVolumeHeight: 10,
+              ImagedVolumeDepth: depth,
+            },
+          ],
+        });
+        const world = indexToWorldWSIMetadata(metadata, [1500, 400, 0]);
+        const index = worldToIndexWSIMetadata(metadata, world);
+        expect(index[0]).toBeCloseTo(1500, 2);
+        expect(index[1]).toBeCloseTo(400, 2);
+        expect(metadata.spacing[2]).toBe(depth || 1);
+      }
+    );
+
     it('returns undefined when metadata is undefined', () => {
       expect(computeWSITransforms(undefined)).toBeUndefined();
     });
@@ -210,52 +235,6 @@ describe('wsiTransformUtils', () => {
     });
   });
 
-  describe('buildWSIColorTransform', () => {
-    it('returns undefined when neither voiRange nor averageWhite is provided', () => {
-      expect(buildWSIColorTransform(undefined, undefined)).toBeUndefined();
-    });
-
-    it('produces an SVG data-URL color matrix filter when voiRange is provided', () => {
-      const result = buildWSIColorTransform({ lower: 0, upper: 255 });
-
-      expect(result).toEqual(
-        expect.stringContaining("url('data:image/svg+xml,")
-      );
-      expect(result).toEqual(expect.stringContaining('feColorMatrix'));
-    });
-
-    it('defaults lower/upper to 0/255 (identity window) when voiRange fields are missing', () => {
-      // wlScale = (255-0+1)/255 = 1.0039..., wlDelta = 0
-      const withEmptyRange = buildWSIColorTransform({});
-      const wlScale = (255 - 0 + 1) / 255;
-
-      expect(withEmptyRange).toEqual(
-        expect.stringContaining(`${1 * wlScale} 0 0 0 0`)
-      );
-    });
-
-    it('scales each color channel by maxWhite/channel when averageWhite is provided', () => {
-      // white = [255, 200, 100], maxWhite = 255
-      // scaleWhite = [1, 255/200, 2.55]
-      // voiRange defaults to lower=0, upper=255 -> wlScale = 256/255, wlDelta = 0
-      const result = buildWSIColorTransform(undefined, [255, 200, 100]);
-      const wlScale = (255 - 0 + 1) / 255;
-      const scaleWhiteG = (255 / 200) * wlScale;
-      const scaleWhiteB = (255 / 100) * wlScale;
-
-      expect(result).toEqual(expect.stringContaining(`${1 * wlScale} 0 0 0 0`));
-      expect(result).toEqual(expect.stringContaining(`0 ${scaleWhiteG} 0 0 0`));
-      expect(result).toEqual(expect.stringContaining(`0 0 ${scaleWhiteB} 0 0`));
-    });
-
-    it('applies a non-zero window lower bound as a wlDelta offset', () => {
-      // lower=51, upper=255 -> wlDelta = 51/255 = 0.2
-      const result = buildWSIColorTransform({ lower: 51, upper: 255 });
-
-      expect(result).toEqual(expect.stringContaining(' 0.2 '));
-    });
-  });
-
   describe('canvasToIndexForWSI / indexToCanvasForWSI', () => {
     function makeView({
       resolution = 1,
@@ -384,37 +363,46 @@ describe('wsiTransformUtils', () => {
       expect(canvasPos[1]).toBeLessThan(canvasHeight / 2);
     });
 
-    it('divides the whole transformed point by an explicit devicePixelRatio argument rather than window.devicePixelRatio', () => {
-      Object.defineProperty(window, 'devicePixelRatio', {
-        configurable: true,
-        value: 3, // should be ignored because an explicit value is passed
-      });
-      const view = makeView({ resolution: 1, center: [0, 0] });
+    it('does not depend on the device pixel ratio: canvas points and the canvas size are CSS pixels', () => {
+      const view = makeView({ resolution: 4, center: [100, 50] });
       const canvasWidth = 200;
       const canvasHeight = 200;
+      const results = [1, 2, 3].map((devicePixelRatio) => {
+        Object.defineProperty(window, 'devicePixelRatio', {
+          configurable: true,
+          value: devicePixelRatio,
+        });
 
-      const canvasPosDpr1 = indexToCanvasForWSI({
-        indexPos: [20, 0, 0],
-        canvasWidth,
-        canvasHeight,
-        view,
-        devicePixelRatio: 1,
-      });
-      const canvasPosDpr2 = indexToCanvasForWSI({
-        indexPos: [20, 0, 0],
-        canvasWidth,
-        canvasHeight,
-        view,
-        devicePixelRatio: 2,
+        return {
+          centre: canvasToIndexForWSI({
+            canvasPos: [100, 100],
+            canvasWidth,
+            canvasHeight,
+            view,
+          }),
+          offCentre: canvasToIndexForWSI({
+            canvasPos: [130, 60],
+            canvasWidth,
+            canvasHeight,
+            view,
+          }),
+          canvas: indexToCanvasForWSI({
+            indexPos: [220, 210, 0],
+            canvasWidth,
+            canvasHeight,
+            view,
+          }),
+        };
       });
 
-      // getWSICanvasTransform builds its translation from the raw canvasWidth/
-      // canvasHeight (independent of devicePixelRatio); indexToCanvasForWSI then
-      // divides the entire resulting point -- center offset included -- by
-      // devicePixelRatio. So the whole point scales by 1/dpr, not just the
-      // displacement from the canvas center.
-      expect(canvasPosDpr2[0]).toBeCloseTo(canvasPosDpr1[0] / 2, 6);
-      expect(canvasPosDpr2[1]).toBeCloseTo(canvasPosDpr1[1] / 2, 6);
+      results.forEach(({ centre, offCentre, canvas }) => {
+        expect(centre[0]).toBeCloseTo(100, 6);
+        expect(centre[1]).toBeCloseTo(50, 6);
+        expect(offCentre[0]).toBeCloseTo(100 + 30 * 4, 6);
+        expect(offCentre[1]).toBeCloseTo(50 + 40 * 4, 6);
+        expect(canvas[0]).toBeCloseTo(130, 6);
+        expect(canvas[1]).toBeCloseTo(60, 6);
+      });
     });
   });
 });

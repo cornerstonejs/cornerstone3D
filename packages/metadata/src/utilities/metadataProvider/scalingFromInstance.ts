@@ -2,14 +2,19 @@
  * Typed provider for scalingModule. Expects instance or natural data in the
  * chain's data field (via dataLookup). Data is assumed to use upper camel case
  * for all tags (DICOM keyword style). Uses NATURAL in the default setup
- * (multiframe, no per-frame scaling). PT: builds InstanceMetadata from data
- * and uses @cornerstonejs/calculate-suv; RTDOSE: returns DoseGridScaling etc.
+ * (multiframe, no per-frame scaling). PT: the Units say what the factor needs
+ * (see getPTScalingFactors), and @cornerstonejs/calculate-suv calculates it from
+ * the injected dose; RTDOSE: returns DoseGridScaling etc.
  */
 
 import { addTypedProvider } from '../../metaData';
 import type { TypedProvider } from '../../metaData';
 import { MetadataModules } from '../../enums';
-import { asMultiValueArray } from '@cornerstonejs/utils';
+import {
+  asArrayFirst,
+  asMultiValueArray,
+  getPrivateTagValue,
+} from '@cornerstonejs/utils';
 import { calculateSUVScalingFactors } from '@cornerstonejs/calculate-suv';
 import type { InstanceMetadata } from '@cornerstonejs/calculate-suv';
 
@@ -159,6 +164,87 @@ function buildPTInstanceMetadataFromData(
   return instanceMetadata;
 }
 
+type SUVFactors = ReturnType<typeof calculateSUVScalingFactors>[number];
+
+/** The factors of Bq/mL from the injected dose, undefined when it is not known. */
+function calculateFactors(
+  data: Record<string, unknown>
+): SUVFactors | undefined {
+  const instanceMetadata = buildPTInstanceMetadataFromData(data);
+  if (!instanceMetadata) {
+    return undefined;
+  }
+  try {
+    const [factors] = calculateSUVScalingFactors([instanceMetadata]);
+    // A weight, dose or half life of 0 gives a factor of 0 or Infinity.
+    return Number.isFinite(factors?.suvbw) && factors.suvbw > 0
+      ? factors
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A factor of the private group of a Philips PET, undefined without one. */
+function getPhilipsFactor(
+  data: Record<string, unknown>,
+  element: string
+): number | undefined {
+  let value = asArrayFirst<unknown>(
+    getPrivateTagValue(data, '7053', 'Philips PET Private Group', element)
+  );
+  // An implicit VR file does not tell the type of a private tag, and a server
+  // can leave it unknown (UN). The text of the number then comes as bytes.
+  const { InlineBinary } = Object(value);
+  if (InlineBinary) {
+    value = atob(InlineBinary);
+  } else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    value = new TextDecoder().decode(value);
+  }
+  const factor = parseNumber(value);
+  return factor > 0 ? factor : undefined;
+}
+
+/**
+ * The factors that take the values of a PET image to SUV, by its Units
+ * (0054,1001):
+ *
+ * - GML: the values are SUV. They need no dose.
+ * - CNTS of a Philips scanner: its private group has the factor to SUV
+ *   (7053,1000), which needs no dose, or else the one to Bq/mL (7053,1009).
+ * - Otherwise from the injected dose.
+ */
+function getPTScalingFactors(
+  data: Record<string, unknown>
+): SUVFactors | undefined {
+  const corrections = asMultiValueArray(data.CorrectedImage as string[]);
+  if (!corrections.includes('ATTN') || !corrections.includes('DECY')) {
+    return undefined;
+  }
+
+  // Without an SUV Type (0054,1006) it is by body weight.
+  if (data.Units === 'GML' && (data.SUVType ?? 'BW') === 'BW') {
+    return { suvbw: 1 };
+  }
+  if (data.Units !== 'CNTS') {
+    return calculateFactors(data);
+  }
+
+  const suvbw = getPhilipsFactor(data, '00');
+  if (suvbw) {
+    return { suvbw };
+  }
+  const toBqml = getPhilipsFactor(data, '09');
+  const factors = toBqml && calculateFactors({ ...data, Units: 'BQML' });
+  if (!factors) {
+    return undefined;
+  }
+  for (const name of Object.keys(factors)) {
+    factors[name] *= toBqml;
+  }
+  return factors;
+}
+
 function scalingFromInstanceProvider(
   next: (query: string, data?: unknown, options?: unknown) => unknown,
   query: string,
@@ -190,16 +276,7 @@ function scalingFromInstanceProvider(
   }
 
   if (d.Modality === 'PT') {
-    const instanceMetadata = buildPTInstanceMetadataFromData(d);
-    if (!instanceMetadata) {
-      return next(query, undefined, options);
-    }
-    try {
-      const factors = calculateSUVScalingFactors([instanceMetadata]);
-      return factors[0] ?? next(query, undefined, options);
-    } catch {
-      return next(query, undefined, options);
-    }
+    return getPTScalingFactors(d) ?? next(query, undefined, options);
   }
 
   return next(query, undefined, options);

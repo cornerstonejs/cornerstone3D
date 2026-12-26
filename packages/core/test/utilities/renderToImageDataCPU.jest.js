@@ -283,3 +283,104 @@ describe('renderToImageDataCPU', () => {
     ).toThrow(/displayedArea/);
   });
 });
+
+// The public 5.29.5 renderer produced these RGBA samples in Chromium.
+// Keep this check independent of the other CPU drawing path.
+describe('5.29.5 grayscale pixel outputs', () => {
+  it.each([
+    ['linear', {}, [0, 0, 0, 51, 153, 204, 255, 255]],
+    ['zero width', { windowWidth: 0 }, [0, 0, 0, 0, 128, 255, 255, 255]],
+    ['inverted', { invert: true }, [255, 255, 255, 204, 102, 51, 0, 0]],
+    [
+      'sigmoid',
+      { voiLUTFunction: 'SIGMOID' },
+      [9, 17, 30, 53, 128, 168, 238, 246],
+    ],
+    [
+      'sequence',
+      {
+        voiLUT: {
+          firstValueMapped: 0,
+          numBitsPerEntry: 8,
+          lut: [0, 10, 20, 35, 48, 61, 95, 132, 178, 212, 230],
+        },
+      },
+      [0, 0, 0, 20, 95, 178, 230, 230],
+    ],
+  ])('%s', (_, changes, expected) => {
+    const source = new Uint16Array([0, 1, 2, 3, 5, 6, 9, 10]);
+    const image = withPixelData(source, {
+      width: 8,
+      columns: 8,
+      height: 1,
+      rows: 1,
+      voxelManager: VoxelManager.createImageVoxelManager({
+        width: 8,
+        height: 1,
+        scalarData: source,
+        numberOfComponents: 1,
+      }),
+      minPixelValue: 0,
+      maxPixelValue: 10,
+      windowCenter: 5,
+      windowWidth: 6,
+      ...changes,
+    });
+    const result = renderToImageDataCPU(image);
+    expect(Array.from(result.data)).toEqual(
+      expected.flatMap((v) => [v, v, v, 255])
+    );
+  });
+});
+
+describe('fractional CPU rendering', () => {
+  it('renders every half step in a pre-scaled MR ramp', async () => {
+    const pixels = new Float32Array(rows * columns);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = (i % 9) * 0.5 - 2;
+    const image = withPixelData(pixels, {
+      minPixelValue: -2,
+      maxPixelValue: 2,
+      windowCenter: 0.5,
+      windowWidth: 5,
+      isPreScaled: true,
+    });
+    const { data } = renderToImageDataCPU(image);
+    expect(Array.from(data.filter((_, i) => i % 4 === 0).slice(0, 9))).toEqual([
+      0, 32, 64, 96, 128, 159, 191, 223, 255,
+    ]);
+    expect(await renderCanvasData(image, 'MR')).toEqual(Array.from(data));
+  });
+  it('uses a nonzero first modality LUT input and clamps beyond both ends', () => {
+    const pixels = new Uint16Array(rows * columns);
+    pixels.set([99, 100, 101, 102, 103]);
+    const image = withPixelData(pixels, {
+      minPixelValue: 99,
+      maxPixelValue: 103,
+      windowCenter: 50.5,
+      windowWidth: 101,
+      modalityLUT: {
+        firstValueMapped: 100,
+        numBitsPerEntry: 8,
+        lut: [0, 50, 100],
+      },
+    });
+    const { data } = renderToImageDataCPU(image);
+    expect(Array.from(data.filter((_, i) => i % 4 === 0).slice(0, 5))).toEqual([
+      0, 0, 128, 255, 255,
+    ]);
+  });
+  it('preserves a width-one color threshold at 100', () => {
+    const pixels = new Float32Array(rows * columns * 3);
+    pixels.set([99.5, 100, 100.5]);
+    const image = withPixelData(pixels, {
+      color: true,
+      numberOfComponents: 3,
+      minPixelValue: 0,
+      maxPixelValue: 101,
+      windowCenter: 100.5,
+      windowWidth: 1,
+    });
+    const { data } = renderToImageDataCPU(image);
+    expect(Array.from(data.slice(0, 4))).toEqual([0, 0, 255, 255]);
+  });
+});

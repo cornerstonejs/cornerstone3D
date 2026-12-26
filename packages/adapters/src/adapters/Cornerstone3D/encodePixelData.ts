@@ -1,5 +1,6 @@
 import { EXPLICIT_LITTLE_ENDIAN } from '@dcmjs-org/core';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { packFrame, unpackFrame } from '../packedBits';
 
 const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
   'Cornerstone3D.encodePixelData'
@@ -329,36 +330,7 @@ function unpackBinaryFrameFromPacked(
   packed: Uint8Array,
   samplesPerFrame: number
 ): Uint8Array {
-  const frame = new Uint8Array(samplesPerFrame);
-
-  for (let i = 0; i < samplesPerFrame; i++) {
-    const bytePos = i >> 3;
-    const bitPos = i % 8;
-    frame[i] = packed[bytePos] & (1 << bitPos) ? 1 : 0;
-  }
-
-  return frame;
-}
-
-/**
- * Unpacks one frame from a continuous bit stream (dcmjs BitArray.pack across all frames).
- */
-function unpackBinaryFrameFromContinuousPack(
-  packed: Uint8Array,
-  samplesPerFrame: number,
-  frameIndex: number
-): Uint8Array {
-  const frame = new Uint8Array(samplesPerFrame);
-  const bitOffset = frameIndex * samplesPerFrame;
-
-  for (let i = 0; i < samplesPerFrame; i++) {
-    const bitIndex = bitOffset + i;
-    const bytePos = bitIndex >> 3;
-    const bitPos = bitIndex % 8;
-    frame[i] = packed[bytePos] & (1 << bitPos) ? 1 : 0;
-  }
-
-  return frame;
+  return unpackFrame(packed, 0, samplesPerFrame);
 }
 
 /**
@@ -408,11 +380,7 @@ function getBitmapFramesFromDataset(dataset: {
     ) {
       for (let frameIndex = 0; frameIndex < numberOfFrames; frameIndex++) {
         frames.push(
-          unpackBinaryFrameFromContinuousPack(
-            buffer,
-            samplesPerFrame,
-            frameIndex
-          )
+          unpackFrame(buffer, frameIndex * samplesPerFrame, samplesPerFrame)
         );
       }
       return { frames, bitsAllocated };
@@ -589,14 +557,10 @@ function bitPackBinaryFrame(frame: ArrayLike<number>) {
 function bitPackBinaryFrames(frames: ArrayLike<number>[]) {
   const totalPixels = frames.reduce((sum, frame) => sum + frame.length, 0);
   const packed = new Uint8Array(getBytesForBinaryFrame(totalPixels));
-  let bit = 0;
+  let firstBit = 0;
 
   for (const frame of frames) {
-    for (let i = 0; i < frame.length; i++, bit++) {
-      if (frame[i]) {
-        packed[bit >> 3] |= 1 << (bit & 7);
-      }
-    }
+    firstBit += packFrame(packed, firstBit, frame);
   }
 
   return packed;

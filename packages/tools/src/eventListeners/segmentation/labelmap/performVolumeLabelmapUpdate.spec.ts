@@ -19,6 +19,7 @@ jest.mock(
 );
 
 import { cache, eventTarget, triggerEvent } from '@cornerstonejs/core';
+import { lastUnnamedChange } from '@cornerstonejs/core/utilities/sliceEditBridge';
 import { getOrCreateLabelmapVolume } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import { performVolumeLabelmapUpdate } from './performVolumeLabelmapUpdate';
 
@@ -27,12 +28,15 @@ const getOrCreateLabelmapVolumeMock = getOrCreateLabelmapVolume as jest.Mock;
 const triggerEventMock = triggerEvent as jest.Mock;
 
 function createVolume(volumeId: string) {
+  let time = 1;
+
   return {
     volumeId,
     imageIds: ['image-1', 'image-2', 'image-3'],
     imageData: {
       getDimensions: jest.fn(() => [16, 16, 3]),
-      modified: jest.fn(),
+      getMTime: () => time,
+      modified: jest.fn(() => time++),
     },
     metadata: {
       FrameOfReferenceUID: 'frame-of-reference',
@@ -75,6 +79,8 @@ describe('performVolumeLabelmapUpdate', () => {
     expect(volume.markFrameModified).toHaveBeenCalledWith(1);
     expect(volume.voxelManager.invalidateCache).toHaveBeenCalledTimes(1);
     expect(volume.imageData.modified).toHaveBeenCalledTimes(1);
+    // The slices are named, so a 4D mask does not send all of them.
+    expect(lastUnnamedChange(volume.imageData as never)).toBe(1);
     expect(triggerEventMock).toHaveBeenCalledWith(
       eventTarget,
       'IMAGE_VOLUME_MODIFIED',

@@ -29,8 +29,14 @@ const MODALITY = Tags.resolveHexFromKeyword('Modality');
  * dicom-web server to fetch it from.
  *
  * @param {object} options
+ * @param {string} options.StudyInstanceUID
+ * @param {string} options.SeriesInstanceUID
+ * @param {string} [options.SOPInstanceUID]
+ * @param {string} options.wadoRsRoot
+ * @param {InstanceType<typeof api.DICOMwebClient>} [options.client]
+ * @param {boolean} [options.convertMultiframe=true]
  * @param {boolean} [options.useLegacyWadoRs=false] - When true, store instances only in the legacy wadors metaDataManager; when false, use the typed metadata framework (@cornerstonejs/metadata)
- * @returns {string[]} An array of imageIds for instances in the study.
+ * @returns {Promise<string[]>} An array of imageIds for instances in the study.
  */
 
 export default async function createImageIdsAndCacheMetaData({
@@ -125,25 +131,26 @@ export default async function createImageIdsAndCacheMetaData({
   // we don't want to add non-pet
   // Note: for 99% of scanners SUV calculation is consistent bw slices
   if (modality === 'PT') {
-    const InstanceMetadataArray = [];
-    imageIds.forEach((imageId) => {
-      const instanceMetadata = getPTImageIdInstanceMetadata(imageId);
+    // Without all that this needs, the default scalingModule provider answers.
+    try {
+      const InstanceMetadataArray = [];
+      imageIds.forEach((imageId) => {
+        const instanceMetadata = getPTImageIdInstanceMetadata(imageId);
 
-      // TODO: Temporary fix because static-wado is producing a string, not an array of values
-      // (or maybe dcmjs isn't parsing it correctly?)
-      // It's showing up like 'DECY\\ATTN\\SCAT\\DTIM\\RAN\\RADL\\DCAL\\SLSENS\\NORM'
-      // but calculate-suv expects ['DECY', 'ATTN', ...]
-      if (typeof instanceMetadata.CorrectedImage === 'string') {
-        instanceMetadata.CorrectedImage =
-          instanceMetadata.CorrectedImage.split('\\');
-      }
+        // TODO: Temporary fix because static-wado is producing a string, not an array of values
+        // (or maybe dcmjs isn't parsing it correctly?)
+        // It's showing up like 'DECY\\ATTN\\SCAT\\DTIM\\RAN\\RADL\\DCAL\\SLSENS\\NORM'
+        // but calculate-suv expects ['DECY', 'ATTN', ...]
+        if (typeof instanceMetadata.CorrectedImage === 'string') {
+          instanceMetadata.CorrectedImage =
+            instanceMetadata.CorrectedImage.split('\\');
+        }
 
-      if (instanceMetadata) {
-        InstanceMetadataArray.push(instanceMetadata);
-      }
-    });
-    if (InstanceMetadataArray.length) {
-      try {
+        if (instanceMetadata) {
+          InstanceMetadataArray.push(instanceMetadata);
+        }
+      });
+      if (InstanceMetadataArray.length) {
         const suvScalingFactors = calculateSUVScalingFactors(
           InstanceMetadataArray
         );
@@ -153,9 +160,9 @@ export default async function createImageIdsAndCacheMetaData({
             suvScalingFactors[index]
           );
         });
-      } catch (error) {
-        console.log(error);
       }
+    } catch (error) {
+      console.log(error);
     }
   }
 

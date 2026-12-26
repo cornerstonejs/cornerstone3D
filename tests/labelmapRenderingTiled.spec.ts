@@ -1,13 +1,9 @@
+import { visitTiledExample } from './utils/visitTiledExample';
 import { test } from 'playwright-test-coverage';
-import {
-  checkForCanvasSnapshot,
-  visitExample,
-  screenShotPaths,
-} from './utils/index';
+import { checkForCanvasSnapshot, screenShotPaths } from './utils/index';
 
-test.beforeEach(async ({ page, context }) => {
-  await visitExample(page, 'labelmapRendering', 0, false, false);
-  await context.addInitScript(() => (window.IS_TILED = true));
+test.beforeEach(async ({ page }) => {
+  await visitTiledExample(page, 'labelmapRendering', 0, false, false);
 });
 
 test.describe('Labelmap Rendering', async () => {

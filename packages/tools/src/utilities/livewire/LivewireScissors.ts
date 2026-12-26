@@ -12,6 +12,22 @@ const { isEqual } = utilities;
 const MAX_UINT32 = 4294967295;
 const TWO_THIRD_PI = 2 / (3 * Math.PI);
 
+/** @internal A column outside the image can alias a pixel in a different row. */
+export function isLivewirePixel(
+  [x, y]: Types.Point2,
+  width: number,
+  height: number
+) {
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    x >= 0 &&
+    x < width &&
+    y >= 0 &&
+    y < height
+  );
+}
+
 /**
  * Scissors
  *
@@ -173,6 +189,16 @@ export class LivewireScissors {
       _getPointIndex: index,
       _getPointCoordinate: coord,
     } = this;
+    // An out-of-bounds typed array read gives undefined. It can never
+    // reach the end marker when following the path back to the start. With
+    // fewer pixels than the size says, points inside it are out of bounds too.
+    if (
+      this.parents.length !== this.width * this.height ||
+      !isLivewirePixel(targetPoint, this.width, this.height) ||
+      !isLivewirePixel(startPoint, this.width, this.height)
+    ) {
+      return [];
+    }
     const startPointIndex = index(startPoint[1], startPoint[0]);
     const targetPointIndex = index(targetPoint[1], targetPoint[0]);
     const {
@@ -600,25 +626,27 @@ export class LivewireScissors {
    * @param pixelData - Raw pixel data
    * @param width - Width of the image
    * @param height - Height of the image
-   * @param voiRange - VOI Range
+   * @param voiRange - VOI Range, or the range of the pixels when not given
    * @returns A LivewireScissors instance
    */
   public static createInstanceFromRawPixelData(
     pixelData: Float32Array,
     width: number,
     height: number,
-    voiRange: Types.VOIRange
+    voiRange?: Types.VOIRange
   ) {
     const numPixels = pixelData.length;
     const grayscalePixelData = new Float32Array(numPixels);
-    const { lower: minPixelValue, upper: maxPixelValue } = voiRange;
-    const pixelRange = maxPixelValue - minPixelValue;
+    const { min, max } = voiRange
+      ? { min: voiRange.lower, max: voiRange.upper }
+      : utilities.getMinMax(pixelData);
+    const pixelRange = max - min;
 
     for (let i = 0, len = pixelData.length; i < len; i++) {
       // Grayscale values must be between 0 and 1
       grayscalePixelData[i] = Math.max(
         0,
-        Math.min(1, (pixelData[i] - minPixelValue) / pixelRange)
+        Math.min(1, (pixelData[i] - min) / pixelRange)
       );
     }
 

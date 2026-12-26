@@ -1,151 +1,162 @@
 ---
 id: state
 title: State
-summary: Central storage system for segmentation data and representations, managing color lookup tables and viewport-specific rendering configurations
+summary: Register a segmentation once and display it in compatible viewports.
 ---
 
-# State
+# Segmentation state
 
-`SegmentationState` stores all the information regarding the current state of `Segmentation`s and `SegmentationRepresentation`s in the library. In version 2.x, we've decoupled `Segmentation`s from their representations and made the system viewport-specific rather than toolGroup-specific. From a `Segmentation`, various representations can be created (currently supporting Labelmap, Contour, and Surface).
+A **segmentation** is one finding with a list of **segments**. For example,
+the segmentation `organs` has the segments 1 (liver) and 2 (spleen). It owns
+the voxels, contours or surfaces. Viewports only choose how to display them.
+Register the segmentation once, even if three orthogonal panes and a 3D pane
+share the data.
 
-## ColorLUT
+## Adding segmentations
 
-`SegmentationState` stores an array of `colorLUT`s used to render segmentation representations. `Cornerstone3DTools` initially adds 255 colors (`[[0,0,0,0], [221, 84, 84, 255], [77, 228, 121, 255], ...]`) as the first index of this array. By default, all segmentation representations use the first colorLUT. However, using the color API in the config, you can add more colors to the global colorLUT and/or change the colorLUT for specific segmentation representations in specific viewports.
+For a labelmap given as a volume, first create a derived volume using the
+source geometry. A segmentation ID identifies the finding. A volume ID identifies
+the cached pixels.
 
-## Segmentations
+```ts
+import { volumeLoader } from '@cornerstonejs/core';
+import { context, segmentation, Enums } from '@cornerstonejs/tools';
 
-`SegmentationState` stores all segmentations in an array. Each Segmentation Object stores the required information for creating `SegmentationRepresentation`s.
-
-Each segmentation object has the following properties:
-
-```js
-{
-  segmentationId: 'segmentation1',
-  label: 'segmentation1',
-  segments: {
-    0: {
-      segmentIndex: 0,
-      label: 'Segment 1',
-      active: true,
-      locked: false,
-      cachedStats: {}
-    },
-    1: {
-      segmentIndex: 1,
-      label: 'Segment 2',
-      active: false,
-      locked: false,
-      cachedStats: {}
-    }
-  },
-  representationData: {
-    Labelmap: {
-      volumeId: 'segmentation1'
-    },
-    Contour: {
-      geometryIds: ['contourSet1', 'contourSet2']
-    },
-    Surface: {
-      geometryId: 'surface1'
-    }
+const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
+  sourceVolumeId,
+  {
+    volumeId: 'liver-pixels',
   }
-}
-```
-
-- `segmentationId`: A required field provided by the consumer. This is the unique identifier for the segmentation.
-- `label`: The label of the segmentation.
-- `segments`: An object containing information about each segment, including its label, active state, locked state, and cached statistics.
-- `representationData`: **THE MOST IMPORTANT PART**, this is where the data for creation of each type of `SegmentationRepresentation` is stored. For instance, in `Labelmap` representation, the required information is a cached `volumeId`.
-
-### Adding Segmentations to the State
-
-Since `Segmentation` and `SegmentationRepresentation` are separated, first we need to add the `segmentation` to the state using the top-level API:
-
-```js
-import { segmentation, Enums } from '@cornerstonejs/tools';
+);
 
 segmentation.addSegmentations([
   {
-    segmentationId,
+    segmentationId: 'liver',
+    label: 'Liver',
+    segments: {
+      1: { label: 'Organ', color: [165, 110, 200] },
+      2: { label: 'Lesion', color: [33, 194, 162] },
+    },
+    activeSegmentIndex: 2,
     representation: {
       type: Enums.SegmentationRepresentations.Labelmap,
-      data: {
-        imageIds: segmentationImageIds,
-      },
+      data: { volumeId: labelmap.volumeId },
     },
   },
 ]);
 ```
 
-:::note Important
-Adding a `Segmentation` to the state WILL NOT render the segmentation. You need to add `SegmentationRepresentation`s to specific viewports where you want to render them.
-:::
+For a labelmap given as images, pass
+`{ imageIds: labelmapImageIds, referencedImageIds: sourceImageIds }` as the data. For contours, see [contour sets](./contour.md). Keep a
+phase-specific import tied to its group with
+`source: { displaySetId, dimensionGroupNumber }`. A mask shared across
+phases can omit the group. Every segmentation belongs to a collection.
+Omit `collectionId` to use `default`.
+
+Loading takes no undo step. Put the segments, labels and colors of a file
+into `addSegmentations` or `updateSegmentations`.
+
+### Masks on images that are no regular volume
+
+A series with a missing slice, for example, keeps one mask image for each
+source image. Missing slices are never filled. The same holds for a mask of some
+slices with others in between.
+
+- A stroke on an acquired image changes the mask image of that image.
+- In a pane that shows the reconstruction of the same series, a stroke
+  changes the mask image drawn at that slice.
+- In a pane of another series, it changes the mask image of the slice that lies
+  there.
+- Where the pane shows no mask image, as in a gap, on a slice without one or in a
+  plane across the images, the stroke is refused before it writes anything.
+  `CHANGE_REFUSED` gives the reason `representation`.
+- From your code, name the images: `grid: { imageIds }`. See
+  [Edit voxels from your application](#edit-voxels-from-your-application).
+
+## Working with stored data
+
+```ts
+const stored = segmentation.state.getSegmentation('liver');
+const index = segmentation.addSegment(
+  'liver',
+  { label: 'Second lesion' },
+  { viewport }
+);
+if (index !== false) {
+  segmentation.updateSegment(
+    { segmentationId: 'liver', segmentIndex: index },
+    { label: 'Lesion B' },
+    { viewport }
+  );
+}
+```
+
+Each of these calls is one undo step. There is no option to turn that off,
+because they are commands of the user. `addSegment`, `removeSegment`,
+`copySegment` and `updateSegment` return `false` when the change is refused,
+for example by a lock.
+
+A segment index names a row of the segmentation. It is not always the number
+in the voxels: overlapping segments, and the 256th segment of an 8-bit mask,
+live in another layer with their own stored value. The library makes these
+layers. To read mask images yourself, look up the layer of the segment first,
+and again after each edit.
+
+```ts
+function layerOf(segmentationId: string, segmentIndex: number) {
+  const record = segmentation.state.getSegmentation(segmentationId);
+  const labelmap = record?.representationData.Labelmap;
+  const binding = labelmap?.segmentBindings?.[segmentIndex];
+  const layer = binding && labelmap?.labelmaps?.[binding.labelmapId];
+  return layer && { imageIds: layer.imageIds, label: binding.labelValue };
+}
+```
+
+## Edit voxels from your application
+
+Use `segmentation.modifySegment` for the result of an algorithm, a server or
+a model. It is the same editor that the brush uses, so locks, overlap, layers
+and undo work alike.
+
+```ts
+import type { Types as CoreTypes } from '@cornerstonejs/core';
+
+async function addRegion(ct: CoreTypes.IImageVolume, data: Uint8Array) {
+  // The live segment. If somebody deletes it, this handle is refused.
+  const lesion = segmentation.get('liver')?.segment(2);
+  if (!lesion) return false;
+  // 1 inside and 0 outside, one value for each voxel of the grid.
+  return segmentation.modifySegment(lesion, 'add', { grid: ct, data });
+}
+```
+
+[Edit segments](../../../migration-guides/6x/for-humans/10-edit-segments.md)
+explains `'add'`, `'remove'` and `'set'`, overlap, single images, groups and
+slow models. A preview stays out of the stored voxels and of
+[exports](./saving.md) until the user accepts it.
 
 ## Viewports
 
-### Adding a SegmentationRepresentation to a Viewport
+A compatible viewport displays the source representation automatically.
+Choose a different representation when the data or the required conversion
+is available. For example, in a 3D viewport with surface data or PolySeg
+installed, request a surface.
 
-To render a segmentation, you need to add its representation to specific viewports. This can be done using the `addSegmentationRepresentation` method:
-
-```js
-import { segmentation, Enums } from '@cornerstonejs/tools';
-
-await segmentation.addSegmentationRepresentations(viewportId, [
-  {
-    segmentationId,
-    type: Enums.SegmentationRepresentations.Labelmap,
-  },
-]);
+```ts
+const view = context.forViewport(volumeViewport3D);
+const target = { segmentationId: 'liver' };
+const surface = segmentation
+  .get(target.segmentationId)
+  ?.display.forViewport(volumeViewport3D);
+surface?.setRepresentation('Surface');
+const row = view.inspect(target);
+if (!row?.visible) console.log(row?.reason);
 ```
 
-### Representation-Specific Methods
-
-Cornerstone3D v2 provides dedicated methods for adding different types of segmentation representations:
-
-```js
-// Add labelmap representations
-await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-  {
-    segmentationId,
-    config: {}
-  }
-]);
-
-// Add contour representations
-await segmentation.addContourRepresentationToViewport(viewportId, [
-  {
-    segmentationId,
-    config: {}
-  }
-]);
-
-// Add surface representations
-await segmentation.addSurfaceRepresentationToViewport(viewportId, [
-  {
-    segmentationId,
-    config: {}
-]);
-```
-
-### Multiple Viewport Operations
-
-You can also add representations to multiple viewports simultaneously using the viewport map methods:
-
-```js
-const viewportInputMap = {
-  viewport1: [
-    {
-      segmentationId: 'seg1',
-      type: Enums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  viewport2: [
-    {
-      segmentationId: 'seg1',
-      type: Enums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-};
-
-await segmentation.addLabelmapRepresentationToViewportMap(viewportInputMap);
-```
+Use `surface?.resetRepresentation()` to resume the inherited choice.
+`surface?.setVisible(false)` hides the overlay in one pane.
+Check `segmentation.removeSegmentation('liver')` before dropping a row.
+Protection on a segment can block the deletion. For teardown, use
+`unload({ segmentationId: 'liver' })` to release it from all panes.
+See [styles and colors](./config.md) and
+[display scopes](../../../migration-guides/6x/for-agents/6-display-layer.md).

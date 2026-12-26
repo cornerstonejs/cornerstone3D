@@ -1,0 +1,365 @@
+# On demand and advisory. A user with write access starts it on a pull
+# request from this repository in one of four ways:
+# - adds the label `run mobile smoke` or `run mobile all` (the run removes it);
+# - submits a review whose body is `/run mobile smoke` or `/run mobile all`;
+# - posts that command as a comment, once this file is on the default branch;
+# - runs it from the Actions tab of the default branch.
+# A label or a review runs this file from the pull request itself, with the
+# ref refs/pull/<number>/merge. A comment or a manual run uses the default
+# branch. The device job takes the BrowserStack secrets from the
+# mobile-smoke-pilot environment, whose deployment branch rules must allow
+# these refs. A pull request from a fork never starts a run.
+name: Physical mobile rendering
+run-name: >-
+  Physical mobile rendering · PR #${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }} · ${{ github.actor }}
+on:
+  pull_request:
+    types: [labeled]
+  pull_request_review:
+    types: [submitted]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Reviewed pull request number
+        required: true
+        type: string
+      sha:
+        description: Full reviewed head SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+# The build job runs a pull request's code. Comment and dispatch runs could
+# write the default branch's cache, which the release workflow restores.
+# No job here uses the cache, so none gets access to it.
+cache-mode: none
+jobs:
+  # A label starts one run. Removing it lets the next addition start another.
+  unlabel:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.label.name == 'run mobile smoke' || github.event.label.name == 'run mobile all')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove the label from the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ github.event.label.name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          name=$(jq -rn --arg label "$LABEL" '$label | @uri')
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels/${name}" --silent ||
+            echo '::notice::The label was already removed.'
+
+  # Every other label, review and comment skips the whole run here.
+  revision:
+    if: >-
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.state == 'open' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.sender.type == 'User' &&
+        (github.event.label.name == 'run mobile smoke' || github.event.label.name == 'run mobile all')) ||
+      (github.event_name == 'pull_request_review' &&
+        github.event.pull_request.state == 'open' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.review.user.type == 'User' &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association) &&
+        (github.event.review.body == '/run mobile smoke' || github.event.review.body == '/run mobile all')) ||
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        (github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'issue_comment' &&
+            github.event.issue.pull_request && github.event.issue.state == 'open' &&
+            github.event.comment.user.type == 'User' &&
+            (github.event.comment.body == '/run mobile smoke' || github.event.comment.body == '/run mobile all'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      suite: ${{ steps.resolve.outputs.suite }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/mobile
+      - id: resolve
+        name: Verify the request and pin the revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/mobile/request.mjs
+
+  build:
+    needs: revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ needs.revision.outputs.sha }}
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Bundle the browser checks and the two verified public inputs
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ctenv"
+          "$RUNNER_TEMP/ctenv/bin/pip" install -q pydicom==3.0.2 numpy==2.2.6
+          "$RUNNER_TEMP/ctenv/bin/python" scripts/ci/mobile/ct/prepare.py "$RUNNER_TEMP/ct" mobile-dist
+          node scripts/ci/mobile/build.mjs
+          cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
+      # The baseline is advisory, so it must not stop the 6.0 run: when
+      # released 5.29.5 does not install or build, the phones run the 6.0
+      # pages without it. It is built aside and moved into the bundle only
+      # whole, because the device server refuses a partial baseline.
+      - name: Bundle released 5.29.5 as the baseline
+        id: baseline
+        continue-on-error: true
+        run: |
+          # The CT page built again from released 5.29.5.
+          export LEGACY_DIR="$RUNNER_TEMP/cs5"
+          # --legacy-peer-deps installs no peer dependency, so each one that a
+          # bundled module imports is named here: metadata 5.29.5 imports dcmjs.
+          # vtk.js 36.4.1 loads xmlbuilder2 4.0.3 from its Node entry, which
+          # extends Node's EventEmitter. Without the events package the bundle
+          # gets an empty module there, and the page fails while it loads.
+          npm install --prefix "$LEGACY_DIR" --no-fund --no-audit --ignore-scripts --legacy-peer-deps \
+            @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 @cornerstonejs/metadata@5.29.5 \
+            @cornerstonejs/utils@5.29.5 @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3 \
+            @dcmjs-org/core@1.1.1 @dcmjs-org/legacy@1.1.1 events@3.3.0
+          node scripts/ci/mobile/build.mjs "$RUNNER_TEMP/baseline" --baseline
+          mv "$RUNNER_TEMP/baseline/v5" mobile-dist/v5
+      - name: Report the baseline as unavailable
+        if: steps.baseline.outcome == 'failure'
+        run: |
+          echo '::warning title=5.29.5 baseline unavailable::Released 5.29.5 did not install or build. The phones run the 6.0 pages without it. The step "Bundle released 5.29.5 as the baseline" shows why.'
+          {
+            echo '### 5.29.5 baseline unavailable'
+            echo
+            echo 'Released 5.29.5 did not install or build, so the phones run the 6.0 pages without the baseline. The step "Bundle released 5.29.5 as the baseline" of the build job shows why.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: static-study
+          path: mobile-dist/
+          retention-days: 1
+          overwrite: true
+
+  devices:
+    needs: [revision, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: mobile-smoke-pilot
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: physical-mobile-rendering
+      cancel-in-progress: false
+    outputs:
+      capture: ${{ steps.capture.outcome }}
+    name: Devices at ${{ needs.revision.outputs.sha }}
+    steps:
+      # The device runner comes from the commit of this workflow file: the
+      # default branch for a comment, the pull request for a label or a
+      # review. Serve the candidate's build as static files. Never install
+      # dependencies here.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: static-study
+          path: mobile-dist
+      - name: Verify BrowserStack Local before use
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --proto '=https' --max-time 45 https://www.browserstack.com/browserstack-local/BrowserStackLocal-linux-x64.zip -o local.zip
+          echo 'fc90913e38071de41a139abc7843817912ec866ce51972f552b3effa8aeb4ac7  local.zip' | sha256sum -c -
+          unzip -q local.zip BrowserStackLocal
+      - name: Recheck PR head and permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_SHA: ${{ needs.revision.outputs.sha }}
+        run: node scripts/ci/mobile/request.mjs --confirm
+      - name: Capture device results serially
+        id: capture
+        env:
+          TEST_SHA: ${{ needs.revision.outputs.sha }}
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          SUITE: ${{ needs.revision.outputs.suite }}
+        run: node scripts/ci/mobile/devices.mjs "$SUITE"
+      - name: Include public CT attribution
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        with:
+          name: frames-devices
+          path: captures/
+          retention-days: 3
+          overwrite: true
+
+  # The `all` suite also runs Safari on iPhone and iPad simulators and Chrome
+  # on an Android emulator. They do not draw with a phone's GPU, so they are
+  # advisory: a failure shows on the job, not on the run.
+  simulators:
+    needs: [revision, build]
+    if: needs.revision.outputs.suite == 'extended'
+    continue-on-error: true
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      capture: ${{ steps.capture.outcome }}
+    steps:
+      # No secrets here. The runner serves the candidate's build as static
+      # files and installs nothing.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: static-study
+          path: mobile-dist
+      - name: Check Safari on iPhone and iPad simulators
+        id: capture
+        env:
+          IOS_VERSION: ${{ vars.CS3D_IOS_VERSION }}
+        run: bash scripts/ci/mobile/ios.sh
+      - name: Include public CT attribution
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        with:
+          name: frames-simulators
+          path: captures/
+          retention-days: 3
+          overwrite: true
+
+  emulator:
+    needs: [revision, build]
+    if: needs.revision.outputs.suite == 'extended'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      capture: ${{ steps.capture.outcome }}
+    steps:
+      # No secrets here. Playwright drives Chrome in the emulator.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: static-study
+          path: mobile-dist
+      - name: Check Chrome on an accelerated Android emulator
+        id: capture
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          bash scripts/ci/mobile/android.sh
+      - name: Include public CT attribution
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        with:
+          name: frames-emulator
+          path: captures/
+          retention-days: 3
+          overwrite: true
+
+  compare:
+    needs: [revision, build, devices, simulators, emulator]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: static-study
+          path: mobile-dist
+      # A job uploads its frames whenever its capture step ran.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.devices.outputs.capture == 'success' || needs.devices.outputs.capture == 'failure'
+        with:
+          name: frames-devices
+          path: captures/devices
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.simulators.outputs.capture == 'success' || needs.simulators.outputs.capture == 'failure'
+        with:
+          name: frames-simulators
+          path: captures/simulators
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.emulator.outputs.capture == 'success' || needs.emulator.outputs.capture == 'failure'
+        with:
+          name: frames-emulator
+          path: captures/emulator
+      - name: Check the real phones against the expected pictures
+        if: needs.devices.outputs.capture == 'success' || needs.devices.outputs.capture == 'failure'
+        env:
+          SUMMARY_TITLE: Real phones
+        run: node scripts/ci/mobile/verify.mjs mobile-dist captures/devices/*/*
+      - name: Check the simulators and the emulator (advisory)
+        if: always() && needs.revision.outputs.suite == 'extended'
+        continue-on-error: true
+        env:
+          SUMMARY_TITLE: Simulators and emulator (advisory)
+        run: |
+          shopt -s nullglob
+          dirs=(captures/simulators/*/* captures/emulator/*/*)
+          if (( ${#dirs[@]} == 0 )); then
+            echo '::warning::The simulators and the emulator captured no frames.'
+            exit 1
+          fi
+          node scripts/ci/mobile/verify.mjs mobile-dist "${dirs[@]}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: metrics
+          path: captures/*/*/*/metrics.json
+          retention-days: 3
+          overwrite: true

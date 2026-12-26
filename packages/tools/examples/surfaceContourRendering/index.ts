@@ -1,11 +1,13 @@
-import type { Types } from '@cornerstonejs/core';
+import type {
+  VolumeViewport3D,
+  PlanarViewport,
+  Types,
+} from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
-  utilities,
-  CONSTANTS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -40,6 +42,7 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 const toolGroupId2D = 'MY_TOOLGROUP_ID_2D';
 const toolGroupId3D = 'MY_TOOLGROUP_ID_3D';
 const segmentationId = 'MY_SEGMENTATION_ID';
+const displaySetId = 'surfaceContourRendering:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -145,13 +148,18 @@ const viewportIdSagittal = 'CT_SAGITTAL';
 const viewportId3D = 'CT_3D';
 
 let surfaces;
-async function addSegmentationsToState() {
+async function addSegmentationsToState(frameOfReferenceUID: string) {
   // Download the surface data. Please note that this is a large file
   // and may take a while to download
 
-  const geometriesInfo = await createAndCacheGeometriesFromSurfaces();
+  // The downloaded surfaces carry a placeholder frame of reference. Give them
+  // the CT's, or no view of the CT would draw them.
+  const geometriesInfo = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID,
+  });
 
-  // Add the segmentations to state
+  // All four views match the scope. With 'source', the 3D view uses the Surface
+  // supplied here. The planar views prefer contours, set below.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -169,8 +177,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -248,7 +267,7 @@ async function run() {
   });
 
   // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
+  await addSegmentationsToState(volume.metadata.FrameOfReferenceUID);
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
@@ -258,7 +277,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportIdAxial,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elementAxial,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -267,7 +286,7 @@ async function run() {
     },
     {
       viewportId: viewportIdCoronal,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elementCoronal,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -276,7 +295,7 @@ async function run() {
     },
     {
       viewportId: viewportIdSagittal,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elementSagittal,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -312,40 +331,50 @@ async function run() {
     viewportId3D,
   ];
 
-  setVolumesForViewports(renderingEngine, [{ volumeId }], allViewportIds).then(
-    () => {
-      // Configure 3D viewport
-      const viewport3D = renderingEngine.getViewport(viewportId3D);
-      const volumeActor = viewport3D.getDefaultActor()
-        .actor as Types.VolumeActor;
-      utilities.applyPreset(
-        volumeActor,
-        CONSTANTS.VIEWPORT_PRESETS.find(
-          (preset) => preset.name === 'CT-Chest-Contrast-Enhanced'
-        )
-      );
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-      const renderer = viewport3D.getRenderer();
-      renderer.getActiveCamera().elevation(-70);
-      viewport3D.setCamera({ parallelScale: 600 });
+  await Promise.all(
+    allViewportIds.map((viewportId) => {
+      if (viewportId === viewportId3D) {
+        const viewport3D: VolumeViewport3D =
+          renderingEngine.getViewport(viewportId);
 
-      // Render all viewports
-      renderingEngine.render();
-    }
+        return viewport3D.setDisplaySets({ displaySetId });
+      }
+
+      const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
+
+      return viewport.setDisplaySets({
+        displaySetId,
+      });
+    })
   );
 
-  // Add surface representation to 3D viewport
-  await segmentation.addSurfaceRepresentationToViewport(viewportId3D, [
-    {
-      segmentationId,
-    },
-  ]);
+  // Configure 3D viewport
+  const viewport3D: VolumeViewport3D =
+    renderingEngine.getViewport(viewportId3D);
 
-  await segmentation.addContourRepresentationToViewportMap({
-    [viewportIdAxial]: [{ segmentationId }],
-    [viewportIdCoronal]: [{ segmentationId }],
-    [viewportIdSagittal]: [{ segmentationId }],
+  viewport3D.setDisplaySetAppearance(displaySetId, {
+    preset: 'CT-Chest-Contrast-Enhanced',
   });
+
+  const renderer = viewport3D.getRenderer();
+  renderer.getActiveCamera().elevation(-70);
+  viewport3D.setViewState({ parallelScale: 600 });
+
+  // Render all viewports
+  renderingEngine.render();
+
+  // Unlike the built-in 'source', the planar views prefer contours. The 3D view
+  // keeps 'source'.
+  for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
+    const viewport: PlanarViewport = renderingEngine.getViewport(id);
+    const view = cornerstoneTools.context.forViewport(viewport);
+    view.configure({ defaultRepresentation: 'Contour' });
+  }
 
   // Final render
   renderingEngine.render();

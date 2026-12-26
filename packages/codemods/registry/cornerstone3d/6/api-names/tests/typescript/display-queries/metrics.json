@@ -1,0 +1,78 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "annotation.state.getAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "annotation.state.removeAnnotations: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "annotation.state.removeAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice. Keep the selection explicit and pass { viewport } for a pane command. Do not widen a delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "annotation.state.addAnnotation: set metadata.FrameOfReferenceUID on imported data. Keep the element or pass { viewport } for a user drawing"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "annotation.state.removeAnnotations: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "annotation.state.removeAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice. Keep the selection explicit and pass { viewport } for a pane command. Do not widen a delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "annotation.state.addAnnotation: set metadata.FrameOfReferenceUID on imported data. Keep the element or pass { viewport } for a user drawing"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "annotation.state.removeAnnotations: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "addAnnotation: verify metadata.FrameOfReferenceUID. The default 5.x manager ignored a string selector"
+      },
+      "count": 1
+    }
+  ]
+}

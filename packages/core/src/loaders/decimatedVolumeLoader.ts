@@ -1,8 +1,10 @@
 import StreamingImageVolume from '../cache/classes/StreamingImageVolume';
 import type { IRetrieveConfiguration } from '../types';
-import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
+import {
+  assertOneDimensionGroup,
+  generateVolumePropsFromImageIds,
+} from '../utilities/generateVolumePropsFromImageIds';
 import decimate from '../utilities/decimate';
-import VoxelManager from '../utilities/VoxelManager';
 import {
   applyDecimatedVolumeModifiers,
   inPlaneDecimationModifier,
@@ -88,6 +90,8 @@ export function decimatedVolumeLoader(
     );
   }
 
+  const seriesImageIds = options.imageIds;
+
   // Use provided decimation or default to [1, 1, 1]
   // The hanging protocol service is responsible for providing decimation values
   const [iDecimation = 1, jDecimation = iDecimation, kDecimation = 1] =
@@ -147,6 +151,9 @@ export function decimatedVolumeLoader(
   }
 
   async function getStreamingImageVolume() {
+    // Every second image of a 4D series no longer shows its dimension groups.
+    assertOneDimensionGroup(seriesImageIds, volumeId);
+
     const baseVolumeProps = generateVolumePropsFromImageIds(
       options.imageIds,
       volumeId
@@ -205,20 +212,6 @@ export function decimatedVolumeLoader(
         vtkImageData.setDimensions(streamingImageVolume.dimensions);
         vtkImageData.setSpacing(streamingImageVolume.spacing);
         vtkImageData.modified();
-      }
-
-      const newVoxelManager = VoxelManager.createImageVolumeVoxelManager({
-        dimensions: streamingImageVolume.dimensions,
-        imageIds: streamingImageVolume.imageIds,
-        numberOfComponents: numberOfComponents,
-      });
-
-      streamingImageVolume.voxelManager = newVoxelManager;
-
-      if (vtkImageData) {
-        vtkImageData.set({
-          voxelManager: newVoxelManager,
-        });
       }
     }
 

@@ -23,8 +23,6 @@ export default function getActiveToolForKeyboardEvent(
   // Get the current mouse button clicked
   const mouseButton = getMouseButton();
 
-  // If any keyboard modifier key is also pressed
-  // TODO - get the real modifier key
   const modifierKey = keyEventListener.getModifierKey();
 
   const toolGroup = getToolGroupForViewport(viewportId, renderingEngineId);

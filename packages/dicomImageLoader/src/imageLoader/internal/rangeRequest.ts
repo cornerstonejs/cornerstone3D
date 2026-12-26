@@ -1,6 +1,8 @@
 import type { Types, Enums } from '@cornerstonejs/core';
 import { logging } from '@cornerstonejs/metadata';
 import { getOptions } from './options';
+import promiseFrom from './promiseFrom';
+import type { DownloadWatch } from './watchDownload';
 import type {
   LoaderXhrRequestError,
   LoaderXhrRequestPromise,
@@ -34,18 +36,21 @@ type RangeRetrieveOptions = Types.RangeRetrieveOptions;
  * @param url - including an fsiz parameter
  * @param imageId - to fetch for
  * @param defaultHeaders  - to add to the request
+ * @param watch - learns when the request is sent and when data arrives
  * @returns Compressed image data
  */
 export default function rangeRequest(
   url: string,
   imageId: string,
   defaultHeaders: Record<string, string> = {},
-  options: CornerstoneWadoRsLoaderOptions = {}
+  options: CornerstoneWadoRsLoaderOptions = {},
+  watch?: DownloadWatch
 ): LoaderXhrRequestPromise<{
   contentType: string;
   pixelData: Uint8Array;
   imageQualityStatus: Enums.ImageQualityStatus;
   percentComplete: number;
+  extractDone: boolean;
 }> {
   const globalOptions = getOptions();
   const { retrieveOptions = {} as RangeRetrieveOptions, streamingData } =
@@ -62,6 +67,7 @@ export default function rangeRequest(
   const errorInterceptor = (err) => {
     if (typeof globalOptions.errorInterceptor === 'function') {
       const error = new Error('request failed') as LoaderXhrRequestError;
+      error.status = err?.status;
       globalOptions.errorInterceptor(error);
     } else {
       log.warn('rangeRequest:Caught', err);
@@ -69,26 +75,28 @@ export default function rangeRequest(
   };
 
   // Make the request for the streamable image frame (i.e. HTJ2K)
-  const promise = new Promise<{
+  const promise = promiseFrom<{
     contentType: string;
     pixelData: Uint8Array;
     percentComplete: number;
     imageQualityStatus: Enums.ImageQualityStatus;
-    // eslint-disable-next-line no-async-promise-executor
+    extractDone: boolean;
   }>(async (resolve, reject) => {
-    const headers = Object.assign(
-      {},
-      defaultHeaders
-      /* beforeSendHeaders */
-    );
-
-    Object.keys(headers).forEach(function (key) {
-      if (headers[key] === null || headers[key] === undefined) {
-        delete headers[key];
-      }
-    });
-
     try {
+      const beforeSendHeaders = await globalOptions.beforeSend?.(
+        null,
+        imageId,
+        defaultHeaders,
+        {}
+      );
+      const headers = Object.assign({}, defaultHeaders, beforeSendHeaders);
+
+      Object.keys(headers).forEach(function (key) {
+        if (headers[key] === null || headers[key] === undefined) {
+          delete headers[key];
+        }
+      });
+
       if (!streamingData.encodedData) {
         streamingData.chunkSize = chunkSize;
         streamingData.initialChunkSize = initialChunkSize;
@@ -100,7 +108,8 @@ export default function rangeRequest(
         url,
         headers,
         byteRange,
-        streamingData
+        streamingData,
+        watch
       );
 
       // Resolve promise with the first range, so it can be passed through to
@@ -112,16 +121,18 @@ export default function rangeRequest(
       const extract = extractMultipart(contentType, encodedData, {
         isPartial: true,
       });
+      const extractDone = doneAllBytes || extract.extractDone;
 
       // Allow over-writing the done status to indicate complete on partial
       const imageQualityStatus = getImageQualityStatus(
         retrieveOptions,
-        doneAllBytes || extract.extractDone === true
+        extractDone
       );
       resolve({
         ...extract,
+        extractDone,
         imageQualityStatus,
-        percentComplete: extract.extractDone
+        percentComplete: extractDone
           ? 100
           : (encodedData.byteLength * 100) / totalBytes,
       });
@@ -139,7 +150,8 @@ async function fetchRangeAndAppend(
   url: string,
   headers: Record<string, string>,
   range: [number, number | ''],
-  streamingData
+  streamingData,
+  watch?: DownloadWatch
 ) {
   if (range) {
     headers = Object.assign(headers, {
@@ -150,14 +162,29 @@ async function fetchRangeAndAppend(
   if (range[1] && encodedData?.byteLength > range[1]) {
     return streamingData;
   }
+  watch?.onSent();
   const response = await fetch(url, {
     headers,
     signal: undefined,
   });
 
-  const responseArrayBuffer = await response.arrayBuffer();
-  const responseTypedArray = new Uint8Array(responseArrayBuffer);
   const { status } = response;
+
+  if (status === 416 && encodedData) {
+    // No byte follows the ones received before, so they are the whole frame.
+    streamingData.totalBytes = encodedData.byteLength;
+    return streamingData;
+  }
+  if (status !== 200 && status !== 206) {
+    throw Object.assign(
+      new Error(`Couldn't retrieve ${url} got status ${status}`),
+      { status }
+    );
+  }
+
+  const responseArrayBuffer = await response.arrayBuffer();
+  watch?.onData();
+  const responseTypedArray = new Uint8Array(responseArrayBuffer);
 
   // Append new data
   let newByteArray: Uint8Array;
@@ -176,9 +203,11 @@ async function fetchRangeAndAppend(
   streamingData.encodedData = encodedData = newByteArray;
   streamingData.responseHeaders = response.headers;
 
+  // A server that does not know the length sends an asterisk: `bytes 0-99/*`.
   const contentRange = response.headers.get('Content-Range');
-  if (contentRange) {
-    streamingData.totalBytes = Number(contentRange.split('/')[1]);
+  const totalBytes = Number(contentRange?.split('/')[1]);
+  if (totalBytes) {
+    streamingData.totalBytes = totalBytes;
   } else if (status !== 206 || !range) {
     streamingData.totalBytes = encodedData?.byteLength;
   } else if (range[1] === '' || encodedData?.length < range[1]) {

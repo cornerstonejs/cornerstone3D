@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
+  utilities,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -11,10 +12,10 @@ import {
   setTitleAndDescription,
   addDropdownToToolbar,
   addSliderToToolbar,
-  setCtTransferFunctionForVolumeActor,
   addButtonToToolbar,
   addManipulationBindings,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import * as labelmapInterpolation from '@cornerstonejs/labelmap-interpolation';
 
@@ -43,6 +44,7 @@ const { segmentation: segmentationUtils } = cstUtils;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapInterpolation:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 
@@ -56,7 +58,6 @@ const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
@@ -82,19 +83,8 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
-instructions.innerText = `
-  Use the labelmap tools in the normal way. Note preview is turned off for those
-  tools to simplify initial segment creation.
-  <br>Segments are interpolated BETWEEN slices, so you need to create two or more
-  segments of the same segment index on slices in a viewport separated by at least
-  one empty segment.</b>
-  Use "Extended Interpolation" button to interpolate segments which don't
-  overlap (assuming the segments were drawn on the same slice).
-  Use "Overlapping Interpolation" button to interpolate overlapping segments - that is, the segment must
-  overlap if drawn on the same slice to interpolate between them. This is a good choice
-  for multiple segments.
-  Accept the interpolation by hitting enter, or use the "Reject Preview/Interpolation" button.
-  `;
+instructions.innerText =
+  'Draw the same segment on two slices with an empty slice between them. Preview interpolation, then accept it as one undoable edit or reject it.';
 
 content.append(instructions);
 
@@ -160,27 +150,13 @@ addDropdownToToolbar({
   },
 });
 
-addButtonToToolbar({
-  title: 'Run Extended Interpolation',
-  onClick: () => {
-    const segmentIndex =
-      segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    labelmapInterpolation.interpolate({
-      segmentationId,
-      segmentIndex: Number(segmentIndex),
-    });
-  },
-});
-
-// ============================= //
-
 async function addSegmentationsToState() {
   // Create a segmentation of the same resolution as the source data
   await volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -201,8 +177,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(RectangleScissorsTool);
@@ -211,7 +198,6 @@ async function run() {
   cornerstoneTools.addTool(PaintFillTool);
   cornerstoneTools.addTool(BrushTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -273,7 +259,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -282,7 +268,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -291,7 +277,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -310,21 +296,62 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    [viewportId1, viewportId2, viewportId3]
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+    })
   );
 
-  // Add the segmentation representation to the toolgroup
-  const segMap = {
-    [viewportId1]: [{ segmentationId }],
-    [viewportId2]: [{ segmentationId }],
-    [viewportId3]: [{ segmentationId }],
-  };
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
-
-  // Render the image
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
+  addButtonToToolbar({
+    title: 'Preview interpolation',
+    onClick: async () => {
+      const segmentIndex =
+        segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
+      const ready = await labelmapInterpolation.interpolate({
+        segmentationId,
+        segmentIndex,
+        viewport,
+        preview: true,
+      });
+      instructions.innerText = ready
+        ? 'Review the interpolated slices, then accept or reject the result.'
+        : 'No interpolation was added. Check that two slices of the selected segment are separated by an empty slice.';
+    },
+  });
+  addButtonToToolbar({
+    title: 'Accept',
+    onClick: () => {
+      if (segmentation.getPreview(viewport)?.accept())
+        instructions.innerText =
+          'Interpolation saved. Undo reopens the preview.';
+    },
+  });
+  addButtonToToolbar({
+    title: 'Reject',
+    onClick: () => {
+      if (segmentation.getPreview(viewport)?.reject())
+        instructions.innerText = 'Preview discarded.';
+    },
+  });
+  addButtonToToolbar({
+    title: 'Undo',
+    onClick: () => utilities.HistoryMemo.DefaultHistoryMemo.undo(),
+  });
+  addButtonToToolbar({
+    title: 'Redo',
+    onClick: () => utilities.HistoryMemo.DefaultHistoryMemo.redo(),
+  });
   renderingEngine.render();
 }
 

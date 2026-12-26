@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "setStack: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "setStack"
+      },
+      "count": 1
+    }
+  ]
+}

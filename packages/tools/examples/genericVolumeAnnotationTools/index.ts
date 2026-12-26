@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -31,11 +31,11 @@ const { MouseBindings } = csToolsEnums;
 const volumeName = 'CT_VOLUME_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
-const dataId = 'volume-annotation-tools-next:source';
+const displaySetId = 'volume-annotation-tools-next:source';
 
 setTitleAndDescription(
-  'Annotation Tools On Volumes',
-  'Here we demonstrate how annotation tools can be drawn/rendered on any plane.'
+  'Annotation Tools in MPR from the Middle Slice',
+  'Here we demonstrate how annotation tools can be drawn and rendered in axial, sagittal and oblique views that open at the middle slice.'
 );
 
 const size = '512px';
@@ -71,15 +71,12 @@ content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
 instructions.innerText =
-  'Left Click to draw length measurements on any viewport.\n Use the mouse wheel to scroll through the stack.';
+  'Drag with the left button to measure, the middle button to pan and the right button to zoom. Use the wheel to scroll through slices.';
 
 content.append(instructions);
 
 async function run() {
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
   const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
@@ -140,17 +137,17 @@ async function run() {
 
   const viewportInputs = [
     {
-      viewportId: 'CT_AXIAL_STACK',
+      viewportId: 'CT_AXIAL',
       element: element1,
       orientation: Enums.OrientationAxis.AXIAL,
     },
     {
-      viewportId: 'CT_SAGITTAL_STACK',
+      viewportId: 'CT_SAGITTAL',
       element: element2,
       orientation: Enums.OrientationAxis.SAGITTAL,
     },
     {
-      viewportId: 'CT_OBLIQUE_STACK',
+      viewportId: 'CT_OBLIQUE',
       element: element3,
       orientation: {
         viewUp: <Types.Point3>[
@@ -167,7 +164,7 @@ async function run() {
   renderingEngine.setViewports(
     viewportInputs.map(({ viewportId, element, orientation }) => ({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element,
       defaultOptions: {
         orientation,
@@ -186,10 +183,8 @@ async function run() {
 
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(dataId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
     volumeId,
   });
 
@@ -200,9 +195,10 @@ async function run() {
       ) as PlanarViewport;
 
       await viewport.setDisplaySets({
-        displaySetId: dataId,
+        displaySetId: displaySetId,
         options: {
           orientation,
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
         },
       });
     })

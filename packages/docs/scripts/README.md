@@ -14,7 +14,7 @@ These files are made available for easy access by LLMs and other tools that need
 
 After deployment, the markdown files can be accessed at URLs like:
 
-- `https://cornerstonejs.org/docs/llm/tutorials/basic-stack.md`
+- `https://cornerstonejs.org/docs/llm/tutorials/render-a-series.md`
 - `https://cornerstonejs.org/docs/llm/concepts/cornerstone-core/volumes.md`
 
 ### Implementation
@@ -22,7 +22,7 @@ After deployment, the markdown files can be accessed at URLs like:
 The script is automatically run as part of the `build:docs` command and will:
 
 1. Find all markdown files in the `/packages/docs/docs/` directory (excluding api/ and assets/)
-2. Copy them to `/packages/docs/build/docs/llm/` preserving the directory structure
+2. Copy them to `/packages/docs/build/docs/llm/` preserving the directory structure, with the images that they show. Links such as `pathname:///live-examples/x.html`, which only Docusaurus understands, become `/live-examples/x.html`
 3. These files are then deployed to the website along with the rest of the built documentation
 
 You can also run this script manually with:
@@ -52,7 +52,7 @@ The script is automatically run as part of the `build:docs` command (after `prep
 
 1. Scan all the markdown files that were copied to the `/docs/llm` directory
 2. Extract titles and summaries from the frontmatter of each file
-3. Organize them into sections based on their directory structure
+3. Organize them into sections based on their directory structure. Pages without a directory, such as the list of examples, come first
 4. Generate a single llms.txt file in the standard format with links to all the documentation files
 5. Save the file to the build directory root so it will be accessible at the root of the website
 

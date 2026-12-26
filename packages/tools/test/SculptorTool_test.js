@@ -1,3 +1,4 @@
+import { annotation as lockAnnotations } from '@cornerstonejs/tools';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -15,7 +16,6 @@ const {
   eventTarget,
   metaData,
   volumeLoader,
-  setVolumesForViewports,
   triggerEvent,
 } = cornerstone3D;
 
@@ -163,7 +163,7 @@ describe('Sculptor Tool:', () => {
     });
 
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
       viewportId: viewportId,
@@ -173,10 +173,9 @@ describe('Sculptor Tool:', () => {
 
     const addEventListenerForAnnotationModified = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_MODIFIED, () => {
-        const freehandRoiAnnotations = annotation.state.getAnnotations(
-          PlanarFreehandROITool.toolName,
-          element
-        );
+        const freehandRoiAnnotations = annotation.state.getAnnotations({
+          toolName: PlanarFreehandROITool.toolName,
+        });
 
         expect(freehandRoiAnnotations).toBeDefined();
         expect(freehandRoiAnnotations.length).toBe(1);
@@ -192,10 +191,9 @@ describe('Sculptor Tool:', () => {
 
     const addEventListenerForAnnotationAdded = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_ADDED, () => {
-        const freehandRoiAnnotations = annotation.state.getAnnotations(
-          PlanarFreehandROITool.toolName,
-          element
-        );
+        const freehandRoiAnnotations = annotation.state.getAnnotations({
+          toolName: PlanarFreehandROITool.toolName,
+        });
 
         expect(freehandRoiAnnotations).toBeDefined();
         expect(freehandRoiAnnotations.length).toBe(1);
@@ -211,7 +209,7 @@ describe('Sculptor Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       addEventListenerForAnnotationAdded();
       annotation.state.addAnnotation(freehandAnnotation, element);
       triggerEvent(element, csToolsEnums.Events.ANNOTATION_ADDED);
@@ -273,7 +271,7 @@ describe('Sculptor Tool:', () => {
     });
 
     try {
-      vp.setStack([imageId], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -287,14 +285,14 @@ describe('Sculptor Tool:', () => {
      */
     const setUp = (done, callback) => {
       const element = createViewports(renderingEngine, {
-        viewportType: ViewportType.STACK,
+        viewportType: ViewportType.PLANAR,
         width: 512,
         height: 128,
         viewportId: viewportId,
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         try {
           annotation.state.addAnnotation(createContourAnnotation(), element);
 
@@ -338,7 +336,7 @@ describe('Sculptor Tool:', () => {
       });
 
       try {
-        vp.setStack([imageId], 0);
+        testUtils.setStackOnNextViewport(vp, [imageId], 0);
         renderingEngine.render();
       } catch (e) {
         done.fail(e);
@@ -350,13 +348,13 @@ describe('Sculptor Tool:', () => {
 
     afterEach(() => {
       // Locks live in a global set that removing the annotation leaves alone.
-      annotation.locking.setAnnotationLocked(annotationUID, false);
+      lockAnnotations.get(annotationUID)?.unlock();
       annotation.state.removeAnnotation(annotationUID);
     });
 
     it('Should ignore a press on a locked contour without throwing', function (done) {
       setUp(done, ({ element, sculptorTool, mouseDownEvent, drag }) => {
-        annotation.locking.setAnnotationLocked(annotationUID, true);
+        lockAnnotations.get(annotationUID)?.lock();
         const polylineBefore = structuredClone(getPolyline());
 
         let result;
@@ -372,7 +370,7 @@ describe('Sculptor Tool:', () => {
 
         // Unlocked, the same press and drag must change the contour: that
         // shows the drag above reached it, and was refused only for the lock.
-        annotation.locking.setAnnotationLocked(annotationUID, false);
+        lockAnnotations.get(annotationUID)?.unlock();
         expect(sculptorTool.preMouseDownCallback(mouseDownEvent)).toBe(true);
         drag();
         triggerEvent(element, csToolsEvents.MOUSE_UP, { element });
@@ -389,7 +387,7 @@ describe('Sculptor Tool:', () => {
         triggerEvent(element, csToolsEvents.MOUSE_UP, { element });
         expect(sculptorTool.isActive).toBe(false);
 
-        annotation.locking.setAnnotationLocked(annotationUID, true);
+        lockAnnotations.get(annotationUID)?.lock();
         const polylineBefore = structuredClone(getPolyline());
 
         expect(sculptorTool.preMouseDownCallback(mouseDownEvent)).toBeFalsy();

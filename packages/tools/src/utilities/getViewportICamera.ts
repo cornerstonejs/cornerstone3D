@@ -9,10 +9,7 @@ export default function getViewportICamera(
   viewport: Types.IViewport,
   viewReference: Types.ViewReference = viewport.getViewReference()
 ): Partial<ViewportICamera> {
-  const camera = ((utilities.isGenericViewport(viewport)
-    ? viewport.getResolvedView()?.toICamera()
-    : undefined) ||
-    viewport.getCamera?.() ||
+  const camera = (viewport.getResolvedView?.()?.toICamera() ||
     {}) as Partial<Types.ICamera>;
   const focalPoint = utilities.clonePoint3(
     viewReference?.cameraFocalPoint || camera.focalPoint

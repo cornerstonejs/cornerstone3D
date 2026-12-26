@@ -1,4 +1,3 @@
-import { utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import type { vtkImageData } from '@kitware/vtk.js/Common/DataModel/ImageData';
@@ -6,8 +5,6 @@ import { vec3 } from 'gl-matrix';
 import type { BoundsIJK } from '../types';
 import { getBoundingBoxAroundShapeIJK } from './boundingBox';
 import getViewportICamera from './getViewportICamera';
-
-const { transformWorldToIndex } = csUtils;
 
 type SphereBoundsInfo = {
   boundsIJK: BoundsIJK;
@@ -43,7 +40,6 @@ function _getSphereBoundsInfo(
   const { boundsIJK, topLeftWorld, bottomRightWorld } = _computeBoundsIJK(
     imageData,
     directionVectors,
-    circlePoints,
     centerWorld,
     radiusWorld
   );
@@ -79,8 +75,13 @@ function getSphereBoundsInfo(
     direction[4],
     direction[5]
   );
-  const scanAxis = vec3.fromValues(direction[6], direction[7], direction[8]);
-  const viewPlaneNormal = vec3.negate(vec3.create(), scanAxis);
+  const viewPlaneNormal = vec3.cross(vec3.create(), columnCosine, rowCosine);
+  vec3.normalize(viewPlaneNormal, viewPlaneNormal);
+  if (
+    vec3.dot(viewPlaneNormal, [direction[6], direction[7], direction[8]]) > 0
+  ) {
+    vec3.negate(viewPlaneNormal, viewPlaneNormal);
+  }
 
   const directionVectors = {
     row: rowCosine as Types.Point3,
@@ -151,11 +152,9 @@ function getSphereBoundsInfoFromViewport(
 function _computeBoundsIJK(
   imageData,
   directionVectors,
-  circlePoints,
   centerWorld,
   radiusWorld
 ) {
-  // const [bottom, top] = circlePoints;
   const dimensions = imageData.getDimensions() as Types.Point3;
   const {
     row: rowCosine,
@@ -163,18 +162,8 @@ function _computeBoundsIJK(
     normal: vecNormal,
   } = directionVectors;
 
-  // we need to find the bounding box of the sphere in the image, e.g., the
-  // topLeftWorld and bottomRightWorld points of the bounding box.
-  // We go from the sphereCenter in the normal direction of amount radius, and
-  // we go left to find the topLeftWorld point of the bounding box. Next we go
-  // in the opposite direction and go right to find the bottomRightWorld point
-  // of the bounding box.
   const topLeftWorld = vec3.create();
   const bottomRightWorld = vec3.create();
-
-  // vec3.scaleAndAdd(topLeftWorld, top, viewPlaneNormal, radiusWorld);
-  // vec3.scaleAndAdd(bottomRightWorld, bottom, viewPlaneNormal, -radiusWorld);
-
   vec3.scaleAndAdd(topLeftWorld, centerWorld, vecNormal, radiusWorld);
   vec3.scaleAndAdd(bottomRightWorld, centerWorld, vecNormal, -radiusWorld);
 
@@ -190,28 +179,23 @@ function _computeBoundsIJK(
   vec3.scaleAndAdd(topLeftWorld, topLeftWorld, rowCosine, -radiusWorld);
   vec3.scaleAndAdd(bottomRightWorld, bottomRightWorld, rowCosine, radiusWorld);
 
-  // In order to correctly come up with the boundsIJK, we need to consider
-  // all the points IJK to get the bounds, since the viewport might have
-  // rotate views and we cannot guarantee that the topLeft and bottomRight in the
-  // world, are the ones that will define the bounds in IJK
-  const topLeftIJK = transformWorldToIndex(
-    imageData,
-    topLeftWorld as Types.Point3
+  // The extremum along one index is the radius times the length of
+  // that row of the inverse transform. A single diagonal of the world
+  // box can miss the extremum on a rotated or sheared grid.
+  const inverse = imageData.getWorldToIndex();
+  const center = imageData.worldToIndex(centerWorld);
+  const extent = [0, 1, 2].map(
+    (axis) =>
+      radiusWorld *
+      Math.hypot(inverse[axis], inverse[axis + 4], inverse[axis + 8])
   );
-  const bottomRightIJK = transformWorldToIndex(
-    imageData,
-    bottomRightWorld as Types.Point3
+  const corners = [-1, 1].map(
+    (sign) =>
+      extent.map((r, axis) =>
+        Math.round(center[axis] + sign * r)
+      ) as Types.Point3
   );
-
-  const pointsIJK = circlePoints.map((p) =>
-    transformWorldToIndex(imageData, p)
-  );
-
-  // get the bounding box of the sphere in the image
-  const boundsIJK = getBoundingBoxAroundShapeIJK(
-    [topLeftIJK, bottomRightIJK, ...pointsIJK],
-    dimensions
-  );
+  const boundsIJK = getBoundingBoxAroundShapeIJK(corners, dimensions);
 
   return { boundsIJK, topLeftWorld, bottomRightWorld };
 }

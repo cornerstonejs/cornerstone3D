@@ -121,7 +121,7 @@ export interface IVoxelManager<T> {
   _getSliceData?: (args: {
     sliceIndex: number;
     slicePlane: number;
-  }) => PixelDataTypedArray;
+  }) => PixelDataTypedArray | undefined;
 
   /**
    * Gets the value at position i,j,k. Use this method, and not `getAtIJKPoint`,
@@ -193,6 +193,11 @@ export interface IVoxelManager<T> {
    * voxel manager has none.
    */
   getWritableScalarData(): PixelDataTypedArray | undefined;
+
+  /** @internal The raw slice of a scalar image volume, when it has the array
+   * type of the volume. Set the modified bounds through this manager as well
+   * when writing a span directly. */
+  _getWritableSlice?(k: number): PixelDataTypedArray | undefined;
   /**
    * Copies an array INTO this voxel manager, in whatever representation this
    * voxel manager uses. Use this method, and not `getScalarData().set(...)`.
@@ -206,12 +211,15 @@ export interface IVoxelManager<T> {
   getScalarDataLength(): number;
   /** The typed array constructor for the data. Defaults to `Float32Array`. */
   getConstructor(): new (length: number) => PixelDataTypedArray;
-  /** The size of the data in bytes. */
+  /** The size of the data in bytes, of one dimension group in a 4D volume. */
   readonly sizeInBytes: number;
   /** The number of bytes in one voxel. */
   readonly bytePerVoxel: number;
 
-  /** Gets the data of one slice, on one of the three axis aligned planes. */
+  /**
+   * Gets the data of one slice, on one of the three axis aligned planes. A
+   * colour voxel takes three values, red, green and blue.
+   */
   getSliceData: (args: {
     sliceIndex: number;
     slicePlane: number;

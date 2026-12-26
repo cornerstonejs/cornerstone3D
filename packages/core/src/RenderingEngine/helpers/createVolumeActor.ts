@@ -1,17 +1,14 @@
 import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 
 import type { VolumeActor } from './../../types/IActor';
-import type { VoiModifiedEventDetail } from './../../types/EventTypes';
-import type { VOILUTState } from './../../types';
+import type IImageVolume from './../../types/IImageVolume';
 import { loadVolume } from '../../loaders/volumeLoader';
 import createVolumeMapper from './createVolumeMapper';
 import { resolveVolumeTexture } from './resolveVolumeTexture';
 import type { ResolveVolumeTextureOptions } from './resolveVolumeTexture';
 import { claimLegacyActorTextureSet } from './legacyActorTextureSet';
 import type BlendModes from '../../enums/BlendModes';
-import triggerEvent from '../../utilities/triggerEvent';
-import { Events } from '../../enums';
-import setDefaultVolumeVOI, { isVolumeVOICurve } from './setDefaultVolumeVOI';
+import setDefaultVolumeVOI from './setDefaultVolumeVOI';
 import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { getConfiguration } from '../../init';
 
@@ -28,25 +25,23 @@ interface createVolumeActorInterface extends ResolveVolumeTextureOptions {
 }
 
 /**
- * Creates a volume actor based on the provided properties.
+ * Creates a volume actor based on the provided properties. It fires no
+ * event: a viewport that mounts the volume fires
+ * `DISPLAY_SET_APPEARANCE_CHANGED` with cause `'mount'`.
  *
  * @param props - The properties for creating the volume actor.
- * @param element - The HTMLDivElement where the volume actor will be rendered.
+ * @param _element - Not used since 6.0, when the helper stopped firing
+ * `VOI_MODIFIED` on it.
  * @param viewportId - The ID of the viewport where the volume actor will be displayed.
- * @param suppressEvents - Optional. Specifies whether to suppress triggering events. Default is false.
- * @param useNativeDataType - Optional. Specifies whether to use the native data type. Default is false.
  * @returns A promise that resolves to the created volume actor.
  * @throws An error if the imageVolume with the specified ID does not exist.
  */
 async function createVolumeActor(
   props: createVolumeActorInterface,
-  element: HTMLDivElement,
-  viewportId: string,
-  suppressEvents = false
+  _element: HTMLDivElement,
+  viewportId: string
 ): Promise<VolumeActor> {
-  const { volumeId, callback, blendMode } = props;
-
-  const imageVolume = await loadVolume(volumeId);
+  const imageVolume = await loadVolume(props.volumeId);
 
   if (!imageVolume) {
     throw new Error(
@@ -54,6 +49,21 @@ async function createVolumeActor(
     );
   }
 
+  return createVolumeActorOfVolume(imageVolume, props, viewportId);
+}
+
+/**
+ * Creates the volume actor of an image volume that the caller has, as
+ * `createVolumeActor` does for the volume of `props.volumeId` that it loads.
+ * A render path that staged its volume passes it, so a volume that left the
+ * cache meanwhile is not loaded again. Not exported from the package.
+ */
+export async function createVolumeActorOfVolume(
+  imageVolume: IImageVolume,
+  props: createVolumeActorInterface,
+  viewportId: string
+): Promise<VolumeActor> {
+  const { volumeId, callback, blendMode } = props;
   const { imageData } = imageVolume;
   // The strategies decide which grid this actor draws. A legacy viewport has no
   // render path, so this one choice is what gives it the reduction that the
@@ -101,7 +111,6 @@ async function createVolumeActor(
   volumeProperty.set({ viewportId: viewportId }, true);
 
   if (getConfiguration().rendering.preferSizeOverAccuracy) {
-    // @ts-expect-error: vtk.js typing is missing this method
     volumeProperty.setPreferSizeOverAccuracy(true);
   }
 
@@ -109,46 +118,13 @@ async function createVolumeActor(
     volumeActor.getProperty().setIndependentComponents(false);
   }
 
-  const voiLUTState = await setDefaultVolumeVOI(volumeActor, imageVolume);
+  await setDefaultVolumeVOI(volumeActor, imageVolume);
 
   if (callback) {
     callback({ volumeActor, volumeId });
-    // A callback that replaces the transfer function also replaces the curve.
-    voiLUTState.voiLUTSequenceApplied &&= isVolumeVOICurve(
-      volumeActor.getProperty().getRGBTransferFunction(0)
-    );
-  }
-
-  if (!suppressEvents) {
-    triggerVOIModified(element, viewportId, volumeActor, volumeId, voiLUTState);
   }
 
   return volumeActor;
-}
-
-function triggerVOIModified(
-  element: HTMLDivElement,
-  viewportId: string,
-  volumeActor: VolumeActor,
-  volumeId: string,
-  voiLUTState: VOILUTState
-) {
-  const voiRange = volumeActor
-    .getProperty()
-    .getRGBTransferFunction(0)
-    .getRange();
-
-  const voiModifiedEventDetail: VoiModifiedEventDetail = {
-    viewportId,
-    range: {
-      lower: voiRange[0],
-      upper: voiRange[1],
-    },
-    volumeId,
-    ...voiLUTState,
-  };
-
-  triggerEvent(element, Events.VOI_MODIFIED, voiModifiedEventDetail);
 }
 
 export default createVolumeActor;

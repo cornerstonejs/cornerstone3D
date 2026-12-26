@@ -1,20 +1,21 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   CONSTANTS,
   eventTarget,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
   addButtonToToolbar,
   addManipulationBindings,
   addLabelToToolbar,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { createAndCacheGeometriesFromSurfaces } from '../../../../utils/demo/helpers/createAndCacheGeometriesFromSurfaces';
 
@@ -27,11 +28,12 @@ const {
   ToolGroupManager,
   Enums: csToolsEnums,
   segmentation,
+  batch,
 } = cornerstoneTools;
 
 setTitleAndDescription(
   'Surface to Contour Segmentations',
-  'Wait for the surface to load. This demonstration showcases the usage of our PolySEG converters to compute a contour representation from a surface. After adding the contour, you can edit it'
+  'Wait for the lungs to appear, then select Convert surface to contour. Scroll through the CT to see the outlines.'
 );
 
 const { ViewportType } = Enums;
@@ -40,6 +42,7 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'PolySegWasmSurfaceToContour:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
 
 // ======== Set up page ======== //
@@ -49,27 +52,21 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
 const element2 = document.createElement('div');
-const element3 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
 element2.style.width = size;
 element2.style.height = size;
-element3.style.width = size;
-element3.style.height = size;
 
 // Disable right click context menu so we can have right click tools
 element1.oncontextmenu = (e) => e.preventDefault();
 element2.oncontextmenu = (e) => e.preventDefault();
-element3.oncontextmenu = (e) => e.preventDefault();
 
 viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
-viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
 
@@ -84,14 +81,18 @@ const viewportId2 = 'CT';
 
 addButtonToToolbar({
   title: 'Convert surface to contour',
-  onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-    ]);
+  onClick: () => {
+    const mask = segmentation.get(segmentationId);
+    if (!mask) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    const onOutput = mask.display.forViewport(output);
+    // Asking for a contour runs the conversion. Choose it before opening
+    // the eye so that the surface is never drawn here.
+    batch(() => {
+      onOutput.setRepresentation('Contour');
+      onOutput.resetVisibility();
+    });
   },
 });
 
@@ -118,12 +119,22 @@ eventTarget.addEventListener(Enums.Events.WEB_WORKER_PROGRESS, (evt) => {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
 
-  // Define tool groups to add the segmentation display tool to
   toolGroup1 = ToolGroupManager.createToolGroup(toolGroupId);
   toolGroup2 = ToolGroupManager.createToolGroup(toolGroupId2);
 
@@ -159,7 +170,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -176,15 +187,22 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    [viewportId2]
-  );
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  const geometryIds = await createAndCacheGeometriesFromSurfaces();
+  const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
 
-  // Add the segmentations to state
+  await viewport2.setDisplaySets({ displaySetId });
+  viewport2.setDisplaySetAppearance(displaySetId, ctPresentation());
+
+  const geometryIds = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID: viewport2.getFrameOfReferenceUID(),
+  });
+
+  // Both views match the scope. With 'source', they use the Surface supplied
+  // here. The 3D view draws it although it shows no image.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -200,13 +218,10 @@ async function run() {
     },
   ]);
 
-  // // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Surface,
-    },
-  ]);
+  const mask = segmentation.get(segmentationId);
+  // The CT viewport would draw the outline of the surface at once. Keep it
+  // hidden there until the user converts it.
+  mask.display.forViewport(viewport2).setVisible(false);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

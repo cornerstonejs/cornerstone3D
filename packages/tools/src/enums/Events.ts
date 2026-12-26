@@ -1,3 +1,5 @@
+import CoreEvents from '@cornerstonejs/core/enums/Events';
+
 /**
  *  The events for cornerstoneTools3D Tools. Native Mouse and Keyboard events are
  *  captured, normalized, and re-triggered with a `CORNERSTONE_TOOLS` prefix. This
@@ -101,6 +103,10 @@ enum Events {
    * detail is included in {@link EventTypes.AnnotationAddedEventDetail | Annotation Added Event Detail}.
    */
   ANNOTATION_ADDED = 'CORNERSTONE_TOOLS_ANNOTATION_ADDED',
+  /** A single notification after a complete import or copy. */
+  ANNOTATIONS_ADDED = 'CORNERSTONE_TOOLS_ANNOTATIONS_ADDED',
+  /** Fired after the individual removals when a read is unloaded. */
+  COLLECTION_REMOVED = 'CORNERSTONE_TOOLS_COLLECTION_REMOVED',
 
   /**
    * Triggers on the eventTarget when a new annotation is completed its drawing
@@ -201,19 +207,26 @@ enum Events {
   SEGMENTATION_RENDERED = 'CORNERSTONE_TOOLS_SEGMENTATION_RENDERED',
 
   /**
-   * Triggers on the eventTarget when a Segmentation representation of a toolGroup is added in the state manager.
+   * Triggers on the eventTarget when the cuts of a contour segmentation in
+   * a viewport whose plane is not the plane of the contours are all drawn:
+   * every segment that needs a cut in the plane on display has its surface
+   * made and cut, and the contours of the slice on display are drawn. It
+   * fires once per viewport and segmentation each time the cuts become
+   * complete: after the first conversion, and again after a change of the
+   * contours or of the plane of the viewport, never while a conversion or a
+   * cut for that viewport is pending. A scroll needs no new cut (every slice
+   * of the plane is cut at once), so it fires nothing. A viewport in the
+   * plane of the contours needs no cut: it fires once at the render of the
+   * representation, with no segment index.
+   * `segmentation.getContourCutsState(viewportId, segmentationId)` gives the
+   * state at any time.
+   * Make use of {@link EventTypes.SegmentationContourCutsCompletedEventType | Segmentation Contour Cuts Completed Event Type}
+   * for typing your event listeners, and see what event detail is included in
+   * {@link EventTypes.SegmentationContourCutsCompletedEventDetail | Segmentation Contour Cuts Completed Event Detail}.
    */
-  SEGMENTATION_REPRESENTATION_ADDED = 'CORNERSTONE_TOOLS_SEGMENTATION_REPRESENTATION_ADDED',
+  SEGMENTATION_CONTOUR_CUTS_COMPLETED = 'CORNERSTONE_TOOLS_SEGMENTATION_CONTOUR_CUTS_COMPLETED',
 
   SEGMENTATION_ADDED = 'CORNERSTONE_TOOLS_SEGMENTATION_ADDED',
-
-  /**
-   * Triggers on the eventTarget when a Segmentation representation of a toolGroup is modified in the state manager.
-   * Make use of {@link EventTypes.SegmentationRepresentationModifiedEventType | Segmentation Representation Modified Event Type}
-   * for typing your event listeners for this segmentation representation modified event, and see what
-   * event detail is included in {@link EventTypes.SegmentationRepresentationModifiedEventDetail | Segmentation Representation Modified Event Detail}.
-   */
-  SEGMENTATION_REPRESENTATION_MODIFIED = 'CORNERSTONE_TOOLS_SEGMENTATION_REPRESENTATION_MODIFIED',
 
   /**
    * Triggers on the eventTarget when a Segmentation is removed from the state manager.
@@ -222,14 +235,6 @@ enum Events {
    * event detail is included in {@link EventTypes.SegmentationRemovedEventDetail | Segmentation Removed Event Detail}.
    */
   SEGMENTATION_REMOVED = 'CORNERSTONE_TOOLS_SEGMENTATION_REMOVED',
-
-  /**
-   * Triggers on the eventTarget when a Segmentation representation of a toolGroup is removed in the state manager.
-   * Make use of {@link EventTypes.SegmentationRepresentationRemovedEventType | Segmentation Representation Removed Event Type}
-   * for typing your event listeners for this segmentation representation removed event, and see what
-   * event detail is included in {@link EventTypes.SegmentationRepresentationRemovedEventDetail | Segmentation Representation Removed Event Detail}.
-   */
-  SEGMENTATION_REPRESENTATION_REMOVED = 'CORNERSTONE_TOOLS_SEGMENTATION_REPRESENTATION_REMOVED',
 
   /**
    * Triggers on the eventTarget when a Segmentation data is modified (e.g., by brush tool).
@@ -244,14 +249,23 @@ enum Events {
    * Event detail includes information about the operation type, memo ID, and
    * whether it was an undo or redo operation.
    */
-  HISTORY_UNDO = 'CORNERSTONE_TOOLS_HISTORY_UNDO',
+  HISTORY_UNDO = CoreEvents.HISTORY_UNDO,
 
   /**
    * Triggers on the eventTarget when a history redo operation is performed.
    * Event detail includes information about the operation type, memo ID, and
    * whether it was an undo or redo operation.
    */
-  HISTORY_REDO = 'CORNERSTONE_TOOLS_HISTORY_REDO',
+  HISTORY_REDO = CoreEvents.HISTORY_REDO,
+
+  /** Undo/redo availability changed, including an application restriction. */
+  UNDO_STATE_CHANGED = CoreEvents.UNDO_STATE_CHANGED,
+
+  /** A write or history step was blocked. */
+  CHANGE_REFUSED = 'CORNERSTONE_TOOLS_CHANGE_REFUSED',
+
+  /** Presentation or effective protection changed. */
+  DISPLAY_MODIFIED = 'CORNERSTONE_TOOLS_DISPLAY_MODIFIED',
 
   ///////////////////////////////////////
   //         Keyboard Events

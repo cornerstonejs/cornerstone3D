@@ -1,0 +1,38 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "21",
+        "rule": "getSliceIndexForImage"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "isOrientationChangeable: a 6.0 planar viewport turns to another plane by itself when its images form a volume, so ask viewport.canRenderOrientation(orientation) for one orientation; a 3D viewport always turns"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "getCurrentSlicePixelData: getCurrentSliceData gives the pixels as the view shows them, from its top left. 5.x gave the rows of a sagittal and a coronal view from the bottom up, and ignored flips and turns. Remove code that turned the rows around"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "getAllVolumeIds: getVolumeIds gives the source first, [] while the viewport shows a stack, and no labelmap that the tools draw as images beside a slice cut on the CPU"
+      },
+      "count": 1
+    }
+  ]
+}

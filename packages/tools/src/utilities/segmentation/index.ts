@@ -17,10 +17,8 @@ import {
 } from './brushThresholdForToolGroup';
 import VolumetricCalculator from './VolumetricCalculator';
 import SegmentStatsCalculator from './SegmentStatsCalculator';
-import thresholdSegmentationByRange from './thresholdSegmentationByRange';
 import contourAndFindLargestBidirectional from './contourAndFindLargestBidirectional';
 import createBidirectionalToolData from './createBidirectionalToolData';
-import segmentContourAction from './segmentContourAction';
 import { invalidateBrushCursor } from './invalidateBrushCursor';
 import { getUniqueSegmentIndices } from './getUniqueSegmentIndices';
 import { getSegmentIndexAtWorldPoint } from './getSegmentIndexAtWorldPoint';
@@ -28,7 +26,6 @@ import { getSegmentIndexAtLabelmapBorder } from './getSegmentIndexAtLabelmapBord
 import { getHoveredContourSegmentationAnnotation } from './getHoveredContourSegmentationAnnotation';
 import { getBrushToolInstances } from './getBrushToolInstances';
 import * as growCut from './growCut';
-import * as LabelmapMemo from './createLabelmapMemo';
 import IslandRemoval from './islandRemoval';
 import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 import getOrCreateImageVolume from './getOrCreateImageVolume';
@@ -55,10 +52,8 @@ export {
   setBrushThresholdForToolGroup,
   VolumetricCalculator,
   SegmentStatsCalculator,
-  thresholdSegmentationByRange,
   contourAndFindLargestBidirectional,
   createBidirectionalToolData,
-  segmentContourAction,
   invalidateBrushCursor,
   getUniqueSegmentIndices,
   getSegmentIndexAtWorldPoint,
@@ -66,7 +61,6 @@ export {
   getHoveredContourSegmentationAnnotation,
   getBrushToolInstances,
   growCut,
-  LabelmapMemo,
   IslandRemoval,
   getOrCreateSegmentationVolume,
   getOrCreateImageVolume,

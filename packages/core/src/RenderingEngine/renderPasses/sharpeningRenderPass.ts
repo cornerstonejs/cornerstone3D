@@ -1,5 +1,6 @@
+import type vtkRenderPass from '@kitware/vtk.js/Rendering/SceneGraph/RenderPass';
 import vtkConvolution2DPass from '@kitware/vtk.js/Rendering/OpenGL/Convolution2DPass';
-import vtkForwardPass from '@kitware/vtk.js/Rendering/OpenGL/ForwardPass';
+import { createForwardPass } from '../vtkClasses/createForwardPass';
 
 /**
  * Creates a GPU-based edge enhancement convolution pass for image sharpening.
@@ -12,7 +13,7 @@ import vtkForwardPass from '@kitware/vtk.js/Rendering/OpenGL/ForwardPass';
  * @returns vtkConvolution2DPass configured for edge enhancement
  */
 function createSharpeningRenderPass(intensity: number) {
-  let renderPass = vtkForwardPass.newInstance();
+  let renderPass: vtkRenderPass = createForwardPass();
 
   if (intensity > 0) {
     const convolutionPass = vtkConvolution2DPass.newInstance();
@@ -25,7 +26,7 @@ function createSharpeningRenderPass(intensity: number) {
     // while edges are enhanced proportionally to the intensity parameter
 
     convolutionPass.setKernelDimension(3);
-    convolutionPass.setKernel([-k, -k, -k, -k, 1 + 8 * k, -k, -k, -k, -k]);
+    convolutionPass.setKernel(getSharpeningKernel(k));
 
     renderPass = convolutionPass;
   }
@@ -33,4 +34,15 @@ function createSharpeningRenderPass(intensity: number) {
   return renderPass;
 }
 
-export { createSharpeningRenderPass };
+/**
+ * The 3 x 3 kernel of the sharpening, in row order: `-k` around and
+ * `1 + 8k` in the middle, so that its sum is 1.
+ *
+ * @param k - The sharpening intensity, 0 or more.
+ * @returns The nine weights of the kernel.
+ */
+function getSharpeningKernel(k: number): number[] {
+  return [-k, -k, -k, -k, 1 + 8 * k, -k, -k, -k, -k];
+}
+
+export { createSharpeningRenderPass, getSharpeningKernel };

@@ -1,0 +1,52 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "getDynamicVolumeInfo().timePoints: a rest element, its key timePoints is dimensionGroups"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "setTimePoint: use setDimensionGroupNumber(timePoint + 1)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "31",
+        "rule": "getAtIndexAndTimePoint: use getAtIndexAndDimensionGroup(index, timePoint + 1)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "32",
+        "rule": "getCurrentTimePoint: use getCurrentDimensionGroupNumber() - 1"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "33",
+        "rule": "numTimePoints: use numDimensionGroups, which a volume that is not dynamic leaves undefined where numTimePoints gave 1"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "getDynamicVolumeInfo().timePoints: the result leaves the function, its key timePoints is dimensionGroups"
+      },
+      "count": 1
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
+import view8BitSamples from './view8BitSamples';
 
 async function decodeRLE(
   imageFrame: Types.IImageFrame,
@@ -98,7 +99,7 @@ function decode8(
       } // do nothing */
     }
   }
-  imageFrame.pixelData = new Uint8Array(outFrame);
+  imageFrame.pixelData = view8BitSamples(imageFrame, new Uint8Array(outFrame));
 
   return imageFrame;
 }
@@ -153,15 +154,10 @@ function decode8Planar(
       } // do nothing */
     }
   }
-  imageFrame.pixelData = new Uint8Array(outFrame);
-
-  if (isOneBit) {
-    imageFrame.pixelData = unpackOneBitPlanar(
-      imageFrame.pixelData as Uint8Array,
-      imageFrame,
-      frameSize
-    );
-  }
+  const decoded = new Uint8Array(outFrame);
+  imageFrame.pixelData = isOneBit
+    ? unpackOneBitPlanar(decoded, imageFrame, frameSize)
+    : view8BitSamples(imageFrame, decoded);
 
   return imageFrame;
 }

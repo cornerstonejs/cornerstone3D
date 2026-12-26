@@ -29,7 +29,11 @@ export const getImagePlaneCalibrated = (
   let isDefaultValueSetForRowCosine = false;
   let isDefaultValueSetForColumnCosine = false;
   let imageOrientationPatient: number[];
-  if (PixelSpacing) {
+  // An empty or a zero value states no spacing.
+  const hasPixelSpacing =
+    toFiniteNumber(PixelSpacing?.[0]) > 0 &&
+    toFiniteNumber(PixelSpacing?.[1]) > 0;
+  if (hasPixelSpacing) {
     [rowPixelSpacing, columnPixelSpacing] = PixelSpacing;
     const calibratedPixelSpacing = calibratedPixelSpacingMetadataProvider.get(
       'calibratedPixelSpacing',
@@ -78,6 +82,11 @@ export const getImagePlaneCalibrated = (
         ? PixelSpacing.map((value) => Number(value)).filter(Number.isFinite)
         : [];
 
+  const spacingBetweenSlices = getNaturalizedNumber(
+    instance,
+    'SpacingBetweenSlices'
+  );
+
   const result = {
     frameOfReferenceUID: instance.FrameOfReferenceUID,
     rows: getNaturalizedNumber(instance, 'Rows', 0),
@@ -90,11 +99,11 @@ export const getImagePlaneCalibrated = (
     pixelSpacing,
     rowPixelSpacing: rowPixelSpacingNumber,
     sliceThickness: getNaturalizedNumber(instance, 'SliceThickness'),
-    spacingBetweenSlices: getNaturalizedNumber(
-      instance,
-      'SpacingBetweenSlices'
-    ),
+    // A negative value states the slice order, not a distance.
+    spacingBetweenSlices:
+      spacingBetweenSlices > 0 ? spacingBetweenSlices : undefined,
     columnPixelSpacing: columnPixelSpacingNumber,
+    hasPixelSpacing,
   };
   Object.defineProperty(result, 'usingDefaultValues', {
     value: usingDefaultValues,

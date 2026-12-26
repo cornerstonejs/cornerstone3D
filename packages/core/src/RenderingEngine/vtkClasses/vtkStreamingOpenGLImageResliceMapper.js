@@ -1,7 +1,30 @@
+import { installPlanarCropShader } from './planarCropShader';
+import {
+  addPixelCenterShader,
+  beforeClipping,
+  setPixelCenterViewport,
+} from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
+import { resliceShader } from './physicalSlabShader';
+import slabLabelOutlineShader from './slabLabelOutlineShader';
+import labelmapFragmentShader from './labelmapFragmentShader';
+import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
+import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
+import * as vtkMath from '@kitware/vtk.js/Common/Core/Math';
+import {
+  computeObliqueSliceGeometryData,
+  computeOrthoSliceGeometryData,
+  computeResliceGeometryState,
+} from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/ResliceGeometryHelper';
+import {
+  getExactSliceAxis,
+  isRayAlongAxis,
+} from '../../utilities/volumeSliceGeometry';
+import { getSlabPolygonOf } from './vtkSharedImageResliceMapper';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
+import InterpolationType from '../../enums/InterpolationType';
 import vtkOpenGLImageResliceMapper from '@kitware/vtk.js/Rendering/OpenGL/ImageResliceMapper';
 import {
   getImageDataHash,
@@ -26,6 +49,11 @@ import gridFitsGpuSettings from './gridFitsGpuSettings';
 import allocatedTextureBytes from './allocatedTextureBytes';
 import { gpuTextureBytesPerVoxel } from '../../utilities/gpuSettingsPresets';
 import takeBoundScalarTexture from './takeBoundScalarTexture';
+import trackSharedGraphicsResources from './trackSharedGraphicsResources';
+import {
+  newFloatSafeTexture,
+  sampleUnfilterableFloatNearest,
+} from './floatLinearFilter';
 import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
 
 const { vtkErrorMacro } = macro;
@@ -39,6 +67,7 @@ const { vtkErrorMacro } = macro;
 export const newLedgerTexture = macro.newInstance(
   (publicAPI, model, initialValues) => {
     vtkOpenGLTexture.extend(publicAPI, model, initialValues);
+    sampleUnfilterableFloatNearest(publicAPI);
 
     const superRelease = publicAPI.releaseGraphicsResources;
     const superDelete = publicAPI.delete;
@@ -179,55 +208,281 @@ function findLabelOutlineProperties(actor, currentValidInputs) {
   return labelmapProperties;
 }
 
+/**
+ * The polygon that a slab draws on its plane, in the form of the geometry
+ * helpers of vtk.js: around everything that the slab shows, not only the cut of
+ * the plane. A slab beside the volume has none.
+ *
+ * @param polygon - The corners of what the slab shows (`getSlabPolygonOf`)
+ */
+function computeSlabGeometryData(polygon, slicePlane) {
+  const normal = [...slicePlane.getNormal()];
+
+  vtkMath.normalize(normal);
+
+  return {
+    points: Float32Array.from(polygon.flat()),
+    polys: Uint16Array.from(
+      polygon.length ? [polygon.length, ...polygon.keys()] : []
+    ),
+    normalsData: Float32Array.from(polygon.flatMap(() => normal)),
+  };
+}
+
+/** Points closer to the plane than this stay: layers lie 0.0001 mm apart. */
+const PLANE_TOLERANCE = 1e-5;
+
+/**
+ * Lays the corners of a slice of the grid into the plane of the view, along its
+ * normal. The slice is turned against the plane when an orientation is rounded,
+ * and would lie partly behind the layer below (see `layIntoPlane` of the
+ * utilities, for the slices that have a 2D texture).
+ */
+function layPointsIntoPlane(points, slicePlane) {
+  const origin = slicePlane.getOrigin();
+  const normal = [...slicePlane.getNormal()];
+
+  vtkMath.normalize(normal);
+
+  for (let i = 0; i < points.length; i += 3) {
+    const depth = [0, 1, 2].reduce(
+      (sum, axis) => sum + (points[i + axis] - origin[axis]) * normal[axis],
+      0
+    );
+
+    if (Math.abs(depth) > PLANE_TOLERANCE) {
+      normal.forEach((value, axis) => {
+        points[i + axis] -= depth * value;
+      });
+    }
+  }
+}
+
+/**
+ * Lets the panes and layers that need the same shader share one program, so
+ * that a new slab thickness compiles nothing.
+ *
+ * vtk.js gives each mapper a program of its own, and a new one when it writes
+ * the shader after a change of the geometry: `replaceShaderPositionVC` puts both
+ * into a comment of the vertex shader (Rendering/OpenGL/ImageResliceMapper.js,
+ * line 1166 in vtk.js 38.2.20):
+ *
+ *     //${publicAPI.getMTime()}${model.resliceGeomUpdateString}
+ *
+ * So each step of a slab thickness compiled a program for every pane and layer,
+ * and the shader cache kept them all. vtk.js needs the comment because this
+ * mapper, unlike its others, sets its textures, matrices and slab only after a
+ * build, and a shared program holds those of the mapper that drew last. Without
+ * the comment, each draw has to set them.
+ *
+ * Remove this when vtk.js has the fix: resliceMapperPrograms.jest.js fails then.
+ */
+function shareShaderPrograms(publicAPI, model) {
+  const {
+    getNeedToRebuildShaders,
+    replaceShaderPositionVC,
+    setMapperShaderParameters,
+  } = publicAPI;
+
+  publicAPI.replaceShaderPositionVC = (shaders, ...args) => {
+    replaceShaderPositionVC(shaders, ...args);
+    shaders.Vertex = shaders.Vertex.replace(
+      `//${publicAPI.getMTime()}${model.resliceGeomUpdateString}`,
+      ''
+    );
+  };
+
+  publicAPI.setMapperShaderParameters = (cellBO, ...args) => {
+    // vtk.js sets them for a shader that is newer than the last draw.
+    cellBO.getShaderSourceTime().modified();
+    setMapperShaderParameters(cellBO, ...args);
+  };
+
+  publicAPI.getNeedToRebuildShaders = (...args) => {
+    const thickness = model.renderable.getSlabThickness();
+
+    // The thickness is a uniform. The shader only tells a slab from a plane.
+    if (thickness > 0 && model.lastSlabThickness > 0) {
+      model.lastSlabThickness = thickness;
+    }
+
+    return getNeedToRebuildShaders(...args);
+  };
+}
+
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
 
-  const graphicsResourceReferenceCount = new Map();
+  const useSharedResource = trackSharedGraphicsResources(publicAPI);
 
-  function decreaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
+  shareShaderPrograms(publicAPI, model);
+
+  const updateGeometry = publicAPI.updateResliceGeometry;
+  publicAPI.updateResliceGeometry = () => {
+    const image = model.currentValidInputs[0].imageData;
+    const { resGeomString, slicePD, slicePlane, orthoSlicing } =
+      computeResliceGeometryState(model.renderable, image);
+    const thickness = model.renderable.getSlabThickness();
+    const geometryString = thickness
+      ? `${resGeomString}Slab${thickness}`
+      : resGeomString;
+    if (model.resliceGeom && model.resliceGeomUpdateString === geometryString)
+      return;
+    if (slicePD || !image || !slicePlane) return updateGeometry();
+
+    // vtk.js tests whether the normal follows a grid step. With gantry
+    // tilt that step can cross the acquired plane at an angle. A constant
+    // index is valid only for a normal perpendicular to the other two axes.
+    const grid = { direction: image.getDirection() };
+    const normal = slicePlane.getNormal();
+    const axis = getExactSliceAxis(grid, normal);
+    // The rays of any other slab reach the volume beside the cut of the plane.
+    const slabPolygon = isRayAlongAxis(grid, normal, axis)
+      ? undefined
+      : getSlabPolygonOf(model.renderable, image);
+    if (!slabPolygon && axis === undefined && !orthoSlicing) {
+      updateGeometry();
+      model.resliceGeomUpdateString = geometryString;
       return;
     }
 
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount - 1;
-
-    if (newCount <= 0) {
-      openGLRenderWindow.unregisterGraphicsResourceUser(coreObject, publicAPI);
-      graphicsResourceReferenceCount.delete(coreObject);
+    let data;
+    if (slabPolygon) {
+      data = computeSlabGeometryData(slabPolygon, slicePlane);
+    } else if (axis === undefined) {
+      data = computeObliqueSliceGeometryData(
+        image,
+        slicePlane,
+        model.outlineFilter,
+        model.cutter,
+        model.lineToSurfaceFilter
+      );
     } else {
-      graphicsResourceReferenceCount.set(coreObject, newCount);
+      data = computeOrthoSliceGeometryData(
+        image,
+        slicePlane,
+        axis,
+        model.transform
+      );
+      layPointsIntoPlane(data.points, slicePlane);
     }
-  }
+    const { points, polys, normalsData } = data;
+    const geometry = (model.resliceGeom ??= vtkPolyData.newInstance());
+    geometry.getPoints().setData(points, 3);
+    geometry.getPolys().setData(polys, 1);
+    geometry.getPointData().setNormals(
+      vtkDataArray.newInstance({
+        numberOfComponents: 3,
+        values: normalsData,
+        name: 'Normals',
+      })
+    );
+    model.resliceGeomUpdateString = geometryString;
+    geometry.modified();
+  };
 
-  function increaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
+  const replaceShaderValues = publicAPI.replaceShaderValues;
+  publicAPI.replaceShaderValues = (shaders, ren, actor) => {
+    replaceShaderValues(shaders, ren, actor);
+    const isOverlay = model.renderable.getReferenceByName(
+      'isSegmentationOverlay'
+    );
+    const thickness = model.renderable.getSlabThickness();
+    shaders.Fragment = labelmapFragmentShader(
+      resliceShader(shaders.Fragment, thickness, isOverlay)
+    );
+    if (
+      !isOverlay &&
+      model.numberOfComponents === 1 &&
+      !model.labelOutlineProperties.length
+    ) {
+      // vtk.js reuses this program when interpolation changes. Consult the
+      // same per-draw uniform as the sampler so switching back to nearest
+      // keeps its exact texel-boundary rule.
+      addPixelCenterShader(shaders, 'vec3');
+      shaders.Fragment = shaders.Fragment.replace(
+        'vec3 fragWorldPos = vertexWCVSOutput.xyz;',
+        `vec3 fragWorldPos = nearestInputMask == 0
+          ? cs3dSamplePosition
+          : vertexWCVSOutput.xyz;`
+      );
     }
-
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount + 1;
-    graphicsResourceReferenceCount.set(coreObject, newCount);
-
-    if (oldCount <= 0) {
-      openGLRenderWindow.registerGraphicsResourceUser(coreObject, publicAPI);
+    // vtk.js gives the outline of a label its own opacity only, so a labelmap
+    // that is dimmed or has an opacity of 0 kept it at full strength.
+    shaders.Fragment = slabLabelOutlineShader(shaders.Fragment)
+      .replace(
+        'vec4(tColor, outlineOpacity)',
+        'vec4(tColor, outlineOpacity * opacity)'
+      )
+      .replace(
+        'vec4(edgeColor, edgeOpacity)',
+        'vec4(edgeColor, edgeOpacity * opacity)'
+      );
+    if (isOverlay && !model.multiTexturePerVolumeEnabled) {
+      // Round an in-plane tie to the same voxel as the 2D labelmap.
+      // At fractional pixel ratios, interpolating the world position can
+      // put a whole edge one Float32 epsilon below a texel boundary.
+      // Compute derivatives before the bounds check. A fixed slice
+      // coordinate has zero width and must keep its original value.
+      shaders.Fragment = beforeClipping(
+        shaders.Fragment,
+        `vec3 labelOffset = sign(fwidth((WCTCMatrix0 * vec4(vertexWCVSOutput.xyz, 1.0)).xyz)) * 1.1920929e-7;`
+      ).replace(
+        'vec4 tvalue = rawSampleTexture(fragWorldPos);',
+        // A slab samples along a ray of its own and has this rule there. Its
+        // outline starts from the texture coordinate. A ray on the last face
+        // of the volume stays on it.
+        `fragTexCoord += labelOffset;
+        ${thickness ? 'if (startsInside) fragTexCoord = min(fragTexCoord, vec3(1.0));' : ''}
+        vec4 tvalue = ${
+          thickness
+            ? 'rawSampleTexture(fragWorldPos)'
+            : 'texture(volumeTexture[0], fragTexCoord)'
+        };`
+      );
     }
-  }
+  };
 
-  function replaceGraphicsResource(
-    openGLRenderWindow,
-    oldResourceCoreObject,
-    newResourceCoreObject
-  ) {
-    if (oldResourceCoreObject === newResourceCoreObject) {
-      return;
+  const setPropertyShaderParameters = publicAPI.setPropertyShaderParameters;
+  publicAPI.setPropertyShaderParameters = (cellBO, ren, actor) => {
+    setPropertyShaderParameters(cellBO, ren, actor);
+    const program = cellBO.getProgram();
+    setPixelCenterViewport(program, model._openGLRenderer);
+    if (program.isUniformUsed('nearestInputMask')) {
+      let nearest = 0;
+      for (let i = 0; i < model.currentValidInputs.length; i++) {
+        const property = actor.getProperty(
+          model.currentValidInputs[i].inputIndex
+        );
+        if (property?.getInterpolationType() === InterpolationType.NEAREST)
+          nearest |= 1 << i;
+      }
+      program.setUniformi('nearestInputMask', nearest);
     }
-
-    decreaseGraphicsResourceCount(openGLRenderWindow, oldResourceCoreObject);
-    increaseGraphicsResourceCount(openGLRenderWindow, newResourceCoreObject);
-  }
+    if (program.isUniformUsed('interactiveMIP')) {
+      program.setUniformi(
+        'interactiveMIP',
+        model.renderable.getReferenceByName('interactiveMIP') ? 1 : 0
+      );
+    }
+    if (program.isUniformUsed('slabValueOffset')) {
+      const shifts = [0, 0, 0, 0];
+      for (let c = 0; c < model.numberOfComponents; ++c) {
+        const multiple = model.multiTexturePerVolumeEnabled;
+        const info = model.scalarTextures[multiple ? c : 0].getVolumeInfo();
+        const i = multiple ? 0 : c;
+        shifts[c] = info.scale[i] ? info.offset[i] / info.scale[i] : 0;
+      }
+      program.setUniform4fv('slabValueOffset', shifts);
+    }
+  };
 
   publicAPI.renderPiece = (ren, actor) => {
+    // The texture that this node still has is not the one of the view.
+    if (model.renderable.getReferenceByName('drawsNothing')) {
+      return;
+    }
+
     publicAPI.invokeEvent({ type: 'StartEvent' });
     model.renderable.update();
     const numberOfInputs = model.renderable.getNumberOfInputPorts();
@@ -483,12 +738,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         });
       }
 
-      replaceGraphicsResource(
+      useSharedResource(
         model._openGLRenderWindow,
-        model._scalarTexturesCore[component],
+        `scalars${component}`,
         scalars
       );
-      model._scalarTexturesCore[component] = scalars;
     });
 
     const firstValidInput = model.currentValidInputs[0];
@@ -510,9 +764,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       numIComps
     );
     const firstColorTransferFunc = firstActorProperty.getRGBTransferFunction();
-    const cTex = model._openGLRenderWindow.getGraphicsResourceForObject(
-      firstColorTransferFunc
-    );
+    const cTex = firstColorTransferFunc
+      ? model._openGLRenderWindow.getGraphicsResourceForObject(
+          firstColorTransferFunc
+        )
+      : model._defaultColorTexture;
     const reBuildC =
       !cTex?.oglObject?.getHandle() || cTex?.hash !== colorFuncHash;
 
@@ -583,6 +839,15 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
           newColorTexture,
           colorFuncHash
         );
+      } else {
+        // No function to share it by: vtk.js frees this one with the node.
+        model._defaultColorTexture?.oglObject.releaseGraphicsResources(
+          model._openGLRenderWindow
+        );
+        model._defaultColorTexture = {
+          oglObject: newColorTexture,
+          hash: colorFuncHash,
+        };
       }
 
       model.colorTexture = newColorTexture;
@@ -590,12 +855,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       model.colorTexture = cTex.oglObject;
     }
 
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._colorTextureCore,
+      'colour',
       firstColorTransferFunc
     );
-    model._colorTextureCore = firstColorTransferFunc;
 
     const opacityFunctions = [];
     for (let component = 0; component < numIComps; ++component) {
@@ -608,8 +872,9 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       numIComps
     );
     const firstPwFunc = firstActorProperty.getPiecewiseFunction();
-    const pwfTex =
-      model._openGLRenderWindow.getGraphicsResourceForObject(firstPwFunc);
+    const pwfTex = firstPwFunc
+      ? model._openGLRenderWindow.getGraphicsResourceForObject(firstPwFunc)
+      : model._defaultPwfTexture;
     const reBuildPwf =
       !pwfTex?.oglObject?.getHandle() || pwfTex?.hash !== opacityFuncHash;
 
@@ -622,7 +887,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
 
       const pwfSize = pwfWidth * textureHeight;
       const pwfTable = new Uint8ClampedArray(pwfSize);
-      const newOpacityTexture = vtkOpenGLTexture.newInstance();
+      const newOpacityTexture = newFloatSafeTexture();
       newOpacityTexture.setOpenGLRenderWindow(model._openGLRenderWindow);
 
       if (firstPwFunc) {
@@ -677,6 +942,14 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
           newOpacityTexture,
           opacityFuncHash
         );
+      } else {
+        model._defaultPwfTexture?.oglObject.releaseGraphicsResources(
+          model._openGLRenderWindow
+        );
+        model._defaultPwfTexture = {
+          oglObject: newOpacityTexture,
+          hash: opacityFuncHash,
+        };
       }
 
       model.pwfTexture = newOpacityTexture;
@@ -684,12 +957,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       model.pwfTexture = pwfTex.oglObject;
     }
 
-    replaceGraphicsResource(
-      model._openGLRenderWindow,
-      model._pwfTextureCore,
-      firstPwFunc
-    );
-    model._pwfTextureCore = firstPwFunc;
+    useSharedResource(model._openGLRenderWindow, 'opacity', firstPwFunc);
 
     if (model.labelOutlineProperties.length > 0) {
       publicAPI.updateLabelOutlineThicknessTexture(
@@ -709,14 +977,15 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         values: model.resliceGeom.getPoints().getData(),
       });
       points.setName('points');
-      const cells = vtkDataArray.newInstance({
-        numberOfComponents: 1,
+      const cells = vtkCellArray.newInstance({
         values: model.resliceGeom.getPolys().getData(),
       });
 
       const options = {
         points,
         cellOffset: 0,
+        // The vtk.js 38 mapper draws triangles with drawArrays, not an index buffer.
+        forceFlatten: true,
       };
 
       if (model.renderable.getSlabThickness() > 0.0) {
@@ -756,6 +1025,7 @@ export function extend(publicAPI, model, initialValues = {}) {
   model._scalarTexturesCore = [];
 
   vtkStreamingOpenGLImageResliceMapper(publicAPI, model);
+  installPlanarCropShader(publicAPI, model);
 }
 
 export const newInstance = macro.newInstance(

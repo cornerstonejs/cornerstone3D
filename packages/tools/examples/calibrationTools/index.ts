@@ -1,8 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -47,11 +48,12 @@ const {
 
 const { ViewportType, Events } = Enums;
 const { MouseBindings } = csToolsEnums;
+const displaySetId = 'calibrationTools:stack';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Calibration Tools Stack',
-  'Calibration tools for a stack viewport (aspect ratio changes only supported initially)'
+  'Calibration tools',
+  'Calibrate the displayed image. Set any aspect ratio change at initialization.'
 );
 
 const content = document.getElementById('content');
@@ -87,16 +89,17 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
   // Get the stack viewport
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   if (!viewport) {
     return;
   }
 
-  const { flipHorizontal, flipVertical } = viewport.getCamera();
-  const { rotation } = viewport.getViewPresentation();
+  const {
+    rotation = 0,
+    flipHorizontal = false,
+    flipVertical = false,
+  } = viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -143,7 +146,7 @@ addDropdownToToolbar({
   },
 });
 
-const calibrationFunctions: Record<string, unknown> = {};
+const calibrationFunctions: Record<string, () => void> = {};
 const originalSpacing = 0.976562;
 
 const calibrations = [
@@ -237,10 +240,15 @@ addDropdownToToolbar({
     defaultValue: aspects[0],
   },
   onSelectedValueChange: (value) => {
-    const aspect = (value as string).split(':').map((it) => Number(it));
+    const [width, height] = (value as string)
+      .split(':')
+      .map((it) => Number(it));
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(viewportId);
-    viewport.setAspectRatio(aspect, { fit: true });
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    viewport.setViewState({
+      scale: [width / height, 1],
+      scaleMode: 'fitAspect',
+    });
     viewport.render();
   },
 });
@@ -252,12 +260,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     const rotation = Math.random() * 360;
 
-    viewport.setViewPresentation({ rotation });
-
+    viewport.setViewFraming({ rotation });
     viewport.render();
   },
 });
@@ -269,10 +276,9 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setViewPresentation({ rotation: 0 });
-
+    viewport.setViewFraming({ rotation: 0 });
     viewport.render();
   },
 });
@@ -284,11 +290,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { rotation } = viewport.getViewPresentation();
-    viewport.setViewPresentation({ rotation: rotation + 30 });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
+    viewport.setViewFraming({ rotation: rotation + 30 });
     viewport.render();
   },
 });
@@ -400,7 +406,7 @@ async function run() {
   // Create a stack viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -413,15 +419,15 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a stack containing a single image
-  const stack = [imageIds[0]];
+  displaySetRegistry.add(displaySetId, {
+    imageIds: [imageIds[0]],
+  });
 
   // Set the stack on the viewport
-  viewport.setStack(stack);
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   viewport.render();

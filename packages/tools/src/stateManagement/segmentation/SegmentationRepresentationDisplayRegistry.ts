@@ -8,14 +8,16 @@ type SegmentationRepresentationUpdateFunction = (
 
 export type SegmentationRepresentationDisplay = {
   getUpdateFunction: (
-    viewport: Types.IVolumeViewport | Types.IStackViewport
+    viewport: Types.IViewport
   ) => SegmentationRepresentationUpdateFunction | void | null;
+  /** Resolves with 'pending' while a conversion runs that renders the viewport
+   * again when it ends. Nothing is announced as rendered until then. */
   render: (
-    viewport: Types.IVolumeViewport | Types.IStackViewport,
+    viewport: Types.IViewport,
     representation: SegmentationRepresentation
-  ) => Promise<void>;
+  ) => Promise<void | 'pending'>;
   removeRepresentation: (
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string,
     renderImmediate?: boolean
   ) => void;

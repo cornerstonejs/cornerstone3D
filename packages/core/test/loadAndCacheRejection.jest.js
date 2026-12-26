@@ -57,6 +57,44 @@ describe('loadAndCacheImage', () => {
   });
 });
 
+describe('a request that cannot start', () => {
+  afterEach(() => {
+    imageLoader.unregisterAllImageLoaders();
+    cache.purgeCache();
+  });
+
+  it.each([
+    ['a loader that throws', 'throwing:1', 'no metadata'],
+    ['a scheme without a loader', 'unknown:1', 'No image loader found'],
+  ])('rejects, and can run again: %s', async (_name, imageId, message) => {
+    let isBroken = true;
+    const image = { imageId, sizeInBytes: 1, voxelManager: {} };
+    const loader = () => {
+      if (isBroken) {
+        throw new Error('no metadata');
+      }
+
+      return { promise: Promise.resolve(image) };
+    };
+    const failed = jest.fn();
+
+    imageLoader.registerImageLoader('throwing', loader);
+    eventTarget.addEventListener(Events.IMAGE_LOAD_FAILED, failed);
+
+    for (const load of [imageLoader.loadImage, imageLoader.loadAndCacheImage]) {
+      await expect(load(imageId)).rejects.toThrow(message);
+    }
+    await flushRejections();
+    eventTarget.removeEventListener(Events.IMAGE_LOAD_FAILED, failed);
+    expect(failed).toHaveBeenCalledTimes(2);
+    expect(cache.getImageLoadObject(imageId)).toBeUndefined();
+
+    isBroken = false;
+    imageLoader.registerImageLoader('unknown', loader);
+    await expect(imageLoader.loadAndCacheImage(imageId)).resolves.toBe(image);
+  });
+});
+
 describe('createAndCacheVolume', () => {
   afterEach(() => {
     cache.purgeCache();

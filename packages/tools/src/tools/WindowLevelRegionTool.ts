@@ -1,23 +1,20 @@
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import { AnnotationTool } from './base';
 import getViewportICamera from '../utilities/getViewportICamera';
 
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../stateManagement';
+import { addAnnotation, removeAnnotation } from '../stateManagement';
 import { triggerAnnotationCompleted } from '../stateManagement/annotation/helpers/state';
 import { drawRect as drawRectSvg } from '../drawingSvg';
 import { state } from '../store/state';
 import { Events } from '../enums';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 
 import type {
   EventTypes,
@@ -30,6 +27,7 @@ import type { RectangleROIAnnotation } from '../types/ToolSpecificAnnotationType
 import type { StyleSpecifier } from '../types/AnnotationStyle';
 
 import { windowLevel } from '../utilities/voi';
+import { getRegionPixels } from '../utilities/voi/windowlevel/getRegionPixels';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -45,11 +43,12 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  */
 
 class WindowLevelRegionTool extends AnnotationTool {
-  static toolName;
+  static annotationKind = 'toolState' as const;
+  static toolName: string;
 
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
   } | null;
   isDrawing: boolean;
 
@@ -121,14 +120,14 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateDraw(element);
 
@@ -136,7 +135,7 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -145,7 +144,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
 
     this._deactivateDraw(element);
 
@@ -156,7 +155,7 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     removeAnnotation(annotation.annotationUID);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     triggerAnnotationCompleted(annotation);
 
@@ -169,7 +168,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
     const { data } = annotation;
     const { currentPoints } = eventDetail;
     const enabledElement = getEnabledElement(element);
@@ -200,7 +199,7 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     annotation.invalidated = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
@@ -251,7 +250,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -269,6 +268,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -319,37 +319,29 @@ class WindowLevelRegionTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const imageData = windowLevel.extractWindowLevelRegionToolData(viewport);
 
-    // No slice pixel data available (e.g. a reformatted/oblique native volume
-    // plane); skip applying the region window level rather than dereferencing
-    // undefined below.
+    // No pixels to read, as on a slice that is oblique to the voxels.
     if (!imageData) {
       return;
     }
 
-    const { data } = annotation;
-    const { points } = data.handles;
-
-    const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
-    const startCanvas = canvasCoordinates[0];
-    const endCanvas = canvasCoordinates[3];
-
-    let left = Math.min(startCanvas[0], endCanvas[0]);
-    let top = Math.min(startCanvas[1], endCanvas[1]);
-    let width = Math.abs(startCanvas[0] - endCanvas[0]);
-    let height = Math.abs(startCanvas[1] - endCanvas[1]);
-
-    left = utilities.clip(left, 0, imageData.width);
-    top = utilities.clip(top, 0, imageData.height);
-    width = Math.floor(Math.min(width, Math.abs(imageData.width - left)));
-    height = Math.floor(Math.min(height, Math.abs(imageData.height - top)));
-    // Get the pixel data in the rectangular region
+    const region = getRegionPixels(
+      annotation.data.handles.points.map(imageData.worldToImage),
+      imageData.columns,
+      imageData.rows
+    );
     const pixelLuminanceData = windowLevel.getLuminanceFromRegion(
       imageData,
-      Math.round(left),
-      Math.round(top),
-      width,
-      height
+      region.x,
+      region.y,
+      region.width,
+      region.height,
+      region.isInRegion
     );
+
+    // Beside the image there is nothing to set a window from.
+    if (!pixelLuminanceData.length) {
+      return;
+    }
 
     // Calculate the minimum and maximum pixel values
     const minMaxMean = windowLevel.calculateMinMaxMean(
@@ -370,24 +362,23 @@ class WindowLevelRegionTool extends AnnotationTool {
     const windowCenter = minMaxMean.mean;
 
     // Native ("next") viewports expose no get/setProperties; the VOI lives in the
-    // per-display-set presentation. Bridge both read (VOI LUT function) and write
+    // per-display-set appearance. Bridge both read (VOI LUT function) and write
     // (the computed VOI range) so the region tool applies the window level on
-    // native viewports too (legacy keeps using get/setProperties).
-    const presentationViewport =
-      utilities.viewportSupportsDisplaySetPresentation(viewport)
-        ? viewport
-        : undefined;
-    const sourceDataId = presentationViewport?.getSourceDataId();
+    // native viewports.
+    const appearanceViewport = utilities.viewportSupportsDisplaySetAppearance(
+      viewport
+    )
+      ? viewport
+      : undefined;
+    const sourceDisplaySetId = appearanceViewport?.getSourceDisplaySetId();
 
-    const voiLutFunction = presentationViewport
-      ? sourceDataId
-        ? (
-            presentationViewport.getDisplaySetPresentation(sourceDataId) as
-              | { voiLUTFunction?: unknown }
-              | undefined
-          )?.voiLUTFunction
-        : undefined
-      : viewport.getProperties().VOILUTFunction;
+    const voiLutFunction = sourceDisplaySetId
+      ? (
+          appearanceViewport.getEffectiveDisplaySetAppearance(
+            sourceDisplaySetId
+          ) as { voiLUTFunction?: unknown } | undefined
+        )?.voiLUTFunction
+      : undefined;
 
     const voiRange = utilities.windowLevel.toLowHighRange(
       windowWidth,
@@ -397,20 +388,18 @@ class WindowLevelRegionTool extends AnnotationTool {
       >[2]
     );
 
-    if (presentationViewport) {
-      if (sourceDataId) {
-        presentationViewport.setDisplaySetPresentation(sourceDataId, {
+    if (appearanceViewport) {
+      if (sourceDisplaySetId) {
+        appearanceViewport.setDisplaySetAppearance(sourceDisplaySetId, {
           voiRange,
         });
       } else {
-        // No resolvable source binding id (e.g. getSourceDataId() is undefined).
+        // No resolvable source binding id (e.g. getSourceDisplaySetId() is undefined).
         // The single-argument form targets the current binding, so the window
         // level is applied rather than silently dropped; it is a no-op only when
         // the viewport has no bound data at all.
-        presentationViewport.setDisplaySetPresentation({ voiRange });
+        appearanceViewport.setDisplaySetAppearance({ voiRange });
       }
-    } else {
-      viewport.setProperties({ voiRange });
     }
     viewport.render();
   };

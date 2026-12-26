@@ -15,6 +15,7 @@ import {
   extractPositionFromDataset,
   extractSpacingFromDataset,
   extractSliceThicknessFromDataset,
+  extractSpacingBetweenSlicesFromDataset,
 } from './extractPositioningFromDataset';
 import isNMReconstructable from '../../isNMReconstructable';
 import { instanceModuleNames } from '../../getInstanceModule';
@@ -173,9 +174,11 @@ export function metadataForDataset(
       imagePositionPatient: extractPositionFromDataset(dataSet),
       sliceThickness: extractSliceThicknessFromDataset(dataSet),
       pixelSpacing: extractSpacingFromDataset(dataSet),
-      numberOfFrames: dataSet.uint16('x00280008'),
+      // NumberOfFrames is IS (a decimal string), not a binary integer
+      numberOfFrames: dataSet.intString('x00280008'),
       isNMReconstructable:
-        isNMReconstructable(imageSubType) && modality.includes('NM'),
+        isNMReconstructable(imageSubType) &&
+        (modality?.includes('NM') ?? false),
     };
   }
 
@@ -190,7 +193,9 @@ export function metadataForDataset(
     let rowPixelSpacing = null;
 
     let usingDefaultValues = false;
-    if (pixelSpacing) {
+    // An empty or a zero value states no spacing.
+    const hasPixelSpacing = pixelSpacing?.[0] > 0 && pixelSpacing[1] > 0;
+    if (hasPixelSpacing) {
       rowPixelSpacing = pixelSpacing[0];
       columnPixelSpacing = pixelSpacing[1];
     } else {
@@ -231,16 +236,21 @@ export function metadataForDataset(
       columnCosines,
       imagePositionPatient,
       sliceThickness,
+      spacingBetweenSlices: extractSpacingBetweenSlicesFromDataset(dataSet),
       sliceLocation: dataSet.floatString('x00201041'),
       pixelSpacing,
       rowPixelSpacing,
       columnPixelSpacing,
+      hasPixelSpacing,
       usingDefaultValues,
     };
   }
 
   if (type === MetadataModules.CINE) {
+    // Same fields as the wadors provider's getCineModule, plus frameTime
     return {
+      cineRate: dataSet.intString('x00180040'),
+      numberOfFrames: dataSet.intString('x00280008'),
       frameTime: dataSet.floatString('x00181063'),
     };
   }
@@ -304,14 +314,12 @@ export function metadataForDataset(
   }
 
   if (type === MetadataModules.PET_ISOTOPE) {
-    const radiopharmaceuticalInfo = dataSet.elements.x00540016;
+    const firstRadiopharmaceuticalInfoDataSet =
+      dataSet.elements.x00540016?.items?.[0]?.dataSet;
 
-    if (radiopharmaceuticalInfo === undefined) {
+    if (!firstRadiopharmaceuticalInfoDataSet) {
       return;
     }
-
-    const firstRadiopharmaceuticalInfoDataSet =
-      radiopharmaceuticalInfo.items[0].dataSet;
 
     return {
       radiopharmaceuticalInfo: {
@@ -356,10 +364,8 @@ export function metadataForDataset(
 
   if (type === MetadataModules.PET_IMAGE) {
     return {
-      frameReferenceTime: dataSet.floatString(
-        dataSet.string('x00541300') || ''
-      ),
-      actualFrameDuration: dataSet.intString(dataSet.string('x00181242')),
+      frameReferenceTime: dataSet.floatString('x00541300'),
+      actualFrameDuration: dataSet.intString('x00181242'),
     };
   }
 

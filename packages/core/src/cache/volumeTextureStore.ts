@@ -97,6 +97,9 @@ class VolumeTextureStore {
   /** The display sets at the last check (see `noteClaimsChanged`). */
   private displaySets = new Set<string>();
   private claimsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The budget refused a set since the last word of room (see `noteRoom`). */
+  private refusedForBudget = false;
+  private roomTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** The number of bytes that every texture of every volume takes. */
   public get bytesUsed(): number {
@@ -139,6 +142,23 @@ class VolumeTextureStore {
     for (const stored of this.sets.values()) {
       if (stored.volumeId === volumeId) {
         found.push(stored.set as VolumeTextureSet<TextureType>);
+      }
+    }
+
+    return found;
+  }
+
+  /**
+   * Every texture of every set of every volume. A WebGL context that comes
+   * back after a loss holds none of their storage, and its owner reaches each
+   * texture through this list.
+   */
+  public textures<TextureType>(): TextureType[] {
+    const found: TextureType[] = [];
+
+    for (const stored of this.sets.values()) {
+      for (const slot of stored.set.members()) {
+        found.push(slot.texture as TextureType);
       }
     }
 
@@ -223,6 +243,50 @@ class VolumeTextureStore {
   }
 
   /**
+   * Whether the budget can hold a set: it exists, or it fits once the sets that
+   * no consumer holds are gone. This allocates and evicts nothing. After a no,
+   * `VOLUME_TEXTURE_LIMITS_CHANGED` says when there is room to ask again.
+   */
+  public canHold(volumeId: string, name: string, bytes: number): boolean {
+    if (this.budgetBytes <= 0 || this.sets.has(keyOf(volumeId, name))) {
+      return true;
+    }
+
+    let held = 0;
+
+    for (const { set } of this.sets.values()) {
+      held += set.references > 0 ? set.bytes : 0;
+    }
+
+    const fits = held + bytes <= this.budgetBytes;
+
+    this.refusedForBudget ||= !fits;
+
+    return fits;
+  }
+
+  /**
+   * Notes that a set lost its last holder or went. A layer that the budget
+   * refused can then get its texture, so the limits changed for it. The event
+   * comes after the current work, once for all that went, and only when the
+   * budget refused something before.
+   */
+  private noteRoom(): void {
+    if (!this.refusedForBudget) {
+      return;
+    }
+
+    this.roomTimer ??= setTimeout(() => {
+      this.roomTimer = undefined;
+
+      if (this.refusedForBudget) {
+        this.refusedForBudget = false;
+        triggerEvent(eventTarget, Events.VOLUME_TEXTURE_LIMITS_CHANGED);
+      }
+    });
+  }
+
+  /**
    * Provisions a named set. This is the expensive step, and it never runs on
    * the frame path: it counts the cost, evicts if it must, builds the textures
    * and builds the area index.
@@ -280,6 +344,7 @@ class VolumeTextureStore {
     const bytes = perTexture.reduce((total, cost) => total + cost, 0);
 
     if (!this.makeRoomFor(bytes)) {
+      this.refusedForBudget = true;
       log.warn(
         `the budget of ${this.budgetBytes} bytes cannot hold the set ${name} of the volume ${volumeId}, which costs ${bytes} bytes`
       );
@@ -354,6 +419,10 @@ class VolumeTextureStore {
     stored.set.references = Math.max(stored.set.references - 1, 0);
     this.noteClaimsChanged();
 
+    if (!stored.set.references) {
+      this.noteRoom();
+    }
+
     return true;
   }
 
@@ -370,6 +439,7 @@ class VolumeTextureStore {
 
     if (stored.set.references > 0) {
       this.noteClaimsChanged();
+      this.noteRoom();
     }
 
     if (stored.destroyTexture) {
@@ -385,6 +455,18 @@ class VolumeTextureStore {
   public evictVolume(volumeId: string): void {
     for (const stored of [...this.sets.values()]) {
       if (stored.volumeId === volumeId) {
+        this.evict(volumeId, stored.set.name);
+      }
+    }
+  }
+
+  /**
+   * Removes every set of one volume that no consumer holds, and keeps the sets
+   * that a render path or a legacy viewport still holds.
+   */
+  public evictUnheldSetsOfVolume(volumeId: string): void {
+    for (const stored of [...this.sets.values()]) {
+      if (stored.volumeId === volumeId && stored.set.references === 0) {
         this.evict(volumeId, stored.set.name);
       }
     }
@@ -501,6 +583,34 @@ eventTarget.addEventListener(Events.VOLUME_TEXTURE_LIMITS_CHANGED, () => {
     }
   });
 });
+
+/** Only the store changes the cost of a provisioned slot. A compact CT can
+ * switch back to Float32 on its first non-integer write. Keep existing claims
+ * and texture identities, and charge the new size for every level of detail. */
+export function refreshTextureCosts(
+  volumeId: string,
+  dataType: PixelDataTypedArrayString,
+  numberOfComponents: number
+) {
+  for (const set of volumeTextureStore.setsOfVolume(volumeId)) {
+    const slots: { grid: VoxelGrid; bytes: number }[] = set.members();
+    for (const slot of slots) {
+      slot.bytes = volumeTextureStore.costOf(
+        slot.grid,
+        dataType,
+        numberOfComponents
+      );
+    }
+  }
+  // Widening bypasses provision(). Release idle textures if the larger
+  // allocation no longer fits, keeping the resources of every live mapper.
+  if (
+    volumeTextureStore.budget &&
+    volumeTextureStore.bytesUsed > volumeTextureStore.budget
+  ) {
+    volumeTextureStore.evictUnheld();
+  }
+}
 
 export { VolumeTextureStore, volumeTextureStore };
 export default volumeTextureStore;

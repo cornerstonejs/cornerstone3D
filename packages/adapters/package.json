@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/adapters",
-  "version": "5.29.8",
+  "version": "6.0.0-beta.40",
   "description": "Adapters for Cornerstone3D to/from formats including DICOM SR and others",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
@@ -36,6 +36,8 @@
       "import": "./dist/esm/adapters/Cornerstone3D/*.js",
       "default": "./dist/esm/adapters/Cornerstone3D/*.js"
     },
+    "./cornerstone3D/withShape": null,
+    "./cornerstone3D/withValidValues": null,
     "./enums": {
       "types": "./dist/esm/adapters/enums/index.d.ts",
       "import": "./dist/esm/adapters/enums/index.js",
@@ -56,6 +58,8 @@
       "import": "./dist/esm/adapters/helpers/*.js",
       "default": "./dist/esm/adapters/helpers/*.js"
     },
+    "./helpers/getReferencedFrameNumber": null,
+    "./helpers/getValidatedNumericValue": null,
     "./version": {
       "types": "./dist/esm/version.d.ts",
       "import": "./dist/esm/version.js",
@@ -92,23 +96,23 @@
   },
   "homepage": "https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/adapters/README.md",
   "dependencies": {
-    "@babel/runtime-corejs2": "7.26.10",
+    "@babel/runtime": "7.26.10",
     "buffer": "6.0.3",
     "gl-matrix": "3.4.3",
     "ndarray": "1.0.19"
   },
   "devDependencies": {
-    "@cornerstonejs/core": "5.29.8",
-    "@cornerstonejs/metadata": "5.29.8",
-    "@cornerstonejs/tools": "5.29.8",
+    "@cornerstonejs/core": "6.0.0-beta.40",
+    "@cornerstonejs/metadata": "6.0.0-beta.40",
+    "@cornerstonejs/tools": "6.0.0-beta.40",
     "@dcmjs-org/core": "1.1.1",
     "@dcmjs-org/dcmjs": "1.1.1",
     "@dcmjs-org/legacy": "1.1.1"
   },
   "peerDependencies": {
-    "@cornerstonejs/core": "5.29.8",
-    "@cornerstonejs/metadata": "5.29.8",
-    "@cornerstonejs/tools": "5.29.8",
+    "@cornerstonejs/core": "6.0.0-beta.40",
+    "@cornerstonejs/metadata": "6.0.0-beta.40",
+    "@cornerstonejs/tools": "6.0.0-beta.40",
     "@dcmjs-org/core": "^1.1.0",
     "@dcmjs-org/dcmjs": "^1.1.0",
     "@dcmjs-org/legacy": "^1.1.0"

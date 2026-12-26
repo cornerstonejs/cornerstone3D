@@ -54,7 +54,9 @@ function generateLabelMaps2DFrom3D(labelmap3D): {
       segmentsOnLabelmap3D.add(segmentIndex);
     });
 
-    labelmaps2D[dimensions[2] - 1 - z] = labelmap2D;
+    // generateSegmentation pairs labelmaps2D[i] with images[i], and slice z
+    // of a volume is its image z
+    labelmaps2D[z] = labelmap2D;
   }
 
   // remove segment 0 from segmentsOnLabelmap3D

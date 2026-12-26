@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -37,10 +38,12 @@ const { MouseBindings } = csToolsEnums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const stackDisplaySetId = 'planarFreehandROITool:stack';
+const volumeDisplaySetId = 'planarFreehandROITool:volume';
 const renderingEngineId = 'myRenderingEngine';
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -104,16 +107,16 @@ createInfoSection(content, { title: 'Editing' })
   .closeNestedSection();
 
 createInfoSection(content, {
-  title:
-    'Setting an open annotation to join the endpoints and draw the longest line from the midpoint to the contour (for horseshoe shaped contours, e.g. in Cardiac workflows) (In the future this should likely be pulled out to its own tool)',
+  title: 'U-Shape Mode for open contours',
 })
-  .addInstruction('Draw an open contour as a horseshow shape.')
+  .addInstruction('Draw an open U-shaped contour and select it.')
   .addInstruction(
-    'With the open contour selected, click the "Render selected open contour with joined ends and midpoint line" button.'
+    'In U-Shape Mode, choose lineSegment to connect the endpoints with a dotted line.'
   )
   .addInstruction(
-    'The two open ends will be drawn with a dotted line, and the midpoint of the line to the tip of the horseshoe shall be calculated and displayed.'
-  );
+    'Choose farthestT to draw from the midpoint to the farthest point on the contour, or orthogonalT for a perpendicular line.'
+  )
+  .addInstruction('Choose none to hide the guide lines.');
 
 addUShapeModeDropdownToToolbar({
   toolGroupId,
@@ -259,11 +262,11 @@ async function run() {
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -271,7 +274,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -296,21 +299,34 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportIds[0])
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[0]
   );
-  const volumeViewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportIds[1])
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[1]
   );
 
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: smallStackImageIds,
+  });
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds: volumeImageIds,
+    volumeId,
+  });
+
   // Set the stack on the viewport
-  stackViewport.setStack(smallStackImageIds);
+  await acquisitionViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the volume to load
   volume.load();
 
   // Set the volume on the viewport
-  volumeViewport.setVolumes([{ volumeId }]);
+  await sagittalViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

@@ -1,12 +1,12 @@
 export {
   SOURCE_REPRESENTATION_NAME,
+  carryPlaces,
   ensureLabelmapState,
   getPrimaryLabelmapId,
   getSegmentOrder,
 } from './normalizeLabelmapSegmentationData';
 export type { LabelmapSegmentationWithState } from './normalizeLabelmapSegmentationData';
 export {
-  getConstructorNameForLabelmap,
   getLabelmap,
   getLabelmapDataById,
   getLabelmapForImageId,
@@ -23,11 +23,12 @@ export { hasMultipleLabelmapImagesPerReferencedImageId } from './labelmapImageId
 export {
   getReferencedImageIdToCurrentImageIdMap,
   syncLegacyLabelmapData,
-} from './labelmapLegacyAdapter';
+} from './labelmapPrimaryLayerFields';
 export {
   getLabelmapForSegment,
   getLabelToSegmentIndex,
   getLabelValueForSegment,
+  bindingForEdit,
   getSegmentBinding,
   getSegmentIndexForLabelValue,
   getSegmentsOnLabelmap,
@@ -36,24 +37,9 @@ export {
   setSegmentBinding,
 } from './labelmapSegmentBindings';
 export {
+  addSpareLabelmap,
   createPrivateLabelmap,
   moveSegmentToPrivateLabelmap,
 } from './privateLabelmap';
-export {
-  beginLabelmapEditTransaction,
-  collectCrossLayerEraseBindings,
-  eraseLabelmapEditTransactionOverwrites,
-  getLabelmapLayerImageId,
-  getLockedVoxelsOnOtherLayers,
-  getProtectedSegmentIndicesForLayer,
-  resolveLabelmapLayerEditTarget,
-} from './labelmapEditTransaction';
-export type {
-  BeginLabelmapEditTransactionOptions,
-  EraseLabelmapEditTransactionOptions,
-  LabelmapEditTransaction,
-  LabelmapLayerEditTarget,
-  LockedLabelmapVoxels,
-  ResolveLabelmapLayerEditTargetOptions,
-} from './labelmapEditTransaction';
+export { getLabelmapLayerImageId } from './matchingFrames';
 export { default as LabelmapImageReferenceResolver } from './labelmapImageReferenceResolver';

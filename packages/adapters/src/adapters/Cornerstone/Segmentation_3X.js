@@ -41,7 +41,7 @@ export default Segmentation;
  *
  * @param  {object[]} images    An array of the cornerstone image objects.
  * @param  {BrushData} brushData and object containing the brushData.
- * @returns {type}           description
+ * @returns {Object}         The SEG derivation.
  */
 function generateSegmentation(
   images,

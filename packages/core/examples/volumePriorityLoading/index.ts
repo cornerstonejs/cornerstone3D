@@ -1,18 +1,21 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
+  StreamingImageVolume,
   Enums,
   volumeLoader,
   imageLoadPoolManager,
-  CONSTANTS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 // This is for debugging purposes
 console.warn(
@@ -29,11 +32,13 @@ const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`; // VolumeId with loa
 // Define a unique id for the volume
 const ptVolumeName = 'PT_VOLUME_ID';
 const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
+const ctDisplaySetId = 'volumePriorityLoading:ct';
+const ptDisplaySetId = 'volumePriorityLoading:pt';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Custom Priority Loading Order',
-  'Here we demonstrate loading frames in a custom order rather loading volumes sequentially as happens by default'
+  'Loads a CT and a PET side by side, from the middle of the body outwards, instead of one volume after the other.'
 );
 
 const content = document.getElementById('content');
@@ -45,45 +50,32 @@ element.style.height = '512px';
 content.appendChild(element);
 // ============================= //
 
-function generateRequests(customOrderedRequests, ctRequests, ptRequests) {
-  const requests = [];
-  const requestType = 'prefetch';
-  const priority = 0;
+type LoadRequest = ReturnType<
+  StreamingImageVolume['getImageLoadRequests']
+>[number];
 
-  for (let i = 0; i < customOrderedRequests.length; i++) {
-    const { imageId } = customOrderedRequests[i];
-    const additionalDetails = { volumeId: '' };
+/** The requests from the middle of a volume outwards. */
+function fromTheMiddle(requests: LoadRequest[]) {
+  const middle = (requests.length - 1) / 2;
+  return requests
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.abs(a.imageIdIndex - middle) - Math.abs(b.imageIdIndex - middle)
+    );
+}
 
-    const ctRequest = ctRequests.filter((req) => req.imageId === imageId);
-
-    // if ct request
-    if (ctRequest.length) {
-      additionalDetails.volumeId = ctVolumeId;
-      const { callLoadImage, imageId, imageIdIndex, options } = ctRequest[0];
-      requests.push({
-        callLoadImage: callLoadImage.bind(this, imageId, imageIdIndex, options),
-        requestType,
-        additionalDetails,
-        priority,
-      });
-    }
-
-    const ptRequest = ptRequests.filter((req) => req.imageId === imageId);
-
-    // if pet request
-    if (ptRequest.length) {
-      additionalDetails.volumeId = ptVolumeId;
-      const { callLoadImage, imageId, imageIdIndex, options } = ptRequest[0];
-      requests.push({
-        callLoadImage: callLoadImage.bind(this, imageId, imageIdIndex, options),
-        requestType,
-        additionalDetails,
-        priority,
-      });
-    }
+/**
+ * Take one request of each volume in turn. You could also start with the slices
+ * that have a finding, for example.
+ */
+function interleave(...volumes: LoadRequest[][]) {
+  const longest = Math.max(...volumes.map((requests) => requests.length));
+  const order: LoadRequest[] = [];
+  for (let i = 0; i < longest; i++) {
+    for (const requests of volumes) if (requests[i]) order.push(requests[i]);
   }
-
-  return requests;
+  return order;
 }
 
 /**
@@ -117,10 +109,10 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create a stack viewport
-  const viewportId = 'CT_SAGITTAL_STACK';
+  const viewportId = 'CT_SAGITTAL';
   const viewportInput = {
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -131,9 +123,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a volume in memory
   const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
@@ -146,50 +136,47 @@ async function run() {
   });
 
   // Set the volume on the viewport
-  viewport.setVolumes([
-    { volumeId: ctVolumeId, callback: setCtTransferFunctionForVolumeActor },
-    {
-      volumeId: ptVolumeId,
-      callback: setPetColorMapTransferFunctionForVolumeActor,
-    },
-  ]);
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
+  });
 
-  const ctRequests = ctVolume.getImageLoadRequests();
-  const ptRequests = ptVolume.getImageLoadRequests();
-
-  // Alternate requests between volumes. This is a basic example, you could:
-  // - Take more care to load equal regions of space between fused volumes, where dimensions are different.
-  // - Load from the middle outwards instead of loading superior to inferior.
-  // - Load slices that you know are of clinical interest first (e.g. those that have been annotated/segmented previously)
-  const customOrderedRequests = [];
-
-  const maxFrames = Math.max(ctRequests.length, ptRequests.length);
-
-  for (let i = 0; i < maxFrames; i++) {
-    if (ctRequests[i]) {
-      customOrderedRequests.push(ctRequests[i]);
-    }
-    if (ptRequests[i]) {
-      customOrderedRequests.push(ptRequests[i]);
-    }
+  if (
+    !(ctVolume instanceof StreamingImageVolume) ||
+    !(ptVolume instanceof StreamingImageVolume)
+  ) {
+    throw new Error('Priority loading needs two streaming image volumes.');
   }
 
-  const requests = generateRequests(
-    customOrderedRequests,
-    ctRequests,
-    ptRequests
+  // Asking for the requests starts nothing. Queue them before a viewport mounts
+  // the volumes: the mount then joins this load. A mount that comes first starts
+  // a load in the default order.
+  const priority = 5;
+  const requests = interleave(
+    fromTheMiddle(ctVolume.getImageLoadRequests(priority)),
+    fromTheMiddle(ptVolume.getImageLoadRequests(priority))
   );
-
-  // adding requests to the imageLoadPoolManager
-  requests.forEach((request) => {
-    const { callLoadImage, requestType, additionalDetails, priority } = request;
+  for (const request of requests) {
+    const { callLoadImage, imageId, imageIdIndex, options } = request;
     imageLoadPoolManager.addRequest(
-      callLoadImage,
-      requestType,
-      additionalDetails,
-      priority
+      callLoadImage.bind(null, imageId, imageIdIndex, options),
+      request.requestType,
+      // The volume finds its queued requests by these details.
+      request.additionalDetails,
+      request.priority
     );
-  });
+  }
+
+  await viewport.setDisplaySets(
+    { displaySetId: ctDisplaySetId },
+    { displaySetId: ptDisplaySetId }
+  );
+  viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
 
   // Render the image
   viewport.render();

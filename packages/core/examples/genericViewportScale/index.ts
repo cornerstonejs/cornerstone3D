@@ -3,8 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
-  viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -23,21 +22,21 @@ console.warn(
 const { ViewportType, Events, OrientationAxis } = Enums;
 
 const renderingEngineId = 'genericViewportScaleRenderingEngine';
-const stackViewportId = 'CT_STACK_GENERIC_SCALE';
-const volumeViewportId = 'CT_VOLUME_GENERIC_SCALE';
-const stackDataId = 'generic-viewport-scale:stack';
-const volumeDataId = 'generic-viewport-scale:volume';
+const acquisitionViewportId = 'CT_ACQUISITION_GENERIC_SCALE';
+const sagittalViewportId = 'CT_SAGITTAL_GENERIC_SCALE';
+const stackDisplaySetId = 'generic-viewport-scale:stack';
+const volumeDisplaySetId = 'generic-viewport-scale:volume';
 const volumeId = 'cornerstoneStreamingImageVolume:GENERIC_VIEWPORT_SCALE_CT';
 const viewportWidthPx = 640;
 const viewportHeightPx = 400;
 const scaleXSliderId = 'generic-viewport-scale-x';
 const scaleYSliderId = 'generic-viewport-scale-y';
-const stackViewportBackground: Types.Point3 = [0.05, 0.18, 0.2];
-const volumeViewportBackground: Types.Point3 = [0.22, 0.1, 0.16];
-const stackViewportBackgroundCss = 'rgb(13, 46, 51)';
-const volumeViewportBackgroundCss = 'rgb(56, 26, 41)';
+const acquisitionViewportBackground: Types.Point3 = [0.05, 0.18, 0.2];
+const sagittalViewportBackground: Types.Point3 = [0.22, 0.1, 0.16];
+const acquisitionViewportBackgroundCss = 'rgb(13, 46, 51)';
+const sagittalViewportBackgroundCss = 'rgb(56, 26, 41)';
 
-type ScaleTarget = 'both' | 'stack' | 'volume';
+type ScaleTarget = 'both' | 'acquisition' | 'sagittal';
 type ScaleValue = number | Types.Point2;
 
 let activeTarget: ScaleTarget = 'both';
@@ -45,27 +44,9 @@ let scaleX = 1;
 let scaleY = 1;
 const viewportInfo = new Map<string, HTMLDivElement>();
 
-/**
- * Applies portable presentation edits through projection, then mutates the
- * Planar view state explicitly.
- */
-function applyPlanarProjectionPresentation(
-  viewport: PlanarViewport,
-  presentation: Types.ViewPresentation
-): void {
-  const nextViewState = viewportProjection.withPresentation<
-    Parameters<PlanarViewport['setViewState']>[0],
-    Types.ViewPresentation
-  >(viewport, presentation);
-
-  if (nextViewState) {
-    viewport.setViewState(nextViewState);
-  }
-}
-
 setTitleAndDescription(
-  'Generic Viewport Scale',
-  'Shows scalar and two-axis scale on Planar GenericViewport stack and volume-slice viewports.'
+  'Viewport scale',
+  'Compare uniform and two-axis scaling on acquired and reconstructed images.'
 );
 
 const content = document.getElementById('content');
@@ -77,15 +58,15 @@ viewportRow.style.gap = '12px';
 viewportRow.style.marginTop = '12px';
 content.appendChild(viewportRow);
 
-const stackElement = createViewportPanel(
-  'Stack Planar Next',
-  stackViewportId,
-  stackViewportBackgroundCss
+const acquisitionElement = createViewportPanel(
+  'Acquisition',
+  acquisitionViewportId,
+  acquisitionViewportBackgroundCss
 );
-const volumeElement = createViewportPanel(
-  'Volume Slice Planar Next',
-  volumeViewportId,
-  volumeViewportBackgroundCss
+const sagittalElement = createViewportPanel(
+  'Sagittal reformat',
+  sagittalViewportId,
+  sagittalViewportBackgroundCss
 );
 
 function createViewportPanel(
@@ -128,15 +109,15 @@ function getViewport(viewportId: string): PlanarViewport {
 }
 
 function getTargetViewports(): PlanarViewport[] {
-  if (activeTarget === 'stack') {
-    return [getViewport(stackViewportId)];
+  if (activeTarget === 'acquisition') {
+    return [getViewport(acquisitionViewportId)];
   }
 
-  if (activeTarget === 'volume') {
-    return [getViewport(volumeViewportId)];
+  if (activeTarget === 'sagittal') {
+    return [getViewport(sagittalViewportId)];
   }
 
-  return [getViewport(stackViewportId), getViewport(volumeViewportId)];
+  return [getViewport(acquisitionViewportId), getViewport(sagittalViewportId)];
 }
 
 function getViewportCanvasCenter(viewport: PlanarViewport): Types.Point2 {
@@ -208,7 +189,7 @@ function applyDisplayAreaScaleMode(
   setScaleState([1, 1]);
 
   for (const viewport of getTargetViewports()) {
-    applyPlanarProjectionPresentation(viewport, {
+    viewport.setViewFraming({
       displayArea: {
         imageArea: [1, 1],
         imageCanvasPoint: {
@@ -217,7 +198,6 @@ function applyDisplayAreaScaleMode(
         },
         scaleMode,
       },
-      scale: [1, 1],
     });
     viewport.render();
   }
@@ -238,7 +218,7 @@ function resetTargetViewports(): void {
 }
 
 function updateInfo(): void {
-  for (const viewportId of [stackViewportId, volumeViewportId]) {
+  for (const viewportId of [acquisitionViewportId, sagittalViewportId]) {
     const viewport = getViewport(viewportId);
     const scale = viewport.getScale();
     const zoom = viewport.getZoom();
@@ -261,7 +241,7 @@ function updateInfo(): void {
 addDropdownToToolbar({
   labelText: 'Target',
   options: {
-    values: ['both', 'stack', 'volume'],
+    values: ['both', 'acquisition', 'sagittal'],
     defaultValue: 'both',
   },
   onSelectedValueChange: (value) => {
@@ -382,7 +362,7 @@ addSliderToToolbar({
 setScaleState([scaleX, scaleY]);
 
 function addCameraListeners(): void {
-  for (const element of [stackElement, volumeElement]) {
+  for (const element of [acquisitionElement, sagittalElement]) {
     element.addEventListener(Events.CAMERA_MODIFIED, updateInfo);
   }
 }
@@ -402,61 +382,58 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   renderingEngine.enableElement({
-    viewportId: stackViewportId,
-    type: ViewportType.PLANAR_NEXT,
-    element: stackElement,
+    viewportId: acquisitionViewportId,
+    type: ViewportType.PLANAR,
+    element: acquisitionElement,
     defaultOptions: {
-      background: stackViewportBackground,
+      background: acquisitionViewportBackground,
     },
   });
   renderingEngine.enableElement({
-    viewportId: volumeViewportId,
-    type: ViewportType.PLANAR_NEXT,
-    element: volumeElement,
+    viewportId: sagittalViewportId,
+    type: ViewportType.PLANAR,
+    element: sagittalElement,
     defaultOptions: {
-      background: volumeViewportBackground,
+      background: sagittalViewportBackground,
       orientation: OrientationAxis.SAGITTAL,
     },
   });
 
-  const stackViewport = getViewport(stackViewportId);
-  const volumeViewport = getViewport(volumeViewportId);
+  const acquisitionViewport = getViewport(acquisitionViewportId);
+  const sagittalViewport = getViewport(sagittalViewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDataId, {
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDataId, {
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
     volumeId,
   });
 
   await Promise.all([
-    stackViewport.setDisplaySets({
-      displaySetId: stackDataId,
-      options: {},
+    acquisitionViewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: middleImageIndex },
     }),
-    volumeViewport.setDisplaySets({
-      displaySetId: volumeDataId,
+    sagittalViewport.setDisplaySets({
+      displaySetId: volumeDisplaySetId,
       options: {
         orientation: OrientationAxis.SAGITTAL,
+        initialImageIdIndex: middleImageIndex,
       },
     }),
   ]);
 
-  stackViewport.setDisplaySetPresentation(stackDataId, {
+  acquisitionViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
-  volumeViewport.setDisplaySetPresentation(volumeDataId, {
+  sagittalViewport.setDisplaySetAppearance(volumeDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
   addCameraListeners();
-  stackViewport.render();
-  volumeViewport.render();
+  acquisitionViewport.render();
+  sagittalViewport.render();
   updateInfo();
 }
 

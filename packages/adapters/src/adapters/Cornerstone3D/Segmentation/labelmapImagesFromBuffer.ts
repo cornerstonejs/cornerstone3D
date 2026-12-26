@@ -1,9 +1,15 @@
-import { eventTarget, imageLoader, triggerEvent } from '@cornerstonejs/core';
+import {
+  cache,
+  eventTarget,
+  imageLoader,
+  triggerEvent,
+} from '@cornerstonejs/core';
 import { utilities as cstUtils } from '@cornerstonejs/tools';
 import { normalizers } from '@dcmjs-org/dcmjs';
 import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
+import { vec3 } from 'gl-matrix';
 import checkOrientation from '../../helpers/checkOrientation';
 import { toArray } from '../../helpers/toArray';
 import {
@@ -26,6 +32,11 @@ import {
   normalizeSharedFunctionalGroupsSequence,
 } from './perFrameFunctionalGroups';
 import { Events } from '../../enums';
+import {
+  getFramePosition,
+  getSourceFrame,
+  toFiniteVector,
+} from './sourceFrame';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
@@ -648,6 +659,20 @@ const updateSegmentsPixelIndices = ({
 };
 
 /**
+ * Removes the mask images that an import made but does not return. The cache
+ * never evicts a derived image on its own. An image that a volume or a
+ * segmentation uses by now stays.
+ */
+function discardMaskImages(imageIds: string[]) {
+  cache.releaseImages(imageIds);
+  for (const imageId of imageIds) {
+    if (cache.isImageEvictable(imageId)) {
+      cache.removeImageLoadObject(imageId);
+    }
+  }
+}
+
+/**
  * Creates labelmap images from a SEG instance using per-frame imageIds and a decode callback.
  * This is the primary entry point for OHIF and other hosts that load pixels via imageLoader.
  *
@@ -828,73 +853,269 @@ async function createLabelmapsFromSegImageIds(
   const imageIdMaps = { indices: {}, metadata: {} };
   const labelMapImages = [];
 
-  for (let i = 0; i < referencedImageIds.length; i++) {
-    const referenceImageId = referencedImageIds[i];
-    imageIdMaps.indices[referenceImageId] = i;
-    imageIdMaps.metadata[referenceImageId] = metadataProvider.get(
-      'instance',
-      referenceImageId
-    );
-    const labelMapImage =
-      imageLoader.createAndCacheDerivedLabelmapImage(referenceImageId);
-    labelMapImages.push(labelMapImage);
-  }
-
   // This is the centroid calculation for each segment Index, the data structure
   // is a Map with key = segmentIndex and value = {imageIdIndex: centroid, ...}
   // later on we will use this data structure to calculate the centroid of the
   // segment in the labelmapBuffer
   const segmentsPixelIndices = new Map();
 
-  const { hasOverlappingSegments, arrayOfLabelMapImages } =
-    await insertFunction({
-      segmentsOnFrame,
-      labelMapImages,
-      pixelDataChunks: finalPixelDataChunks,
-      multiframe,
-      referencedImageIds,
-      validOrientations,
-      metadataProvider,
-      tolerance,
-      segmentsPixelIndices,
-      sopUIDImageIdIndexMap,
-      imageIdMaps,
-      TypedArrayConstructor,
-      parserType,
-      decodedFrameCount,
+  const createdImageIds: string[] = [];
+  const createMaskImage = (referencedImageId: string) => {
+    const image =
+      imageLoader.createAndCacheDerivedLabelmapImage(referencedImageId);
+    createdImageIds.push(image.imageId);
+    return image;
+  };
+
+  try {
+    for (let i = 0; i < referencedImageIds.length; i++) {
+      const referenceImageId = referencedImageIds[i];
+      imageIdMaps.indices[referenceImageId] = i;
+      imageIdMaps.metadata[referenceImageId] = metadataProvider.get(
+        'instance',
+        referenceImageId
+      );
+      labelMapImages.push(createMaskImage(referenceImageId));
+    }
+
+    const { hasOverlappingSegments, arrayOfLabelMapImages } =
+      await insertFunction({
+        segmentsOnFrame,
+        labelMapImages,
+        pixelDataChunks: finalPixelDataChunks,
+        multiframe,
+        referencedImageIds,
+        validOrientations,
+        metadataProvider,
+        tolerance,
+        segmentsPixelIndices,
+        sopUIDImageIdIndexMap,
+        imageIdMaps,
+        TypedArrayConstructor,
+        parserType,
+        decodedFrameCount,
+        createMaskImage,
+      });
+
+    // calculate the centroid of each segment
+    const centroidXYZ = new Map();
+
+    segmentsPixelIndices.forEach((imageIdIndexBufferIndex, segmentIndex) => {
+      const centroids = calculateCentroid(
+        imageIdIndexBufferIndex,
+        multiframe,
+        metadataProvider,
+        referencedImageIds
+      );
+
+      // Placement can clip every voxel of a segment. Such a segment has no
+      // centroid.
+      if (centroids.count > 0) {
+        centroidXYZ.set(segmentIndex, centroids);
+      }
     });
 
-  // calculate the centroid of each segment
-  const centroidXYZ = new Map();
-
-  segmentsPixelIndices.forEach((imageIdIndexBufferIndex, segmentIndex) => {
-    const centroids = calculateCentroid(
-      imageIdIndexBufferIndex,
-      multiframe,
-      metadataProvider,
-      referencedImageIds
+    // Overlapping segments get images of their own. The first set, which showed
+    // the overlap, is not part of the result.
+    const returned = new Set(
+      arrayOfLabelMapImages.flat().map((image) => image.imageId)
     );
+    discardMaskImages(createdImageIds.filter((id) => !returned.has(id)));
 
-    centroidXYZ.set(segmentIndex, centroids);
-  });
-
-  return {
-    labelMapImages: arrayOfLabelMapImages,
-    segMetadata,
-    segmentsOnFrame,
-    centroids: centroidXYZ,
-    overlappingSegments: hasOverlappingSegments,
-  };
+    return {
+      labelMapImages: arrayOfLabelMapImages,
+      segMetadata,
+      segmentsOnFrame,
+      centroids: centroidXYZ,
+      overlappingSegments: hasOverlappingSegments,
+    };
+  } catch (error) {
+    discardMaskImages(createdImageIds);
+    throw error;
+  }
 }
 
-const throttledTriggerLoadProgressEvent = cstUtils.throttle(
-  (percentComplete) => {
-    triggerEvent(eventTarget, Events.SEGMENTATION_LOAD_PROGRESS, {
-      percentComplete,
-    });
-  },
-  200
-);
+// Residuals up to this many source pixels are numeric noise from decimal
+// strings. Larger ones are rounded to the nearest pixel with a warning.
+const ORIGIN_OFFSET_TOLERANCE_PX = 1e-2;
+// Largest spacing mismatch, accumulated across the frame, in source pixels.
+const PIXEL_SPACING_DRIFT_TOLERANCE_PX = 0.1;
+
+function getFramePixelSpacing(multiframe, PerFrameFunctionalGroups) {
+  const pixelMeasures =
+    toArray(PerFrameFunctionalGroups?.PixelMeasuresSequence)[0] ||
+    toArray(
+      multiframe.SharedFunctionalGroupsSequence?.PixelMeasuresSequence
+    )[0];
+  const spacing = toFiniteVector(pixelMeasures?.PixelSpacing, 2);
+  return spacing?.every((value) => value > 0) ? spacing : undefined;
+}
+
+/**
+ * Places an orientation-aligned SEG frame on the pixel grid of its source
+ * image. A SEG frame can share the Frame of Reference of its source and still
+ * start at a different Image Position (Patient); copying it at the same index
+ * would move every label by that offset.
+ *
+ * The frame must have the source Rows, Columns and sampling. Its offset is
+ * rounded to the nearest source pixel, and labels that fall outside the
+ * source image are dropped, both with a warning. A different Pixel Spacing
+ * throws. Frames without geometry, or with a missing or different Frame of
+ * Reference, are returned as they are.
+ */
+function placeAlignedFrameOnSourceGrid({
+  alignedPixelData,
+  multiframe,
+  PerFrameFunctionalGroups,
+  segImageOrientationPatient,
+  sourceImageId,
+  sourceImageMetadata,
+  metadataProvider,
+  frameIndex,
+}) {
+  const segFrameOfReference = multiframe.FrameOfReferenceUID;
+  const sourceFrameOfReference =
+    sourceImageMetadata?.FrameOfReferenceUID ??
+    metadataProvider.get('imagePlaneModule', sourceImageId)
+      ?.frameOfReferenceUID;
+  if (!segFrameOfReference || segFrameOfReference !== sourceFrameOfReference) {
+    return alignedPixelData;
+  }
+
+  // Use the instance the import already holds for the instance values.
+  const sourceFrame = getSourceFrame(
+    { imageId: sourceImageId },
+    {
+      get: (type, imageId) =>
+        type === 'ImageData'
+          ? sourceImageMetadata
+          : metadataProvider.get(type, imageId),
+    },
+    true
+  );
+  const segOrientation = toFiniteVector(segImageOrientationPatient, 6);
+  if (
+    !sourceFrame.orientation ||
+    !segOrientation ||
+    !sourceFrame.pixelSpacing?.every((value) => value > 0)
+  ) {
+    return alignedPixelData;
+  }
+
+  // Without both positions there is nothing to place, whatever the spacing.
+  const segPosition = getFramePosition(multiframe, PerFrameFunctionalGroups);
+  const sourcePosition = sourceFrame.position;
+  if (!segPosition || !sourcePosition) {
+    return alignedPixelData;
+  }
+
+  const sourceRowCosines = sourceFrame.orientation.slice(0, 3) as vec3;
+  const sourceColumnCosines = sourceFrame.orientation.slice(3, 6) as vec3;
+  const [sourceRowSpacing, sourceColumnSpacing] = sourceFrame.pixelSpacing;
+  const segRowCosines = segOrientation.slice(0, 3) as vec3;
+  const segColumnCosines = segOrientation.slice(3, 6) as vec3;
+  const { Rows, Columns } = multiframe;
+
+  // Each SEG axis is parallel to a source axis and must have its spacing.
+  const sourceSpacingAlong = (cosines) =>
+    Math.abs(vec3.dot(cosines, sourceRowCosines)) > 0.5
+      ? sourceColumnSpacing
+      : sourceRowSpacing;
+  const segColumnStep = sourceSpacingAlong(segRowCosines);
+  const segRowStep = sourceSpacingAlong(segColumnCosines);
+  const segSpacing = getFramePixelSpacing(multiframe, PerFrameFunctionalGroups);
+  if (
+    segSpacing &&
+    (Math.abs(segSpacing[0] - segRowStep) * (Rows - 1) >
+      PIXEL_SPACING_DRIFT_TOLERANCE_PX * segRowStep ||
+      Math.abs(segSpacing[1] - segColumnStep) * (Columns - 1) >
+        PIXEL_SPACING_DRIFT_TOLERANCE_PX * segColumnStep)
+  ) {
+    throw new Error(
+      `SEG frame ${frameIndex + 1} has a Pixel Spacing of ` +
+        `${segSpacing.join('\\')}, but its source image has ` +
+        `${segRowStep}\\${segColumnStep}. A different sampling is not yet ` +
+        'supported. Aborting segmentation loading.'
+    );
+  }
+
+  // The aligned frame starts at the SEG pixel that alignment maps to its
+  // (0, 0): along each SEG axis, the first pixel when the axis runs with the
+  // source axis it is parallel to, else the last. Its position uses the SEG's
+  // own Pixel Spacing, or the source spacing when the SEG states none.
+  const runsBackward = (cosines) =>
+    Math.abs(vec3.dot(cosines, sourceRowCosines)) > 0.5
+      ? vec3.dot(cosines, sourceRowCosines) < 0
+      : vec3.dot(cosines, sourceColumnCosines) < 0;
+  const firstRow = runsBackward(segColumnCosines) ? Rows - 1 : 0;
+  const firstColumn = runsBackward(segRowCosines) ? Columns - 1 : 0;
+  const segRowPitch = segSpacing?.[0] ?? segRowStep;
+  const segColumnPitch = segSpacing?.[1] ?? segColumnStep;
+  const delta = vec3.create();
+  for (let axis = 0; axis < 3; axis++) {
+    delta[axis] =
+      segPosition[axis] +
+      firstColumn * segColumnPitch * segRowCosines[axis] +
+      firstRow * segRowPitch * segColumnCosines[axis] -
+      sourcePosition[axis];
+  }
+  const rowOffset = vec3.dot(delta, sourceColumnCosines) / sourceRowSpacing;
+  const columnOffset = vec3.dot(delta, sourceRowCosines) / sourceColumnSpacing;
+
+  const rowShift = Math.round(rowOffset);
+  const columnShift = Math.round(columnOffset);
+  if (
+    Math.abs(rowOffset - rowShift) > ORIGIN_OFFSET_TOLERANCE_PX ||
+    Math.abs(columnOffset - columnShift) > ORIGIN_OFFSET_TOLERANCE_PX
+  ) {
+    cs3dLogger.warn(
+      `SEG frame ${frameIndex + 1} is offset from its source image by ` +
+        `${rowOffset.toFixed(3)} rows and ${columnOffset.toFixed(3)} ` +
+        `columns; placing it at ${rowShift}, ${columnShift}.`
+    );
+  }
+
+  if (rowShift === 0 && columnShift === 0) {
+    return alignedPixelData;
+  }
+
+  const [alignedRows, alignedColumns] = alignedPixelData.shape;
+  const sourceRows = Number(sourceImageMetadata.Rows);
+  const sourceColumns = Number(sourceImageMetadata.Columns);
+  const alignedData = alignedPixelData.data;
+  const placedData = new alignedData.constructor(sourceRows * sourceColumns);
+  let droppedCount = 0;
+
+  for (let a = 0; a < alignedRows; a++) {
+    const row = a + rowShift;
+    for (let b = 0; b < alignedColumns; b++) {
+      const value = alignedData[a * alignedColumns + b];
+      if (!value) {
+        continue;
+      }
+      const column = b + columnShift;
+      if (
+        row < 0 ||
+        row >= sourceRows ||
+        column < 0 ||
+        column >= sourceColumns
+      ) {
+        droppedCount++;
+        continue;
+      }
+      placedData[row * sourceColumns + column] = value;
+    }
+  }
+
+  if (droppedCount) {
+    cs3dLogger.warn(
+      `SEG frame ${frameIndex + 1}: ${droppedCount} segmented pixels fall ` +
+        'outside its source image and were not loaded.'
+    );
+  }
+
+  return ndarray(placedData, [sourceRows, sourceColumns]);
+}
 
 export function insertPixelDataPlanar({
   segmentsOnFrame,
@@ -910,6 +1131,7 @@ export function insertPixelDataPlanar({
   imageIdMaps,
   parserType,
   decodedFrameCount,
+  createMaskImage,
 }) {
   const {
     SharedFunctionalGroupsSequence,
@@ -935,13 +1157,36 @@ export function insertPixelDataPlanar({
       ? Math.min(groupsLenFromMetadata, decodedFrameCount)
       : groupsLenFromMetadata;
 
+  // Only ten chunks can report progress. A global throttle can conflate
+  // two concurrent reads or deliver a previously completed read's event.
+  const reportProgress = (completed: number) => {
+    triggerEvent(eventTarget, Events.SEGMENTATION_LOAD_PROGRESS, {
+      SOPInstanceUID: multiframe.SOPInstanceUID,
+      percentComplete: groupsLen
+        ? Math.round(100 * Math.min(completed / groupsLen, 1))
+        : 100,
+    });
+  };
   let overlapping = false;
   // Below, we chunk the processing of the frames to avoid blocking the main thread
   // if the segmentation is large. We also use a promise to allow the caller to
   // wait for the processing to finish.
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const percentImagesPerChunk = 0.1;
     const imagesPerChunk = Math.ceil(groupsLen * percentImagesPerChunk);
+    const processLater = (
+      process: (firstIndex: number) => void,
+      firstIndex: number
+    ) => {
+      setTimeout(() => {
+        // Nobody else sees an error that is thrown in a timer.
+        try {
+          process(firstIndex);
+        } catch (error) {
+          reject(error);
+        }
+      }, 0);
+    };
     const processChunk = (firstIndex) => {
       for (
         let i = firstIndex;
@@ -1058,10 +1303,24 @@ export function insertPixelDataPlanar({
           ? imageVoxelManager.getWritableScalarData()
           : labelmapImage.getPixelData();
 
-        const data = alignedPixelDataI.data;
+        const data = placeAlignedFrameOnSourceGrid({
+          alignedPixelData: alignedPixelDataI,
+          multiframe,
+          PerFrameFunctionalGroups,
+          // Only an orientation the SEG states; the fallback above serves the
+          // alignment, and a SEG with no orientation is not placed.
+          segImageOrientationPatient:
+            sharedImageOrientationPatient ||
+            PerFrameFunctionalGroups?.PlaneOrientationSequence
+              ?.ImageOrientationPatient,
+          sourceImageId: stackImageId,
+          sourceImageMetadata,
+          metadataProvider,
+          frameIndex: i,
+        }).data;
 
         const indexCache = [];
-        for (let k = 0, len = alignedPixelDataI.data.length; k < len; ++k) {
+        for (let k = 0, len = data.length; k < len; ++k) {
           if (data[k]) {
             for (let x = k; x < len; ++x) {
               if (data[x]) {
@@ -1085,6 +1344,7 @@ export function insertPixelDataPlanar({
                       segmentsPixelIndices,
                       sopUIDImageIdIndexMap,
                       imageIdMaps,
+                      createMaskImage,
                     })
                   );
                 }
@@ -1114,11 +1374,9 @@ export function insertPixelDataPlanar({
         segmentsPixelIndices.set(segmentIndex, segmentIndexObject);
       }
 
-      const percentComplete = Math.round((firstIndex / groupsLen) * 100);
-      throttledTriggerLoadProgressEvent(percentComplete);
-
-      if (firstIndex < groupsLen) {
-        setTimeout(() => processChunk(firstIndex + imagesPerChunk), 0);
+      reportProgress(firstIndex + imagesPerChunk);
+      if (firstIndex + imagesPerChunk < groupsLen) {
+        processLater(processChunk, firstIndex + imagesPerChunk);
       } else {
         // resolve the Promise when all images have been processed
         resolve({
@@ -1218,7 +1476,21 @@ export function insertPixelDataPlanar({
         const labelmap2DView = imageVoxelManager
           ? undefined
           : labelmapImage.getPixelData(); // TypedArray
-        const data = alignedPixelDataI.data;
+        const data = placeAlignedFrameOnSourceGrid({
+          alignedPixelData: alignedPixelDataI,
+          multiframe,
+          PerFrameFunctionalGroups,
+          // Only an orientation the SEG states; the fallback above serves the
+          // alignment, and a SEG with no orientation is not placed.
+          segImageOrientationPatient:
+            sharedPlaneOrientation ||
+            PerFrameFunctionalGroups?.PlaneOrientationSequence
+              ?.ImageOrientationPatient,
+          sourceImageId: stackImageId,
+          sourceImageMetadata,
+          metadataProvider,
+          frameIndex: i,
+        }).data;
         let segmentsOnFrameArr = segmentsOnFrame[imageIdIndex];
         if (!segmentsOnFrameArr) {
           segmentsOnFrameArr = [];
@@ -1249,10 +1521,9 @@ export function insertPixelDataPlanar({
           }
         }
       }
-      const percentComplete = Math.round((firstIndex / groupsLen) * 100);
-      throttledTriggerLoadProgressEvent(percentComplete);
-      if (firstIndex < groupsLen) {
-        setTimeout(() => processLabelmapChunk(firstIndex + imagesPerChunk), 0);
+      reportProgress(firstIndex + imagesPerChunk);
+      if (firstIndex + imagesPerChunk < groupsLen) {
+        processLater(processLabelmapChunk, firstIndex + imagesPerChunk);
       } else {
         resolve({
           hasOverlappingSegments: false,
@@ -1328,11 +1599,13 @@ const checkImageDimensions = ({ metadataProvider, imageId, Rows, Columns }) => {
         'Aborting segmentation loading. '
     );
   }
+  return sourceImageMetadata;
 };
 
 const getArrayOfLabelMapImagesWithSegmentData = ({
   arrayOfSegmentData,
   referencedImageIds,
+  createMaskImage,
 }) => {
   let largestArray = [];
   let largestArrayIndex;
@@ -1358,8 +1631,7 @@ const getArrayOfLabelMapImagesWithSegmentData = ({
         //     return;
         // }
 
-        const labelMapImage =
-          imageLoader.createAndCacheDerivedLabelmapImage(referencedImageId);
+        const labelMapImage = createMaskImage(referencedImageId);
 
         if (!hasEmptySegmentData) {
           const segmentData = arr[i];
@@ -1408,6 +1680,7 @@ export function insertOverlappingPixelDataPlanar({
   segmentsPixelIndices,
   sopUIDImageIdIndexMap,
   imageIdMaps,
+  createMaskImage,
 }) {
   const {
     SharedFunctionalGroupsSequence,
@@ -1422,18 +1695,37 @@ export function insertOverlappingPixelDataPlanar({
           .ImageOrientationPatient
       : undefined;
   const sliceLength = Columns * Rows;
-  // The same rules as the non-overlapping path, one time for each SEG frame.
+  // The same rules as the non-overlapping path, one time for each SEG frame:
+  // the reference is resolved to the stack imageId, which getSegmentData
+  // compares with the labelmap images, and a frame whose source image has no
+  // instance metadata is skipped.
   const frameSourceImageIds = PerFrameFunctionalGroupsSequence.map(
-    (_group, frameIndex) =>
-      findReferenceSourceImageId(
+    (_group, frameIndex) => {
+      const imageId = findReferenceSourceImageId(
         multiframe,
         frameIndex,
         referencedImageIds,
         metadataProvider,
         tolerance,
         sopUIDImageIdIndexMap
-      )
+      );
+      const stackImageId = imageId
+        ? ensureImageIdMapsEntry(
+            imageId,
+            referencedImageIds,
+            imageIdMaps,
+            metadataProvider
+          )
+        : undefined;
+      return stackImageId && imageIdMaps.metadata[stackImageId]
+        ? stackImageId
+        : undefined;
+    }
   );
+
+  // This path reads every frame again, so drop what the planar path recorded
+  // before it found the overlap; otherwise those segments are listed twice.
+  segmentsOnFrame.length = 0;
 
   const arrayOfSegmentData = getArrayOfSegmentData({
     sliceLength,
@@ -1457,6 +1749,7 @@ export function insertOverlappingPixelDataPlanar({
     getArrayOfLabelMapImagesWithSegmentData({
       arrayOfSegmentData,
       referencedImageIds,
+      createMaskImage,
     });
 
   return {
@@ -1483,12 +1776,15 @@ const getArrayOfSegmentData = ({
   segmentsPixelIndices,
 }) => {
   const arrayOfSegmentData = [];
-  const numberOfSegments = toArray(multiframe.SegmentSequence).length;
-  for (
-    let currentSegmentIndex = 1;
-    currentSegmentIndex <= numberOfSegments;
-    ++currentSegmentIndex
-  ) {
+  // The labelmap value is the SegmentNumber, which need not run 1..N.
+  const segmentNumbers = [
+    ...new Set(
+      toArray(multiframe.SegmentSequence)
+        .map((segment, index) => Number(segment?.SegmentNumber ?? index + 1))
+        .filter(Number.isFinite)
+    ),
+  ].sort((a, b) => a - b);
+  for (const currentSegmentIndex of segmentNumbers) {
     const segmentData = getSegmentData({
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
@@ -1571,15 +1867,29 @@ const getSegmentData = ({
       tolerance,
     });
 
-    checkImageDimensions({
+    const sourceImageMetadata = checkImageDimensions({
       metadataProvider,
       Rows: alignedPixelDataI.shape[0],
       Columns: alignedPixelDataI.shape[1],
       imageId: referencedImageId,
     });
 
+    const placedPixelDataI = placeAlignedFrameOnSourceGrid({
+      alignedPixelData: alignedPixelDataI,
+      multiframe,
+      PerFrameFunctionalGroups,
+      segImageOrientationPatient:
+        sharedImageOrientationPatient ||
+        PerFrameFunctionalGroups?.PlaneOrientationSequence
+          ?.ImageOrientationPatient,
+      sourceImageId: referencedImageId,
+      sourceImageMetadata,
+      metadataProvider,
+      frameIndex: PerFrameFunctionalGroupsIndex,
+    });
+
     const indexCache = [];
-    const segmentationDataForImageId = alignedPixelDataI.data.map(
+    const segmentationDataForImageId = placedPixelDataI.data.map(
       (pixel, pixelIndex) => {
         const pixelValue = pixel ? segmentIndex : 0;
         if (pixelValue) {
@@ -1597,11 +1907,15 @@ const getSegmentData = ({
 
     const imageIdIndex = imageIdMaps.indices[referencedImageId];
 
-    updateSegmentsOnFrame({
-      imageIdIndex,
-      segmentIndex,
-      segmentsOnFrame,
-    });
+    // A frame whose pixels were all clipped by placement adds nothing to
+    // this slice.
+    if (hasWrittenSegmentationData) {
+      updateSegmentsOnFrame({
+        imageIdIndex,
+        segmentIndex,
+        segmentsOnFrame,
+      });
+    }
     updateSegmentsPixelIndices({
       imageIdIndex,
       segmentIndex,

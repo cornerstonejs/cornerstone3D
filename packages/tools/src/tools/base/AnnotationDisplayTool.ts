@@ -1,13 +1,9 @@
-import {
-  utilities,
-  getEnabledElement,
-  cache,
-  BaseVolumeViewport,
-} from '@cornerstonejs/core';
+import { Enums, utilities, getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import BaseTool from './BaseTool';
-import { getAnnotationManager } from '../../stateManagement/annotation/annotationState';
+import { getImageIdAtPoint } from '../../internal/imageAtPoint';
+import { getAnnotations } from '../../stateManagement/annotation/annotationState';
 import type {
   Annotation,
   Annotations,
@@ -32,7 +28,7 @@ import type { StyleSpecifier } from '../../types/AnnotationStyle';
  * abstract methods.
  */
 abstract class AnnotationDisplayTool extends BaseTool {
-  static toolName;
+  static toolName: string;
 
   // ===================================================================
   // Abstract Methods - Must be implemented.
@@ -53,9 +49,9 @@ abstract class AnnotationDisplayTool extends BaseTool {
   /**
    * @virtual Given the element and annotations which is an array of annotation, it
    * filters the annotations array to only include the annotation based on the viewportType.
-   * If the viewport is StackViewport, it filters based on the current imageId of the viewport,
-   * if the viewport is volumeViewport, it only returns those that are within the
-   * same slice as the current rendered slice in the volume viewport.
+   * In stack mode, it filters based on the current imageId of the viewport,
+   * in volume mode, it only returns those that are within the
+   * same slice as the current rendered slice.
    * imageId as the enabledElement.
    * @param element - The HTML element
    * @param annotations - The annotations to filter (array of annotation)
@@ -64,7 +60,7 @@ abstract class AnnotationDisplayTool extends BaseTool {
   filterInteractableAnnotationsForElement(
     element: HTMLDivElement,
     annotations: Annotations
-  ): Annotations {
+  ): Annotations | undefined {
     if (!annotations?.length) {
       // Some tools don't check the return value, so return an empty array
       // Which is in fact the correct value here.
@@ -77,56 +73,22 @@ abstract class AnnotationDisplayTool extends BaseTool {
     return filterAnnotationsForDisplay(viewport, annotations);
   }
 
-  /**
-   * On Image Calibration, take all the annotation from the AnnotationState manager,
-   * and invalidate them to force them to be re-rendered and their stats to be recalculated.
-   * Then use the old and new imageData (non-calibrated and calibrated) to calculate the
-   * new position for the annotations in the space of the new imageData.
-   *
-   * @param evt - The calibration event
-   *
-   */
+  /** Calibration only invalidates measurements of the affected image. */
   public onImageSpacingCalibrated = (
     evt: Types.EventTypes.ImageSpacingCalibratedEvent
   ) => {
     const { element, imageId } = evt.detail;
-
     const imageURI = utilities.imageIdToURI(imageId);
-    const annotationManager = getAnnotationManager();
-    const framesOfReference = annotationManager.getFramesOfReference();
-
-    // For each frame Of Reference
-    framesOfReference.forEach((frameOfReference) => {
-      const frameOfReferenceSpecificAnnotations =
-        annotationManager.getAnnotations(frameOfReference);
-
-      const toolSpecificAnnotations =
-        frameOfReferenceSpecificAnnotations[this.getToolName()];
-
-      if (!toolSpecificAnnotations || !toolSpecificAnnotations.length) {
-        return;
-      }
-
-      // for this specific tool
-      toolSpecificAnnotations.forEach((annotation) => {
-        if (!annotation.metadata?.referencedImageId) {
-          return;
-        }
-
-        // if the annotation is drawn on the same imageId
-        const referencedImageURI = utilities.imageIdToURI(
-          annotation.metadata.referencedImageId
-        );
-
-        if (referencedImageURI === imageURI) {
-          // make them invalid since the image has been calibrated so that
-          // we can update the cachedStats and also rendering
-          annotation.invalidated = true;
-          annotation.data.cachedStats = {};
-        }
-      });
-      triggerAnnotationRender(element);
-    });
+    const records = getAnnotations({ toolName: this.getToolName() });
+    let changed = false;
+    for (const record of records) {
+      const source = record.metadata.referencedImageId;
+      if (!source || utilities.imageIdToURI(source) !== imageURI) continue;
+      record.invalidated = true;
+      record.data.cachedStats = {};
+      changed = true;
+    }
+    if (changed) triggerAnnotationRender(element);
   };
 
   /**
@@ -220,28 +182,25 @@ abstract class AnnotationDisplayTool extends BaseTool {
     return annotation;
   }
 
+  /**
+   * The image that an annotation at a world point references. On a planar
+   * viewport it is the image whose plane is closest to the point while the
+   * view is in the plane of its images (`getImageIdAtPoint`), the same
+   * whether the viewport draws them as they are or cuts them from their
+   * volume, and none in a plane across them. Another viewport gives the
+   * image of its measurement target.
+   */
   protected getReferencedImageId(
     viewport: Types.IViewport,
     worldPos: Types.Point3,
-    viewPlaneNormal: Types.Point3,
-    viewUp?: Types.Point3
-  ): string {
-    const targetId = this.getTargetId(viewport);
-
-    let referencedImageId = targetId.split(/^[a-zA-Z]+:/)[1];
-
-    if (viewport instanceof BaseVolumeViewport) {
-      const volumeId = utilities.getVolumeId(targetId);
-      const imageVolume = cache.getVolume(volumeId);
-
-      referencedImageId = utilities.getClosestImageId(
-        imageVolume,
-        worldPos,
-        viewPlaneNormal
-      );
+    _viewPlaneNormal?: Types.Point3,
+    _viewUp?: Types.Point3
+  ): string | undefined {
+    if (viewport.type === Enums.ViewportType.PLANAR) {
+      return getImageIdAtPoint(viewport, worldPos);
     }
 
-    return referencedImageId;
+    return this.getTargetId(viewport)?.split(/^[a-zA-Z]+:/)[1];
   }
 
   /**
@@ -264,10 +223,60 @@ abstract class AnnotationDisplayTool extends BaseTool {
   ): unknown {
     return getStyleProperty(
       property,
-      specifications,
+      annotation && !specifications.annotationUID
+        ? { ...specifications, annotationUID: annotation.annotationUID }
+        : specifications,
       getState(annotation),
       this.mode
     );
+  }
+
+  /** Text and link settings for the annotation in its viewport. */
+  public getLinkedTextBoxStyle(
+    specifications: StyleSpecifier,
+    annotation?: Annotation
+  ): Record<string, unknown> {
+    return {
+      visibility: this.getStyle(
+        'textBoxVisibility',
+        specifications,
+        annotation
+      ),
+      fontFamily: this.getStyle(
+        'textBoxFontFamily',
+        specifications,
+        annotation
+      ),
+      fontSize: this.getStyle('textBoxFontSize', specifications, annotation),
+      color: this.getStyle('textBoxColor', specifications, annotation),
+      shadow: this.getStyle('textBoxShadow', specifications, annotation),
+      background: this.getStyle(
+        'textBoxBackground',
+        specifications,
+        annotation
+      ),
+      lineWidth: this.getStyle(
+        'textBoxLinkLineWidth',
+        specifications,
+        annotation
+      ),
+      lineDash: this.getStyle(
+        'textBoxLinkLineDash',
+        specifications,
+        annotation
+      ),
+      textBoxBorderRadius: this.getStyle(
+        'textBoxBorderRadius',
+        specifications,
+        annotation
+      ),
+      textBoxMargin: this.getStyle('textBoxMargin', specifications, annotation),
+      textBoxLinkLineColor: this.getStyle(
+        'textBoxLinkLineColor',
+        specifications,
+        annotation
+      ),
+    };
   }
 }
 

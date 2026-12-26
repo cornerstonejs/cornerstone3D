@@ -58,7 +58,8 @@ export default function makeVolumeMetadata(
         columnCosines[1],
         columnCosines[2],
       ],
-      PixelSpacing: [pixDims[1], pixDims[2]],
+      // The spacing between the rows (y) comes first, as in DICOM.
+      PixelSpacing: [pixDims[2], pixDims[1]],
       Columns: dims[1],
       Rows: dims[2],
       // This is a reshaped object and not a dicom tag:
