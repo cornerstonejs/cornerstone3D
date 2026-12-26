@@ -258,10 +258,64 @@ function layPointsIntoPlane(points, slicePlane) {
   }
 }
 
+/**
+ * Lets the panes and layers that need the same shader share one program, so
+ * that a new slab thickness compiles nothing.
+ *
+ * vtk.js gives each mapper a program of its own, and a new one when it writes
+ * the shader after a change of the geometry: `replaceShaderPositionVC` puts both
+ * into a comment of the vertex shader (Rendering/OpenGL/ImageResliceMapper.js,
+ * line 1166 in vtk.js 38.2.20):
+ *
+ *     //${publicAPI.getMTime()}${model.resliceGeomUpdateString}
+ *
+ * So each step of a slab thickness compiled a program for every pane and layer,
+ * and the shader cache kept them all. vtk.js needs the comment because this
+ * mapper, unlike its others, sets its textures, matrices and slab only after a
+ * build, and a shared program holds those of the mapper that drew last. Without
+ * the comment, each draw has to set them.
+ *
+ * Remove this when vtk.js has the fix: resliceMapperPrograms.jest.js fails then.
+ */
+function shareShaderPrograms(publicAPI, model) {
+  const {
+    getNeedToRebuildShaders,
+    replaceShaderPositionVC,
+    setMapperShaderParameters,
+  } = publicAPI;
+
+  publicAPI.replaceShaderPositionVC = (shaders, ...args) => {
+    replaceShaderPositionVC(shaders, ...args);
+    shaders.Vertex = shaders.Vertex.replace(
+      `//${publicAPI.getMTime()}${model.resliceGeomUpdateString}`,
+      ''
+    );
+  };
+
+  publicAPI.setMapperShaderParameters = (cellBO, ...args) => {
+    // vtk.js sets them for a shader that is newer than the last draw.
+    cellBO.getShaderSourceTime().modified();
+    setMapperShaderParameters(cellBO, ...args);
+  };
+
+  publicAPI.getNeedToRebuildShaders = (...args) => {
+    const thickness = model.renderable.getSlabThickness();
+
+    // The thickness is a uniform. The shader only tells a slab from a plane.
+    if (thickness > 0 && model.lastSlabThickness > 0) {
+      model.lastSlabThickness = thickness;
+    }
+
+    return getNeedToRebuildShaders(...args);
+  };
+}
+
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
 
   const useSharedResource = trackSharedGraphicsResources(publicAPI);
+
+  shareShaderPrograms(publicAPI, model);
 
   const updateGeometry = publicAPI.updateResliceGeometry;
   publicAPI.updateResliceGeometry = () => {

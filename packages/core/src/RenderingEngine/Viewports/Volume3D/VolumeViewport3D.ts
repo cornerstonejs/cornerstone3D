@@ -29,6 +29,7 @@ import {
 } from '../volumeDimensionGroup';
 import { getVolumeScalarRange } from '../scalarRange';
 import { viewportProjection } from '../viewportProjection';
+import { noteMarkerLayout } from '../../helpers/orientationMarkerPlace';
 import { disableViewportWidgets } from '../viewportWidgets';
 import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
@@ -608,6 +609,7 @@ class VolumeViewport3D extends BaseViewport<
    */
   addWidget(widgetId: string, widget: ViewportWidget): void {
     this.widgets.set(widgetId, widget);
+    noteMarkerLayout(widget);
   }
 
   /** Every widget that the viewport keeps. The rendering engine reads it. */

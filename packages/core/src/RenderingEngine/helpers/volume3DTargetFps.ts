@@ -315,6 +315,11 @@ function setShaderReplacements(
   };
 }
 
+const pins = new WeakSet<object>();
+
+/** Whether a drag has set this number of samples, and no application. */
+export const isSampleCountPin = (replacement: object) => pins.has(replacement);
+
 /**
  * Keep the volume shader source fixed while a drag changes the sample
  * distance. vtk.js writes `ceil(rayLength / sampleDistance)` into the fragment
@@ -347,6 +352,7 @@ function pinShaderSampleCount(
       replaceFirst: true,
       replaceAll: false,
     };
+    pins.add(pin);
     item.pin = pin;
     setShaderReplacements(item.mapper, (list) => [...list, pin]);
   }

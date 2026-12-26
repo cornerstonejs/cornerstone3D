@@ -69,6 +69,7 @@ import type {
   ViewportDataBinding,
 } from '../ViewportArchitectureTypes';
 import BaseViewport from '../BaseViewport';
+import { noteMarkerLayout } from '../../helpers/orientationMarkerPlace';
 import { disableViewportWidgets } from '../viewportWidgets';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import type { ViewportWidget } from '../Volume3D/VolumeViewport3DTypes';
@@ -1252,6 +1253,7 @@ class PlanarViewport extends BaseViewport<
    */
   addWidget(widgetId: string, widget: ViewportWidget): void {
     this.widgets.set(widgetId, widget);
+    noteMarkerLayout(widget);
   }
 
   /** Every widget that the viewport keeps. The rendering engine reads it. */

@@ -1,4 +1,5 @@
 import { cache, utilities } from '@cornerstonejs/core';
+import { lastUnnamedChange } from '@cornerstonejs/core/utilities/sliceEditBridge';
 import { MaskCode, MaskDelta } from '../src/utilities/segmentation/maskDelta';
 import { DraftProjection, draftPixels } from '../src/display/draftProjection';
 import { StrokeMarks } from '../src/utilities/segmentation/strokeMarks';
@@ -117,12 +118,17 @@ test('rejects invalid dimensions before preparing any rows', () => {
 
 test('closing a preview after volume disposal releases its layer without requesting another render', () => {
   const pixels = image(new Uint8Array(4), 2);
-  const imageData = { isDeleted: jest.fn(() => false), modified: jest.fn() };
+  let time = 1;
+  const imageData = {
+    isDeleted: jest.fn(() => false),
+    getMTime: () => time,
+    modified: jest.fn(() => time++),
+  };
   const volume = {
     imageIds: [],
     voxelManager: pixels,
     imageData,
-    markFrameTexturesDirty: jest.fn(),
+    markFrameModified: jest.fn(),
   };
   const projection = new DraftProjection(
     { pixels, volume },
@@ -131,12 +137,14 @@ test('closing a preview after volume disposal releases its layer without request
   projection.open();
   projection.flush();
   expect(VoxelManager.forRender(pixels).getAtIndex(0)).toBe(1);
-  expect(volume.markFrameTexturesDirty).toHaveBeenCalledWith(0);
+  expect(volume.markFrameModified).toHaveBeenCalledWith(0);
+  // The slices are named, so a 4D mask does not send all of them.
+  expect(lastUnnamedChange(imageData)).toBe(1);
   imageData.isDeleted.mockReturnValue(true);
   projection.close();
   expect(VoxelManager.forRender(pixels)).toBe(pixels);
   expect(imageData.modified).toHaveBeenCalledTimes(1);
-  expect(volume.markFrameTexturesDirty).toHaveBeenCalledTimes(1);
+  expect(volume.markFrameModified).toHaveBeenCalledTimes(1);
 });
 
 test('brush and mask share a render layer, independently of binding and removal order', () => {
@@ -176,13 +184,17 @@ describe('what a stroke takes from another layer', () => {
     const images = [0, 1].map((k) =>
       image(Uint8Array.from(labels.slice(k * FRAME, (k + 1) * FRAME)), 2)
     );
-    const imageData = { modified: jest.fn(), isDeleted: () => false };
+    const imageData = {
+      modified: jest.fn(),
+      getMTime: () => 0,
+      isDeleted: () => false,
+    };
     const uploads = [];
     const volume = (n) => ({
       imageIds: [`${n}`],
       voxelManager: images[n],
       imageData,
-      markFrameTexturesDirty: () => uploads.push(n),
+      markFrameModified: () => uploads.push(n),
     });
     return {
       images,

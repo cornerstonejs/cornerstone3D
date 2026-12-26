@@ -20,6 +20,7 @@ import {
   peekVolume3DInteractivePresentSize,
   recordVolume3DPresent,
 } from './helpers/volume3DTargetFps';
+import { placeMarker } from './helpers/orientationMarkerPlace';
 
 import type * as EventTypes from '../types/EventTypes';
 import type {
@@ -810,6 +811,19 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
         r.setViewport(0, 0, xEnd, yEnd);
       }
     });
+
+    // A frame of a drag with fewer pixels leaves the marker where it is.
+    if (!interactivePresent) {
+      const viewportRenderer = offscreenMultiRenderWindow.getRenderer(
+        viewport.id
+      );
+
+      viewport
+        .getWidgets?.()
+        .forEach((widget) =>
+          placeMarker(widget, viewportRenderer, renderWindow.getInteractor())
+        );
+    }
 
     // Handle widget renderers
     const widgetRenderers = this.getWidgetRenderers();

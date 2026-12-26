@@ -897,6 +897,44 @@ describe('the orientation marker', () => {
     expect(widgets(first.pane)).toBe(0);
   });
 
+  // The panes of an engine draw into one canvas, as large as the largest pane.
+  test('keeps its corner, to the byte, while a larger pane is open and after it', async () => {
+    const openSquare = async (id: string, side: number) => {
+      const element = createElement();
+      element.style.width = element.style.height = `${side}px`;
+      const pane = openPane(engines[0], id, { element });
+      await mount(pane, 'a', { orientation: OrientationAxis.SAGITTAL });
+      return pane;
+    };
+    addStack('a');
+    createEngine('one');
+    // A marker of 37.5 pixels.
+    const pane = await openSquare('pane', 250);
+    const group = createGroup('first', [OrientationMarkerTool], [pane], {
+      [MARKER]: { orientationWidget: { minPixelSize: 10 } },
+    });
+    const picture = async () => {
+      pane.render();
+      await settle();
+      const { width, height } = pane.getCanvas();
+      const context = pane.getCanvas().getContext('2d');
+      return [...context.getImageData(0, 0, width, height).data];
+    };
+    const plain = await picture();
+    const changes = (a: number[], b: number[]) =>
+      a.filter((value, byte) => value !== b[byte]).length;
+
+    group.setToolEnabled(MARKER);
+    await settle();
+    const before = await picture();
+    expect(changes(before, plain)).toBeGreaterThan(500);
+
+    await openSquare('large', 600);
+    expect(changes(await picture(), before)).toBe(0);
+    engines[0].disableElement('large');
+    expect(changes(await picture(), before)).toBe(0);
+  });
+
   test('of one tool group shows in two engines', async () => {
     addStack('a');
     const { pane, group, tool } = await openMarked('one', 'pane', 'first');

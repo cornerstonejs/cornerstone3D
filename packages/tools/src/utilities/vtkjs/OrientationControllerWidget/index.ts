@@ -318,29 +318,10 @@ export class vtkOrientationControllerWidget {
     }
 
     const rect = element.getBoundingClientRect();
-    const x = evt.clientX - rect.left;
-    const y = evt.clientY - rect.top;
-
-    const devicePixelRatio = window.devicePixelRatio || 1;
-    const canvasPosWithDPR = [x * devicePixelRatio, y * devicePixelRatio];
-
-    const canvas = (viewport as PlanarViewport | VolumeViewport3D).canvas;
-    const { width, height } = canvas;
-
-    const [xMin, yMin, xMax, yMax] =
-      renderer.getViewport() as unknown as number[];
-    const viewportWidth = xMax - xMin;
-    const viewportHeight = yMax - yMin;
-
-    const scaledX = (canvasPosWithDPR[0] / width) * viewportWidth * width;
-    const scaledY = (canvasPosWithDPR[1] / height) * viewportHeight * height;
-
-    const displayCoord = [scaledX, viewportHeight * height - scaledY];
-    const displayCoords: [number, number, number] = [
-      displayCoord[0],
-      displayCoord[1],
-      0,
-    ];
+    const displayCoords = cornerstoneUtilities.getVtkDisplayCoords(
+      viewport as PlanarViewport | VolumeViewport3D,
+      [evt.clientX - rect.left, evt.clientY - rect.top]
+    );
 
     picker.pick(displayCoords, renderer);
 

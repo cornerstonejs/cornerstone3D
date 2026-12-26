@@ -1,5 +1,6 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import { announceSliceEdit } from '@cornerstonejs/core/utilities/sliceEditBridge';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
 import type { VoxelChanges } from '../utilities/segmentation/strokeMarks';
 import {
@@ -594,10 +595,8 @@ export class DraftProjection {
     if (!this.dirty.size) return;
     // The volume can be evicted before the segmentation releases its draft.
     const imageData = this.volume?.imageData;
-    if (imageData && !imageData.isDeleted?.()) {
-      for (const z of this.dirty) this.volume.markFrameTexturesDirty(z);
-      imageData.modified();
-    }
+    if (imageData && !imageData.isDeleted?.())
+      announceSliceEdit(this.volume, this.dirty);
     this.dirty.clear();
   }
 

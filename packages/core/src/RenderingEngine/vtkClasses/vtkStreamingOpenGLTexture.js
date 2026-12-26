@@ -9,6 +9,7 @@ import { spanOfBox, weightInSpan } from '../../utilities/voxelGrid/boxSpan';
 import VoxelStatistics from '../../enums/VoxelStatistics';
 import ImageQualityStatus from '../../enums/ImageQualityStatus';
 import autoLoad from '../../utilities/autoLoad';
+import { lastUnnamedChange } from '../../utilities/sliceEditBridge';
 import { getConfiguration, recordVolumeTextureFailure } from '../../init';
 import { sampleUnfilterableFloatNearest } from './floatLinearFilter';
 import {
@@ -135,6 +136,10 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLTexture');
 
   model.updatedFrames = [];
+  // Of a 4D volume: the voxels that each slice was last filled from, and the
+  // last change without named slices then (see `markUnannouncedChanges`).
+  model.filledFrom = [];
+  model.filledAt = 0;
   model.volumeId = null;
   // The slice where the next fill of a reduced texture starts.
   model.fillCursor = 0;
@@ -299,6 +304,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       // New storage reads 0, so a slice with no data needs no upload until a
       // slice with data was written there.
       model.writtenSlices = new Uint8Array(options.depth);
+      model.filledFrom = [];
       startStorageInit(options.dataType, options.numComps);
       publicAPI.markAllFramesUpdated();
     }
@@ -540,11 +546,17 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     publicAPI.createTexture();
     publicAPI.bind();
 
-    // A grouped volume that exposes one complete group as imageIds uses
-    // dirty-slice uploads. A streaming 4D source holds every phase in imageIds.
-    if (volume.isDynamicVolume() && !isOneGroupInImageIds(volume)) {
-      updateDynamicVolumeTexture();
-      return;
+    // Each pane that shares this texture comes here at every new plane, window
+    // and camera, so only the slices that changed are sent.
+    if (volume.isDynamicVolume()) {
+      const slices = cachedSlicesOf(volume);
+
+      markUnannouncedChanges(volume, slices);
+
+      return (
+        publicAPI.hasUpdatedFrames() &&
+        updateDynamicVolumeTexture(volume, slices)
+      );
     }
 
     if (model.grid && !isGridOfVolume(volume, model.grid)) {
@@ -555,14 +567,6 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       publicAPI.hasUpdatedFrames() && updateTextureImagesUsingVoxelManager()
     );
   };
-
-  /** Uneven groups can hold as many images together as the grid has slices. */
-  function isOneGroupInImageIds(volume) {
-    const { dimensions, imageIds } = volume;
-    const shown = volume.getCurrentDimensionGroupImageIds?.() ?? imageIds;
-
-    return imageIds?.length === dimensions?.[2] && shown === imageIds;
-  }
 
   /** States whether the grid of this texture is the grid of the volume. */
   function isGridOfVolume(volume, grid) {
@@ -1043,27 +1047,20 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     const volume = cache.getVolume(model.volumeId);
     const dataType = model.inputDataType ?? volume.dataType;
     const uploadSlice = sliceConverter(dataType);
-    const imageIds = model.dimensionGroupNumber
-      ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
-      : volume.imageIds;
-    // A position change can draw the old overlay once before it unmounts.
-    // An uncovered group has no frames. Clear it instead of showing stale data.
-    const blank = !imageIds.length
-      ? new (getConstructorFromType(dataType, true))(
-          model.width * model.height * (model.components || 1)
-        )
-      : undefined;
+    const { imageIds } = volume;
+
     for (let i = 0; i < model.updatedFrames.length; i++) {
       if (model.updatedFrames[i]) {
         // find the updated frames
         const image = imageIds[i] && cache.getImage(imageIds[i]);
-        if (!image && !blank) {
+        if (!image) {
           continue;
         }
 
-        let data =
-          blank ??
-          VoxelManager.forRender(image.voxelManager, true).getScalarData();
+        let data = VoxelManager.forRender(
+          image.voxelManager,
+          true
+        ).getScalarData();
         const gl = model.context;
 
         // A progressive loader can cache a reduced image, which holds fewer
@@ -1128,40 +1125,90 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     return true;
   }
 
-  function updateDynamicVolumeTexture() {
-    const volume = cache.getVolume(model.volumeId);
-    const dataType = model.inputDataType ?? volume.dataType;
-    const uploadSlice = sliceConverter(dataType);
-    const group = model.dimensionGroupNumber ?? volume.dimensionGroupNumber;
+  /** The dimension group of a 4D volume that this texture holds. */
+  function dimensionGroupOf(volume) {
+    return model.dimensionGroupNumber ?? volume.dimensionGroupNumber;
+  }
+
+  /**
+   * The voxels that the cache holds now for each slice of the dimension group
+   * of this texture, undefined for a slice whose image is not there. A mask can
+   * miss slices of a group, and draws nothing at a group that it does not have.
+   */
+  function cachedSlicesOf(volume) {
+    const group = dimensionGroupOf(volume);
     const imageIds =
       volume.getDimensionGroupSliceImageIds?.(group) ??
-      volume.getDimensionGroupImageIds(group);
-
-    if (!imageIds.length) {
-      return false;
-    }
-
-    const sliceLength = model.width * model.height * (model.components || 1);
+      volume.getDimensionGroupImageIds?.(group) ??
+      volume.imageIds;
     const depth = volume.dimensions?.[2] ?? imageIds.length;
+
+    return Array.from({ length: depth }, (_, slice) => {
+      const image = imageIds[slice]
+        ? cache.getImage(imageIds[slice])
+        : undefined;
+
+      return image && VoxelManager.forRender(image.voxelManager, true);
+    });
+  }
+
+  /**
+   * Marks the slices of a 4D volume that changed without a mark. This texture
+   * sends no other slice again, so such a one would go on showing old voxels.
+   *
+   * - A volume hears of the images that reach or leave the cache only while it
+   *   loads. After a cancel, or when another pane loads an image, nobody marks
+   *   the slice. The cache then holds other voxels for it than the ones that it
+   *   was filled from.
+   * - `volume.imageData.modified()` says that voxels changed, and not which. So
+   *   every slice counts as changed, whatever else is marked. An edit that
+   *   names its slices uses `announceSliceEdit`.
+   */
+  function markUnannouncedChanges(volume, slices) {
+    const changedAt = volume.imageData
+      ? lastUnnamedChange(volume.imageData)
+      : 0;
+    const isEachInDoubt = changedAt !== model.filledAt;
+
+    slices.forEach((voxels, slice) => {
+      if (isEachInDoubt || voxels !== model.filledFrom[slice]) {
+        model.updatedFrames[slice] = true;
+      }
+    });
+    model.filledAt = changedAt;
+  }
+
+  /** Sends the marked slices of the dimension group that this texture holds. */
+  function updateDynamicVolumeTexture(volume, slices) {
+    const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
+    const sliceLength = model.width * model.height * (model.components || 1);
     const gl = model.context;
 
-    for (let i = 0; i < depth; i++) {
-      const image = imageIds[i] ? cache.getImage(imageIds[i]) : undefined;
-
-      if (!image && model.writtenSlices && !model.writtenSlices[i]) {
+    for (let i = 0; i < slices.length; i++) {
+      if (!model.updatedFrames[i]) {
         continue;
       }
 
-      let data = image
-        ? VoxelManager.forRender(image.voxelManager, true).getScalarData()
-        : undefined;
+      const voxels = slices[i];
+
+      if (!voxels && model.writtenSlices && !model.writtenSlices[i]) {
+        model.updatedFrames[i] = null;
+        continue;
+      }
+
+      let data = voxels?.getScalarData();
 
       // A progressive loader can cache a reduced image, which the voxel manager
       // of the group scales to the slice.
       if (data && data.length !== sliceLength) {
-        data = volume.voxelManager
-          .getDimensionGroupVoxelManager?.(group)
-          ?.getSliceData({ sliceIndex: i, slicePlane: 2 });
+        const group = volume.voxelManager.getDimensionGroupVoxelManager?.(
+          dimensionGroupOf(volume)
+        );
+
+        // It can still hold the image that was there before this one.
+        group?.invalidateSlice?.(i);
+        data = group?.getSliceData({ sliceIndex: i, slicePlane: 2 });
       }
 
       // A slice without data must not keep the data of another group.
@@ -1190,6 +1237,9 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
       // Unbind the texture
       publicAPI.deactivate();
+      // Only now, so that a slice whose upload throws is sent again.
+      model.updatedFrames[i] = null;
+      model.filledFrom[i] = voxels;
       markWritten(i);
     }
 
