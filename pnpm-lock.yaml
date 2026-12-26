@@ -259,11 +259,11 @@ overrides:
   follow-redirects@>=1.16.0 <1.16.2: 1.16.2
   launch-editor@<2.14.2: 2.14.2
   markdown-it@>=14.1.0 <14.3.3: 14.3.3
-  '@cornerstonejs/codec-charls': 1.2.7
-  '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+  '@cornerstonejs/codec-charls': 1.2.8
+  '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.9
   '@cornerstonejs/codec-libjxl': 1.2.1
-  '@cornerstonejs/codec-openjpeg': 1.3.6
-  '@cornerstonejs/codec-openjph': 2.4.12
+  '@cornerstonejs/codec-openjpeg': 1.3.7
+  '@cornerstonejs/codec-openjph': 2.4.13
   mermaid: 11.17.2
   cross-spawn: 7.1.2
   http-proxy-middleware@>=0.8.0 <2.0.12: 2.0.12
@@ -511,9 +511,6 @@ importers:
       oxlint:
         specifier: 1.9.0
         version: 1.9.0
-      path-browserify:
-        specifier: 1.0.1
-        version: 1.0.1
       playwright-test-coverage:
         specifier: 1.2.12
         version: 1.2.12(@playwright/test@1.59.1)
@@ -713,20 +710,20 @@ importers:
   packages/dicomImageLoader:
     dependencies:
       '@cornerstonejs/codec-charls':
-        specifier: 1.2.7
-        version: 1.2.7
-      '@cornerstonejs/codec-libjpeg-turbo-8bit':
         specifier: 1.2.8
         version: 1.2.8
+      '@cornerstonejs/codec-libjpeg-turbo-8bit':
+        specifier: 1.2.9
+        version: 1.2.9
       '@cornerstonejs/codec-libjxl':
         specifier: 1.2.1
         version: 1.2.1
       '@cornerstonejs/codec-openjpeg':
-        specifier: 1.3.6
-        version: 1.3.6
+        specifier: 1.3.7
+        version: 1.3.7
       '@cornerstonejs/codec-openjph':
-        specifier: 2.4.12
-        version: 2.4.12
+        specifier: 2.4.13
+        version: 2.4.13
       '@cornerstonejs/jpeg-lossless-decoder-js':
         specifier: 2.2.1
         version: 2.2.1
@@ -2411,17 +2408,17 @@ packages:
       }
     engines: { node: '>=10' }
 
-  '@cornerstonejs/codec-charls@1.2.7':
+  '@cornerstonejs/codec-charls@1.2.8':
     resolution:
       {
-        integrity: sha512-kNfQ7J8LIrfQUbt56fPJ0SEvevLlAAbsLHjqPS4DUDWVSuAHb5Fn0cMIV/U0SYkJRJqKvzyLJYF1hl7/xQGqLQ==,
+        integrity: sha512-mTlBuHbNrPuzXuvQfpp+JkiRDZZ6Bi306rB8mpA9h61xOplnRf4/ezzpL9MC17psPybMpeuBz55tnvSrQor9sA==,
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.8':
+  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.9':
     resolution:
       {
-        integrity: sha512-qggTc0EAso+FAB4aND1wufjY/FnaVXKaJ/PAiabSksaAgf8jhCew+K3R4e3QWJI8SqcYczZFkhpVdFVwXG9ZgQ==,
+        integrity: sha512-ky1VURogKN1Fnj2NNbFII4jdJ6gy88TTRX3oJFDIfLMrRSeT0maMXva+OpqiIs0uDf01rZDngwXTCZlkIRzIoQ==,
       }
     engines: { node: '>=0.14' }
 
@@ -2432,17 +2429,17 @@ packages:
       }
     engines: { node: '>=24' }
 
-  '@cornerstonejs/codec-openjpeg@1.3.6':
+  '@cornerstonejs/codec-openjpeg@1.3.7':
     resolution:
       {
-        integrity: sha512-bSdZXF+2GxfBkWHUr7yGLQtIwbAm9wOl3e4ARee/9Z9lfKyVqhUCixI6+ZjIn9YKTIuDcn/NZNK94XEUg1SBtw==,
+        integrity: sha512-VGwBfhiycp6+Owr8w9ocX2Qi2PmdvfdWO9PoCjx1K9Yme7hYk4nOY95f3a1FR3YhDxq+Kvm3XMd2T3E1mPFDsw==,
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-openjph@2.4.12':
+  '@cornerstonejs/codec-openjph@2.4.13':
     resolution:
       {
-        integrity: sha512-CS+iceDg+BrzfWanLmjHQCIfZlu4KXr3zVEmOLW4eRV9QmW5I3ht3ZgHATVLfymNjp5mgrS3fD0DptTb9hOgMQ==,
+        integrity: sha512-Rrq4QtkYhWhhOoJr7qhCdl4Oijz1QLAD1TvyPY78arOuOqN9C3M2M2jKQIq6w/X8ZhDRmHTHmu5bw17GfIboPw==,
       }
     engines: { node: '>=0.14' }
 
@@ -14357,12 +14354,6 @@ packages:
     engines: { node: '>=14', npm: '>5' }
     hasBin: true
 
-  path-browserify@1.0.1:
-    resolution:
-      {
-        integrity: sha512-b7uo2UCUOYZcnF/3ID0lulOJi/bafxa1xPe7ZPsammBSpjSWQkjNxlt635YGS2MiR9GjvuXCtz2emr3jbsz98g==,
-      }
-
   path-data-parser@0.1.0:
     resolution:
       {
@@ -20710,15 +20701,15 @@ snapshots:
 
   '@cornerstonejs/calculate-suv@1.0.3': {}
 
-  '@cornerstonejs/codec-charls@1.2.7': {}
+  '@cornerstonejs/codec-charls@1.2.8': {}
 
-  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.8': {}
+  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.9': {}
 
   '@cornerstonejs/codec-libjxl@1.2.1': {}
 
-  '@cornerstonejs/codec-openjpeg@1.3.6': {}
+  '@cornerstonejs/codec-openjpeg@1.3.7': {}
 
-  '@cornerstonejs/codec-openjph@2.4.12': {}
+  '@cornerstonejs/codec-openjph@2.4.13': {}
 
   '@cornerstonejs/jpeg-lossless-decoder-js@2.2.1': {}
 
@@ -25865,11 +25856,11 @@ snapshots:
 
   dicom-microscopy-viewer@0.52.2:
     dependencies:
-      '@cornerstonejs/codec-charls': 1.2.7
-      '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+      '@cornerstonejs/codec-charls': 1.2.8
+      '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.9
       '@cornerstonejs/codec-libjxl': 1.2.1
-      '@cornerstonejs/codec-openjpeg': 1.3.6
-      '@cornerstonejs/codec-openjph': 2.4.12
+      '@cornerstonejs/codec-openjpeg': 1.3.7
+      '@cornerstonejs/codec-openjph': 2.4.13
       '@imagingdatacommons/dicomicc': 0.2.3
       colormap: 2.3.2
       dcmjs: 1.1.1
@@ -29663,8 +29654,6 @@ snapshots:
       slash: 2.0.0
       tmp: 0.2.7
       yaml: 2.9.0
-
-  path-browserify@1.0.1: {}
 
   path-data-parser@0.1.0: {}
 

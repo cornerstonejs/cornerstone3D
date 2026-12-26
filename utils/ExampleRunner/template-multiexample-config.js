@@ -154,8 +154,6 @@ module.exports = {
     modules,
     extensions: ['.ts', '.tsx', '.js', '.jsx'],
     fallback: {
-      fs: false,
-      path: require.resolve('path-browserify'),
       events: false,
       buffer: require.resolve('buffer'),
       // vtk.js 36 pulls in xmlbuilder2@4 -> @oozcitak/url which requires

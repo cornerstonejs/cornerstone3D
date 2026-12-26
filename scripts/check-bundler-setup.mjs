@@ -1,12 +1,9 @@
 // Follows the page "React, Vue, Angular, etc." of the docs with the built packages.
 // Run AFTER building them.
 //
-// 1. Each webpack and Rspack configuration on the page builds the DICOM image loader,
-//    and the bundler finds the decode worker and the binary of every decoder.
-// 2. Each entry of `resolve.fallback` is needed: the build fails without it.
-// 3. The packages that the page calls free of settings build without one.
-// 4. For `wasmBasePath`: every decoder starts with a folder that holds the files of
-//    the table on the page, and each of these files is needed.
+// 1. With default resolution webpack and Rspack find the DICOM worker and
+//    every binary. The other packages also build without extra settings.
+// 2. Each file listed for wasmBasePath is needed to start all the decoders.
 
 import assert from 'node:assert/strict';
 import {
@@ -31,16 +28,6 @@ const others = readdirSync('packages').filter(
   (name) => !['codemods', 'docs', ...loader].includes(name)
 );
 
-/** The configuration object that a titled code block of the page exports. */
-async function example(title) {
-  const block = text
-    .split('```js title="' + title + '"\n')[1]
-    ?.split('\n```')[0];
-  assert(block, `${page} has no code block with the title ${title}`);
-  const url = 'data:text/javascript,' + encodeURIComponent(block);
-  return (await import(url)).default;
-}
-
 async function withFolder(use) {
   const path = mkdtempSync(join(tmpdir(), 'cs3d-bundler-'));
   try {
@@ -50,7 +37,7 @@ async function withFolder(use) {
   }
 }
 
-const build = (name, packages, config) =>
+const build = (name, packages) =>
   withFolder(async (path) => {
     const stats = await new Promise((done, fail) =>
       bundlers[name](
@@ -59,7 +46,6 @@ const build = (name, packages, config) =>
           devtool: false,
           performance: false,
           optimization: { minimize: false },
-          ...config,
           entry: packages.map((folder) =>
             resolve('packages', folder, 'dist/esm/index.js')
           ),
@@ -121,39 +107,16 @@ const decodersThatFail = (rows) =>
     return failed;
   });
 
-const config = await example('webpack.config.mjs, rspack.config.mjs');
-const next = (await example('next.config.mjs')).webpack({
-  resolve: { fallback: { crypto: false } },
-});
-assert.equal(
-  next.resolve.fallback.crypto,
-  false,
-  'Next.js keeps its fallbacks'
-);
-
 const checks = {
-  async 'the setup of the page'(name) {
-    const { problems, files } = await build(name, loader, config);
+  async 'image loader with default resolution'(name) {
+    const { problems, files } = await build(name, loader);
     assert.deepEqual(problems, []);
     const count = (end) => files.filter((file) => file.endsWith(end)).length;
     assert.equal(count('.wasm'), table.length, 'a binary for each table row');
     assert(count('.js') > 1, 'the decode worker is a file of its own');
   },
-  async 'each entry of the setup'(name) {
-    for (const entry of Object.keys(config.resolve.fallback)) {
-      const { [entry]: _, ...fallback } = config.resolve.fallback;
-      // The first error is all that this has to see, so webpack stops there.
-      // Rspack 1.6 can crash when it stops while it still builds other modules.
-      const setup = { bail: name === 'webpack', resolve: { fallback } };
-      const fails = await build(name, loader, setup).then(
-        ({ problems }) => problems.length > 0,
-        () => true
-      );
-      assert(fails, `${entry} is not needed`);
-    }
-  },
   async 'the other packages without a setup'(name) {
-    assert.deepEqual((await build(name, others, {})).problems, []);
+    assert.deepEqual((await build(name, others)).problems, []);
   },
 };
 
@@ -167,8 +130,8 @@ for (const row of table) {
   assert(failed.length, `Every decoder starts without ${row.file}`);
 }
 
-const results = await Promise.allSettled([
-  ...Object.keys(bundlers).flatMap((name) =>
+const results = await Promise.allSettled(
+  Object.keys(bundlers).flatMap((name) =>
     Object.entries(checks).map(async ([title, check]) => {
       try {
         await check(name);
@@ -176,11 +139,8 @@ const results = await Promise.allSettled([
         throw new Error(`${name}, ${title}: ${error.message}`);
       }
     })
-  ),
-  build('webpack', loader, next).then(({ problems }) =>
-    assert.deepEqual(problems, [], 'next.config.mjs')
-  ),
-]);
+  )
+);
 const failures = results.filter(({ status }) => status === 'rejected');
 for (const { reason } of failures) console.error(reason.message);
 if (failures.length) process.exit(1);
