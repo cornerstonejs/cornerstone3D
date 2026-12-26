@@ -19,20 +19,22 @@ const volume = (
   scalarData,
   dimensions = [4, 2, 1],
   spacing = [1, 1, 1],
-  origin = [0, 0, 0]
+  origin = [0, 0, 0],
+  direction = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 ) =>
   volumeLoader.createLocalVolume(id, {
     dimensions,
     spacing,
     origin,
-    direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    direction,
     scalarData,
     metadata: { Modality: 'CT', FrameOfReferenceUID: 'roi' },
   });
 const ranges = (source) => [{ volume: source, lower: 1, upper: 4 }];
 
-function setup(values, dimensions, privateLayer = false) {
-  const mask = volume('mask', values, dimensions);
+/** `grid` is the spacing, the origin and the direction of the mask. */
+function setup(values, dimensions, privateLayer = false, grid = []) {
+  const mask = volume('mask', values, dimensions, ...grid);
   const shared = {
     labelmapId: 'shared',
     storageKind: 'volume',
@@ -69,13 +71,14 @@ function setup(values, dimensions, privateLayer = false) {
   return mask;
 }
 
-afterEach(() => {
+function close() {
   eventTarget.removeEventListener(Events.SEGMENTATION_DATA_MODIFIED, modified);
   modified.mockClear();
   resetDisplay();
   masks.resetState();
   cache.purgeCache();
-});
+}
+afterEach(close);
 
 export {
   segmentationId,
@@ -86,4 +89,5 @@ export {
   volume,
   ranges,
   setup,
+  close,
 };

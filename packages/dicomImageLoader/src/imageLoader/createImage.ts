@@ -70,8 +70,8 @@ function drawColorImage(image: DICOMLoaderIImage): HTMLCanvasElement {
 
 /**
  * Decodes a frame. The browser decodes a color JPEG on a canvas and gives RGBA
- * pixels: the canvas and its copy of the pixels are freed here, because the
- * image lives as long as it is cached.
+ * pixels: the canvas is freed here, because the image lives as long as it is
+ * cached.
  */
 async function decodeFrame(
   imageFrame: Types.IImageFrame,
@@ -83,7 +83,7 @@ async function decodeFrame(
   const canvas = document.createElement('canvas');
 
   try {
-    const decoded = await decodeImageFrame(
+    return await decodeImageFrame(
       imageFrame,
       transferSyntax,
       pixelData,
@@ -91,9 +91,6 @@ async function decodeFrame(
       options,
       decodeConfig
     );
-    delete decoded.imageData;
-
-    return decoded;
   } finally {
     canvas.width = 0;
     canvas.height = 0;
@@ -207,6 +204,11 @@ async function createImage(
       // eslint-disable-next-line complexity
       decodePromise
         .then(function (imageFrame: Types.IImageFrame) {
+          // The browser gave the pixels of a color JPEG to this frame alone, as
+          // bytes, so they need no copy of another type.
+          const isDecodedByBrowser = !!imageFrame.imageData;
+          delete imageFrame.imageData;
+
           const target = imageOptions.targetBuffer;
           const requested = pixelArrayTypes[target?.type];
           const modalityLutModule =
@@ -254,7 +256,7 @@ async function createImage(
             }
           } else if (
             !ArrayBuffer.isView(imageFrame.pixelData) ||
-            isColorImage
+            (isColorImage && !isDecodedByBrowser)
           ) {
             setPixelDataType(imageFrame);
           }

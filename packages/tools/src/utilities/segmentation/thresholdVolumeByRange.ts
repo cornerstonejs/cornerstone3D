@@ -127,7 +127,8 @@ export default function thresholdVolumeByRange(
     },
   };
   const everything: Marks = {
-    visit(_z, { erase }) {
+    visit(_z, { clear, erase }) {
+      if (clear) return clear();
       for (let i = 0; i < edit.frame.size; i++) erase(i);
     },
   };

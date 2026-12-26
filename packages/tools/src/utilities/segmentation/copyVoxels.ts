@@ -21,6 +21,7 @@ import {
   type SliceStore,
 } from '../../stateManagement/segmentation/labelmapModel/layerSlices';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
+import { isPlainBytes } from './editRegions';
 import { LabelmapFrame } from './labelmapFrame';
 import {
   planLabelmapWrite,
@@ -39,6 +40,12 @@ function held({ stores }: LayerSlice, label: number, size: number) {
   const found = new Uint8Array(size);
   for (const store of stores) {
     const values = storedSlice(store, size);
+    // Most slices do not hold the segment, and a search is faster than the loop.
+    if (
+      isPlainBytes(values) &&
+      !Uint8Array.prototype.includes.call(values, label)
+    )
+      continue;
     for (let i = 0; i < size; i++) if (values[i] === label) found[i] = 1;
   }
   return found;

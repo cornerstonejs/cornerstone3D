@@ -1,3 +1,4 @@
+import { wordsOf } from '@cornerstonejs/core/utilities/byteArray';
 import { utilities, type Types } from '@cornerstonejs/core';
 
 /** A regular voxel grid. An image volume is one. */
@@ -39,6 +40,9 @@ export type SegmentStroke = {
 export type Pen = {
   paint(offset: number): void;
   erase(offset: number): void;
+  /** Erase the whole slice. The result is the same as with a call of `erase` for
+   * each voxel, without its cost for the empty ones. A pen can do without. */
+  clear?(): void;
   /** Apply a binary image of the whole slice. The result is the same as with
    * a call for each voxel, without its cost for a large prediction. */
   stamp(image: Uint8Array, operation: SegmentOperation): void;
@@ -70,11 +74,7 @@ export function matchesGrid(grid: VoxelGrid, expected: VoxelGrid): boolean {
   );
 }
 
-/** Four voxels at a time, when the bytes allow it. */
-export function wordsOf(bytes: ArrayLike<number>): Uint32Array | undefined {
-  if (bytes instanceof Uint8Array && !((bytes.byteOffset | bytes.length) & 3))
-    return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
-}
+export { isPlainBytes, wordsOf } from '@cornerstonejs/core/utilities/byteArray';
 
 /** Validate every value before the first write. */
 export function binaryImage(

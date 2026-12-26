@@ -99,10 +99,9 @@ function captureBinary(
   label: number
 ) {
   const data = pixels.getWritableScalarData?.();
-  if (!(data instanceof Uint8Array) || (data.byteOffset | data.length) & 3)
-    return;
+  const words = wordsOf(data);
+  if (!words) return;
   const length = data.length;
-  const words = new Uint32Array(data.buffer, data.byteOffset, length / 4);
   // Custom managers may return a fresh subarray of the same backing store.
   const sameStorage = () => {
     const view = pixels.getWritableScalarData();

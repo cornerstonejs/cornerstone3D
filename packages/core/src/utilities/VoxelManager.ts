@@ -1,3 +1,4 @@
+import getMinMax from './getMinMax';
 import cache from '../cache/cache';
 import {
   fitsCompactFrame,
@@ -1840,15 +1841,27 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         let compact =
           floatVolume && pixels && !(pixels instanceof Float32Array);
 
-        for (let i = 0; i < sliceSize; i++) {
-          // Choose the storage from the values in the precision of the volume.
-          const value = floatVolume ? Math.fround(sliceData[i]) : sliceData[i];
-          if (compact && !fitsCompactFrame(pixels, value)) {
-            widenCompactFrame(sliceIndex, pixels);
-            compact = false;
+        // Bytes that replace bytes, as in a mask, always fit their storage.
+        if (
+          !floatVolume &&
+          pixels instanceof Uint8Array &&
+          sliceData instanceof Uint8Array &&
+          sliceData.length
+        ) {
+          ({ min, max } = getMinMax(sliceData));
+        } else {
+          for (let i = 0; i < sliceSize; i++) {
+            // Choose the storage from the values in the precision of the volume.
+            const value = floatVolume
+              ? Math.fround(sliceData[i])
+              : sliceData[i];
+            if (compact && !fitsCompactFrame(pixels, value)) {
+              widenCompactFrame(sliceIndex, pixels);
+              compact = false;
+            }
+            if (value < min) min = value;
+            if (value > max) max = value;
           }
-          if (value < min) min = value;
-          if (value > max) max = value;
         }
 
         const frame = imageVoxelManager.scalarData;

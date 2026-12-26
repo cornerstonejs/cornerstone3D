@@ -744,7 +744,7 @@ describe('pixelMath', () => {
   });
 
   // ---------------------------------------------------------------------
-  // shared/getMinMax and imageLoader/getMinMax (near-duplicate implementations)
+  // Both DICOM import paths expose the core pixel range calculation.
   // ---------------------------------------------------------------------
   describe.each([
     ['shared/getMinMax', getMinMaxShared],

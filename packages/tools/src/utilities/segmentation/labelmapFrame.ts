@@ -177,10 +177,15 @@ export class LabelmapFrame {
    * every phase. A segment that gets a layer of its own can need all of them. */
   sources(): string[] {
     const sources = new Set<string>();
-    const { images } = this;
-    if (images)
-      forEachLabelmapImageReference(images, (source) => sources.add(source));
+    this.eachSource((source) => sources.add(source));
     return [...sources];
+  }
+
+  /** @internal Goes through `sources` in their order, with the ones that come
+   * again. */
+  eachSource(visit: (source: string) => void) {
+    const { images } = this;
+    if (images) forEachLabelmapImageReference(images, visit);
   }
 
   private get images() {

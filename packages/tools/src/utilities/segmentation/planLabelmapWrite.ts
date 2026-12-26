@@ -234,15 +234,24 @@ class Recorder {
   }
 }
 
+/** The voxels of a slice as they are now, and four of them at a time when that
+ * is the same. */
+const wordsNow = ({ values }: Slot) => ({
+  values,
+  words: wordsOf(values),
+});
+
 /** The rules for one voxel. Each mark sees the marks before it. */
 function penFor(
   edit: LabelmapEdit,
   rules: EditRules,
   slots: SliceSlots,
-  base: number,
-  exists: boolean,
+  frame: LabelmapFrame,
+  slice: number,
   recorder?: Recorder
 ): Pen {
+  const base = slice * frame.size;
+  const exists = frame.has(slice);
   const places = slots.places(rules);
   const [own] = places;
   const label = own?.split ? SPLIT_LABEL : rules.label;
@@ -339,6 +348,26 @@ function penFor(
       if (!every) return;
       for (const { slot, roles } of siblings)
         if (roles[slot.values[offset]] === Role.Replaced) slot.set(offset, 0);
+    },
+    clear() {
+      const layers = [...places, ...siblings.map(({ slot }) => slot)].map(
+        (slot) => ({ slot, ...wordsNow(slot) })
+      );
+      // An empty voxel has nothing to erase, and no lock can hold it. A word is
+      // read when it is its turn, because code of an application can run between
+      // two voxels, and the first change replaces the array.
+      const isEmpty = (word: number) => {
+        for (const layer of layers) {
+          if (layer.values !== layer.slot.values)
+            Object.assign(layer, wordsNow(layer.slot));
+          if (!layer.words || layer.words[word]) return false;
+        }
+        return true;
+      };
+      for (let i = 0; i < frame.size; i++) {
+        if (!edit.onMark && !(i & 3) && isEmpty(i >> 2)) i += 3;
+        else pen.erase(i);
+      }
     },
     stamp(image, operation) {
       const { length } = image;
@@ -529,14 +558,7 @@ function* simulate(
         const recorder = recording ? new Recorder(frame.size) : undefined;
         edit.marks.visit(
           slice,
-          penFor(
-            edit,
-            rules[n],
-            slots,
-            slice * frame.size,
-            frame.has(slice),
-            recorder
-          )
+          penFor(edit, rules[n], slots, frame, slice, recorder)
         );
         if (!recorder?.codes) continue;
         marked ||= recorder.shows;
@@ -563,14 +585,28 @@ function* simulate(
     affected,
     empty: !writes.length && !shows,
     held,
-    covers: splits.size
-      ? [...new Set(groups.flatMap(({ frame }) => frame.sources()))]
-      : [],
+    covers: splits.size ? sourcesOf(groups) : [],
     // A later edit lies above an earlier one, whichever has the first slice.
     records: records.sort((a, b) => a.edit - b.edit),
     slices:
       samePlaces && drawn.size ? [...drawn].sort((a, b) => a - b) : undefined,
   };
+}
+
+/** The source images of the layers of all frames. A copy has a frame for each
+ * image of a mask, and all of these frames go through the same list. So only a
+ * source that did not stand at this place of the last list can be a new one. */
+function sourcesOf(groups: readonly FrameEdits[]): string[] {
+  const sources = new Set<string>();
+  const last: string[] = [];
+  for (const { frame } of groups) {
+    let place = 0;
+    frame.eachSource((source) => {
+      if (last[place] !== source) sources.add((last[place] = source));
+      place++;
+    });
+  }
+  return [...sources];
 }
 
 /**
