@@ -108,7 +108,9 @@ async function fetchAndProcessMeshData(
   if (!options || !('geometryData' in options)) {
     throw new Error('Mesh must have a geometryData');
   }
-  return createMesh(url, {
+  // The geometry keeps the full id (with the scheme), the key it is cached
+  // under, so cache.getGeometry(geometry.id) finds it.
+  return createMesh(meshId, {
     ...(options.geometryData as MeshData),
     arrayBuffer: meshBuffer,
   }) as unknown as IGeometry;
