@@ -156,14 +156,27 @@ abstract class Spline implements ISpline {
    * @param u - `u` value in Parameter Space
    */
   public addControlPointAtU(u: number): ControlPointInfo {
-    const lineSegment = this._getLineSegmentAt(u);
-    const { start: startPoint, end: endPoint } = lineSegment.points;
-    const curveSegmentIndex = Math.floor(u);
+    this._update();
+
+    // `u` equal to N is the end of the last curve segment
+    const curveSegmentIndex = Math.min(
+      Math.floor(u),
+      this._curveSegments.length - 1
+    );
     const curveSegment = this._curveSegments[curveSegmentIndex];
-    const t = u - Math.floor(curveSegmentIndex);
+    const t = u - curveSegmentIndex;
+    const lineSegment = this._getLineSegmentAt(curveSegment, t);
+    const { start: startPoint, end: endPoint } = lineSegment.points;
+
+    // `t` is a position on the whole curve segment. Find the same position
+    // on the line segment that contains it.
+    const lineSegmentT = lineSegment.length
+      ? (curveSegment.length * t - lineSegment.previousLineSegmentsLength) /
+        lineSegment.length
+      : 0;
     const controlPointPos: Types.Point2 = [
-      startPoint[0] + t * (endPoint[0] - startPoint[0]),
-      startPoint[1] + t * (endPoint[1] - startPoint[1]),
+      startPoint[0] + lineSegmentT * (endPoint[0] - startPoint[0]),
+      startPoint[1] + lineSegmentT * (endPoint[1] - startPoint[1]),
     ];
 
     const insertIndex =
@@ -675,12 +688,10 @@ abstract class Spline implements ISpline {
     return curveSegmentsWithinRange;
   }
 
-  private _getLineSegmentAt(u: number): SplineLineSegment {
-    this._update();
-
-    const curveSegmentIndex = Math.floor(u);
-    const t = u - curveSegmentIndex;
-    const curveSegment = this._curveSegments[curveSegmentIndex];
+  private _getLineSegmentAt(
+    curveSegment: SplineCurveSegment,
+    t: number
+  ): SplineLineSegment {
     const { lineSegments } = curveSegment;
     const pointLength = curveSegment.length * t;
 
