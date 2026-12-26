@@ -9,6 +9,7 @@ import { findContoursFromReducedSet } from '../utilities/contours/contourFinder'
 import { processContourHoles } from '../utilities/contours/detectContourHoles';
 import { volumePlanes } from '../utilities/contours/volumePlanes';
 import { createBidirectionalForSlice } from '../utilities/segmentation/findLargestBidirectional';
+import { findSegmentBounds } from '@cornerstonejs/core/utilities/findSegmentBounds';
 import { createIsInSegmentMetadata } from '../utilities/segmentation/isLineInSegment';
 
 const { VoxelManager } = utilities;
@@ -395,6 +396,50 @@ const computeWorker = {
 
     return bidirectionalResults;
   },
+  // The outline of a segment on a slice. The filter visits every pixel of its
+  // image, so it gets only the bounds of the segment, with an empty border that
+  // closes the outline. The points are in pixels of the padded slice.
+  traceSegment: (
+    scalarData,
+    columns,
+    segmentIndex,
+    [[left, right], [top, bottom]]
+  ) => {
+    const width = right - left + 3;
+    const height = bottom - top + 3;
+    const mask = new Uint8Array(width * height);
+    for (let y = top; y <= bottom; y++) {
+      const row = (y - top + 1) * width + 1;
+      for (let x = left; x <= right; x++) {
+        mask[row + x - left] = Number(
+          scalarData[y * columns + x] === segmentIndex
+        );
+      }
+    }
+    const image = computeWorker.createVTKImageData(
+      [width, height, 1],
+      [left, top, 0],
+      [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      [1, 1, 1],
+      mask
+    );
+    // The half-value boundary preserves even an isolated foreground pixel.
+    return computeWorker.performMarchingSquares(image);
+  },
+  // A point of an outline lies halfway between the centers of two pixels. Take
+  // both from the whole slice: a grid that starts at the bounds of the segment
+  // would change the last digits of some points.
+  moveOutlineToWorld: (outline, slice) => {
+    const points = outline.getPoints().getData();
+    for (let i = 0; i < points.length; i += 3) {
+      const [x, y] = [points[i], points[i + 1]];
+      const from = slice.indexToWorld([Math.floor(x), Math.floor(y), 0]);
+      const to = slice.indexToWorld([Math.ceil(x), Math.ceil(y), 0]);
+      for (let axis = 0; axis < 3; axis++) {
+        points[i + axis] = from[axis] + 0.5 * (to[axis] - from[axis]);
+      }
+    }
+  },
   // Trace the actual acquisition planes without building or sampling a 3D grid.
   generateContourSetsFromLabelmapImages: ({ planes, indices }) => {
     const sets = indices.map((segmentIndex) => ({
@@ -404,35 +449,33 @@ const computeWorker = {
     planes.forEach(
       ({ dimensions, scalarData, origin, spacing, direction }, sliceIndex) => {
         const [width, height] = dimensions;
+        const bounds = findSegmentBounds(scalarData, [width, height], indices);
+        if (!bounds.size) return;
         // Pad outside the image. Clearing the border would lose edge voxels.
-        const stride = width + 2;
         const paddedOrigin = origin.map(
           (value, axis) =>
             value -
             spacing[0] * direction[axis] -
             spacing[1] * direction[axis + 3]
         );
+        const paddedSlice = computeWorker.createVTKImageData(
+          [width + 2, height + 2, 1],
+          paddedOrigin,
+          direction,
+          spacing
+        );
         for (const { segment, sliceContours } of sets) {
-          const id = segment.segmentIndex;
-          if (!scalarData.includes(id)) continue;
-          const mask = new Uint8Array(stride * (height + 2));
-          for (let y = 0; y < height; y++) {
-            const row = (y + 1) * stride + 1;
-            for (let x = 0; x < width; x++) {
-              mask[row + x] = Number(scalarData[y * width + x] === id);
-            }
-          }
-          const image = computeWorker.createVTKImageData(
-            [stride, height + 2, 1],
-            paddedOrigin,
-            direction,
-            spacing,
-            mask
+          const { segmentIndex } = segment;
+          if (!bounds.has(segmentIndex)) continue;
+          const outline = computeWorker.traceSegment(
+            scalarData,
+            width,
+            segmentIndex,
+            bounds.get(segmentIndex)
           );
-          // The half-value boundary preserves even an isolated foreground pixel.
-          const lines = computeWorker.performMarchingSquares(image);
+          computeWorker.moveOutlineToWorld(outline, paddedSlice);
           const contour = computeWorker.createContoursFromPolyData(
-            lines,
+            outline,
             sliceIndex
           );
           if (contour) sliceContours.push(contour);

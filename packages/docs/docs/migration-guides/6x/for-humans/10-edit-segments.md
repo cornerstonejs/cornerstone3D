@@ -252,8 +252,11 @@ await segmentation.modifySegment(tumor, 'add', async (input, otherSegments) => {
 | `false`             | Nothing changed, or the edit was cancelled or refused                                     |
 | The promise rejects | The input is wrong: another grid, a value that is not 0 or 1, no viewport for `'visible'` |
 
-Nothing is written in the last two cases. To tell the user why an edit was
-refused, listen once for the whole viewer:
+Nothing is written in the last two cases. If you registered an interpolation
+worker of your own, it gets the whole grid, and every value of its answer must be
+0 or 1, also under other segments. Before, a wrong value there was ignored.
+
+To tell the user why an edit was refused, listen once for the whole viewer:
 
 ```ts
 function onRefused(event: Types.EventTypes.ChangeRefusedEventType) {

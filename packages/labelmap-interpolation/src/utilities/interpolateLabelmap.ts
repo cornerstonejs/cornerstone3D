@@ -10,7 +10,11 @@ import {
   Enums as ToolEnums,
   type Types,
 } from '@cornerstonejs/tools';
-import { registerInterpolationWorker } from '../registerWorker';
+import {
+  isOwnWorkerRegistered,
+  registerInterpolationWorker,
+} from '../registerWorker';
+import { cropToSegment, InvalidPartError } from './cropToSegment';
 
 type InterpolationOptions = Types.SegmentTarget &
   Types.ModifySegmentOptions & {
@@ -23,6 +27,23 @@ type InterpolationOptions = Types.SegmentTarget &
       pipelinesBaseUrl?: string;
     };
   };
+
+/** With these settings the filter works in the same way wherever the segment
+ * lies. Any other one can name slices of the whole mask. */
+const PLACELESS_SETTINGS = [
+  'axis',
+  'noHeuristicAlignment',
+  'noUseDistanceTransform',
+  'pipelinesBaseUrl',
+];
+
+const isPlaceless = (configuration: object = {}) =>
+  Object.entries(configuration).every(
+    ([name, value]) =>
+      value === undefined ||
+      value === false ||
+      PLACELESS_SETTINGS.includes(name)
+  );
 
 function progress(value: number) {
   triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
@@ -67,22 +88,42 @@ export default function interpolateLabelmap({
       registerInterpolationWorker();
       progress(0);
       try {
-        const filled = await getWebWorkerManager().executeTask<Uint8Array>(
+        // The caller can change its settings while the task waits for the worker.
+        // The part that is sent fits to the ones of this moment.
+        const settings = configuration && { ...configuration };
+        const whole = {
+          mask,
+          geometry: { dimensions, origin, spacing, direction },
+        };
+        // A worker of the application can count its voxels from the start of the
+        // series. Ask now: a listener of the progress, or a getter of the settings,
+        // can have registered one.
+        const part =
+          isOwnWorkerRegistered() && isPlaceless(settings)
+            ? cropToSegment(whole)
+            : undefined;
+        const sent = part ?? whole;
+        const result = await getWebWorkerManager().executeTask<Uint8Array>(
           'interpolation',
           'interpolateLabelmap',
           {
-            mask,
-            geometry: { dimensions, origin, spacing, direction },
-            configuration,
+            mask: sent.mask,
+            geometry: sent.geometry,
+            configuration: settings,
           }
         );
-        if (signal.aborted || !filled) return;
-        // The filter saw this segment alone and also fills its neighbors.
+        if (signal.aborted || !result) return;
+        part?.paste(result);
+        const filled = part ? mask : result;
+        // The filter saw this segment alone and also fills its neighbors. A value
+        // that is no mask stays, so that `modifySegment` refuses the answer.
         const occupied = otherSegments();
         for (let i = 0; i < occupied.length; i++)
-          if (occupied[i]) filled[i] = 0;
+          if (occupied[i] && filled[i] === 1) filled[i] = 0;
         return filled;
       } catch (error) {
+        // As `modifySegment` does with the whole mask.
+        if (error instanceof InvalidPartError) throw error;
         utilities.logger.labelmapInterpolationLog.warn(
           'Could not interpolate the segment',
           error

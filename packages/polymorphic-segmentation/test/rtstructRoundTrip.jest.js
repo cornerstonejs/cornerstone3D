@@ -7,6 +7,7 @@ import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { DicomMessage } from '@dcmjs-org/legacy';
 import { generateRTSSFromRepresentation } from '../../adapters/src/adapters/Cornerstone3D/RTStruct/RTSS';
 import { datasetToPart10Buffer } from '../../adapters/test/helpers/segRoundTrip';
+import { traceWholeSlices } from '../../tools/test/wholeSliceTracer';
 import { convertContourToLabelmap } from '../src/Labelmap/convertContourToLabelmap';
 
 jest.mock('comlink', () => ({
@@ -338,6 +339,42 @@ describe.each([
       expect(await fill(mask)).toEqual(before);
       // The export reads the mask. It must never clear the border of it.
       expect(mask.pixels.map((data) => [...data])).toEqual(before);
+    }
+  );
+
+  it.each(Object.entries(orientations))(
+    'writes the points of a walk over every whole slice, %s',
+    async (_name, direction) => {
+      createMask([shapes, next, full], { direction, positions });
+      const written = await exportMask();
+      core
+        .getWebWorkerManager()
+        .executeTask.mockImplementationOnce(async (_worker, method, args) => {
+          expect(method).toBe('generateContourSetsFromLabelmapImages');
+          return traceWholeSlices(args);
+        });
+      expect(written).toEqual(await exportMask());
+      // Segment 6 is one voxel, with a point on each of its sides.
+      const [voxel] = written.rois.find(
+        (roi) => roi.segmentIndex === 6
+      ).contours;
+      const at = (i, j) =>
+        [-41.3, 12.7, 905.625].map((corner, axis) =>
+          Number(
+            (
+              corner +
+              0.6 * i * direction[axis] +
+              1.1 * j * direction[3 + axis] +
+              positions[0] * direction[6 + axis]
+            ).toFixed(4)
+          )
+        );
+      expect(voxel.points).toEqual([
+        at(9.5, 3),
+        at(10, 2.5),
+        at(10.5, 3),
+        at(10, 3.5),
+      ]);
     }
   );
 });

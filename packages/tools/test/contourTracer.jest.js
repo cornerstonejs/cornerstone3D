@@ -1,4 +1,5 @@
 import * as comlink from 'comlink';
+import vtkImageMarchingSquares from '@kitware/vtk.js/Filters/General/ImageMarchingSquares';
 import { utilities } from '@cornerstonejs/core';
 import '../src/workers/computeWorker';
 import contourFinder from '../src/utilities/contours/contourFinder';
@@ -9,6 +10,7 @@ import {
   contourData,
   decimalString,
 } from '../src/utilities/contours/rtContour';
+import { traceWholeSlices } from './wholeSliceTracer';
 
 jest.mock('comlink', () => ({ expose: jest.fn() }));
 
@@ -167,6 +169,348 @@ it('has no contour for a segment without voxels', () => {
     { segment: { segmentIndex: 1 }, sliceContours: [{ sliceIndex: 0 }] },
     { segment: { segmentIndex: 2 }, sliceContours: [] },
   ]);
+});
+
+describe('the contours of a labelmap', () => {
+  const traceSets = (planes, indices) =>
+    worker.generateContourSetsFromLabelmapImages({ planes, indices });
+  const turn = ([a, b, c]) => {
+    const [sinA, sinB, sinC] = [a, b, c].map(Math.sin);
+    const [cosA, cosB, cosC] = [a, b, c].map(Math.cos);
+    return [
+      cosA * cosB,
+      sinA * cosB,
+      -sinB,
+      cosA * sinB * sinC - sinA * cosC,
+      sinA * sinB * sinC + cosA * cosC,
+      cosB * sinC,
+      cosA * sinB * cosC + sinA * sinC,
+      sinA * sinB * cosC - cosA * sinC,
+      cosB * cosC,
+    ];
+  };
+  const directions = {
+    'straight slices': axial,
+    'sagittal slices': [0, 1, 0, 0, 0, -1, -1, 0, 0],
+    'slices tilted by 25 degrees': turn([0, (25 * Math.PI) / 180, 0]),
+    'slices turned about all axes': turn([0.31, -0.17, 2.2]),
+  };
+  // The rows of a slice, and how many outlines each of its segments has.
+  const shapes = {
+    'a segment on every border and in every corner': [
+      ['1222223', '8000004', '8000004', '7666665'],
+      [1, 1, 1, 1, 1, 1, 1, 1],
+    ],
+    'a segment with a hole, an island in it and a hole in the island': [
+      [
+        '111111111',
+        '100000001',
+        '101111101',
+        '101000101',
+        '101020101',
+        '101000101',
+        '101111101',
+        '100000001',
+        '111111111',
+      ],
+      [4, 1],
+    ],
+    'segments that touch, one of them around another': [
+      ['11222', '11232', '44222', '44000'],
+      [1, 2, 1, 1],
+    ],
+    'a segment in several pieces, two of them corner to corner': [
+      ['1000110', '0100110', '0000000', '1110002'],
+      [4, 1],
+    ],
+    'a segment on the whole slice': [['111', '111'], [1]],
+  };
+  const labelsOf = (rows) =>
+    [...new Set(rows.join(''))].map(Number).filter(Boolean).sort();
+
+  // The filter prints a time for every image.
+  beforeEach(() => {
+    jest.spyOn(console, 'time').mockImplementation(() => {});
+    jest.spyOn(console, 'timeEnd').mockImplementation(() => {});
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['inside', 2, 1],
+    ['in the top left corner', 0, 0],
+    ['at the top', 2, 0],
+    ['in the top right corner', 4, 0],
+    ['at the right', 4, 2],
+    ['in the bottom right corner', 4, 3],
+    ['at the bottom', 1, 3],
+    ['in the bottom left corner', 0, 3],
+    ['at the left', 0, 1],
+  ])('close around a single pixel %s', (_, i, j) => {
+    const scalarData = new Uint8Array(20);
+    scalarData[5 * j + i] = 1;
+    const grid = { origin: [10, 20, 30], spacing: [2, 4, 1], direction: axial };
+    const [x, y] = [10 + 2 * i, 20 + 4 * j];
+    expect(
+      traceSets([{ ...grid, dimensions: [5, 4, 1], scalarData }], [1])
+    ).toEqual([
+      {
+        segment: { segmentIndex: 1 },
+        sliceContours: [
+          {
+            sliceIndex: 0,
+            contours: [
+              { type: 'CLOSED_PLANAR', contourPoints: [0, 1, 2, 3, 0] },
+            ],
+            polyData: {
+              points: [
+                [x - 1, y, 30],
+                [x, y - 2, 30],
+                [x + 1, y, 30],
+                [x, y + 2, 30],
+              ],
+              lines: [
+                { a: 0, b: 1 },
+                { a: 1, b: 2 },
+                { a: 3, b: 0 },
+                { a: 2, b: 3 },
+              ],
+            },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it.each(Object.entries(shapes))(
+    'pass halfway between its pixels and the others: %s',
+    (_, [rows, outlines]) => {
+      const labels = labelsOf(rows);
+      const sets = traceSets([plane(rows)], labels);
+      expect(sets.map(({ segment }) => segment.segmentIndex)).toEqual(labels);
+      sets.forEach(({ sliceContours: [slice, ...others] }, n) => {
+        const is = (i, j) => rows[j]?.[i] === String(labels[n]);
+        const halfway = [];
+        rows.forEach((row, j) =>
+          [...row].forEach((__, i) => {
+            if (!is(i, j)) return;
+            if (!is(i - 1, j)) halfway.push([i - 0.5, j, 0]);
+            if (!is(i + 1, j)) halfway.push([i + 0.5, j, 0]);
+            if (!is(i, j - 1)) halfway.push([i, j - 0.5, 0]);
+            if (!is(i, j + 1)) halfway.push([i, j + 0.5, 0]);
+          })
+        );
+        const { contours, polyData } = slice;
+        expect(others).toEqual([]);
+        expect(polyData.points.map(String).sort()).toEqual(
+          halfway.map(String).sort()
+        );
+        expect(contours).toHaveLength(outlines[n]);
+        // Every point is on one outline, and every outline returns to its start.
+        expect(
+          contours.flatMap(({ contourPoints: [start, ...points] }) => {
+            expect(points.at(-1)).toBe(start);
+            return points;
+          })
+        ).toHaveLength(halfway.length);
+      });
+    }
+  );
+
+  it('mark the outlines around and in a hole', () => {
+    const [rows] =
+      shapes['a segment with a hole, an island in it and a hole in the island'];
+    const types = traceSets([plane(rows)], [1, 2]).map(({ sliceContours }) =>
+      sliceContours[0].contours.map(({ type }) => type)
+    );
+    expect(types).toEqual([
+      Array(4).fill('CLOSEDPLANAR_XOR'),
+      ['CLOSED_PLANAR'],
+    ]);
+  });
+
+  it('come from the slices that have the segment, by their number', () => {
+    const planes = [['000'], ['010'], ['000'], ['220'], ['221']].map(plane);
+    const slicesOf = (sets) =>
+      sets.map(({ segment, sliceContours }) => [
+        segment.segmentIndex,
+        sliceContours.map(({ sliceIndex }) => sliceIndex),
+      ]);
+    expect(slicesOf(traceSets(planes, [1, 2, 3]))).toEqual([
+      [1, [1, 4]],
+      [2, [3, 4]],
+      [3, []],
+    ]);
+    expect(slicesOf(traceSets([plane(['000'])], [1]))).toEqual([[1, []]]);
+    expect(traceSets([], [1])).toEqual([
+      { segment: { segmentIndex: 1 }, sliceContours: [] },
+    ]);
+  });
+
+  describe('have the points of a walk over the whole slice, to the last digit', () => {
+    // Two labels that need a wider array. Without their upper bits they would
+    // be segment 1, which is on the same slices, and the background.
+    const replace = (labels) => (label) => labels[label] ?? label;
+    const storages = [
+      ['8 bits', Uint8Array, replace({})],
+      ['16 bits', Uint16Array, replace({ 2: 257, 5: 256 })],
+      ['32 bits', Uint32Array, replace({ 2: 65537, 5: 65536 })],
+    ];
+    const grids = {
+      'around zero': ([columns, rows]) => ({
+        origin: [-0.7 * (columns / 2), -0.3 * (rows / 2), 0],
+        spacing: [0.7, 0.3, 1],
+      }),
+      'far from zero': () => ({
+        origin: [-311.37, 254.81, -873.625],
+        spacing: [0.976562, 0.703125, 3.27],
+      }),
+    };
+
+    describe.each(Object.entries(directions))('on %s', (_, direction) => {
+      it.each(storages)('stored with %s', (__, Labels, toStored) => {
+        for (const [rows] of Object.values(shapes)) {
+          const { dimensions, scalarData } = plane(rows);
+          const planes = Object.values(grids).map((grid) => ({
+            ...grid(dimensions),
+            direction,
+            dimensions,
+            scalarData: Labels.from(scalarData, toStored),
+          }));
+          const indices = labelsOf(rows).map(toStored);
+          expect(traceSets(planes, indices)).toEqual(
+            traceWholeSlices({ planes, indices })
+          );
+        }
+      });
+    });
+
+    it.each([1, 2, 3, 4])('for random masks, seed %d', (seed) => {
+      let state = seed;
+      const random = () => (state = (state * 16807) % 2147483647) / 2147483647;
+      const pick = (list) => list[Math.floor(random() * list.length)];
+      for (let n = 0; n < 40; n++) {
+        const dimensions = [pick([1, 5, 16, 33]), pick([1, 4, 17, 30]), 1];
+        const [columns, rows] = dimensions;
+        const direction = pick([
+          ...Object.values(directions),
+          turn([6 * random(), 6 * random(), 6 * random()]),
+        ]);
+        const [, Labels, toStored] = pick(storages);
+        const isNoise = random() < 0.4;
+        const makePlane = () => {
+          const scalarData = new Labels(columns * rows);
+          if (isNoise)
+            scalarData.forEach((__, i) => {
+              if (random() < 0.4) scalarData[i] = toStored(pick([1, 2, 5]));
+            });
+          // Discs over one another, and some that erase
+          for (let disc = 0; !isNoise && disc < 6; disc++) {
+            const [x, y] = [columns * random(), rows * random()];
+            const radius = 1 + (columns * random()) / 3;
+            const label = toStored(pick([0, 1, 2, 5]));
+            for (let j = 0; j < rows; j++)
+              for (let i = 0; i < columns; i++)
+                if (Math.hypot(i - x, j - y) < radius)
+                  scalarData[j * columns + i] = label;
+          }
+          return {
+            ...pick(Object.values(grids))(dimensions),
+            direction,
+            dimensions,
+            scalarData,
+          };
+        };
+        const planes = Array.from({ length: pick([1, 3]) }, makePlane);
+        const before = planes.map(({ scalarData }) => scalarData.slice());
+        // One that no voxel has, one asked for twice, and the background
+        const indices = pick([[1], [5, 1, 2], [1, 9, 2], [2, 2], [0, 1]]).map(
+          toStored
+        );
+        const sets = traceSets(planes, indices);
+        expect(sets).toEqual(traceWholeSlices({ planes, indices }));
+        expect(planes.map(({ scalarData }) => scalarData)).toEqual(before);
+      }
+    });
+  });
+
+  describe('cost', () => {
+    /** The cells that the filter looks at. A cell lies between four pixels. */
+    function countCells(run) {
+      let cells = 0;
+      jest
+        .spyOn(vtkImageMarchingSquares, 'newInstance')
+        .mockImplementation((options) => {
+          const filter = {};
+          vtkImageMarchingSquares.extend(filter, {}, options);
+          const { produceLines } = filter;
+          filter.produceLines = (...args) => {
+            cells++;
+            produceLines(...args);
+          };
+          return filter;
+        });
+      run();
+      return cells;
+    }
+    /** Blocks of 3 x 2, 1 x 1 and 5 x 4 pixels in a square slice. */
+    const blocks = (size) => {
+      const scalarData = new Uint8Array(size * size);
+      const paint = (label, left, top, width, height) => {
+        for (let j = top; j < top + height; j++)
+          scalarData.fill(label, j * size + left, j * size + left + width);
+      };
+      paint(1, 0, 0, 3, 2);
+      paint(2, size - 1, 3, 1, 1);
+      paint(3, size - 7, size - 5, 5, 4);
+      return {
+        dimensions: [size, size, 1],
+        scalarData,
+        origin: [0, 0, 0],
+        spacing: [1, 1, 1],
+        direction: axial,
+      };
+    };
+
+    it.each([16, 64, 256])(
+      'the cells at the pixels of each segment, on a slice of %d pixels a side',
+      (size) => {
+        const planes = [blocks(size), blocks(size)];
+        planes[1].scalarData.fill(0);
+        const cells = countCells(() => traceSets(planes, [1, 2, 3, 4]));
+        // One more than the pixels in each direction, for the empty border.
+        expect(cells).toBe(4 * 3 + 2 * 2 + 6 * 5);
+      }
+    );
+
+    it('the same reads of a slice, however many segments it lacks', () => {
+      const countReads = (indices) => {
+        const slice = blocks(32);
+        const { scalarData } = slice;
+        let reads = 0;
+        slice.scalarData = new Proxy(scalarData, {
+          get(_, key) {
+            const value = scalarData[key];
+            if (typeof value === 'function') {
+              // A built-in search can read all of it.
+              return (...args) => {
+                reads += scalarData.length;
+                return value.apply(scalarData, args);
+              };
+            }
+            if (typeof key === 'string' && Number(key) >= 0) reads++;
+            return value;
+          },
+        });
+        traceSets([slice], indices);
+        return reads;
+      };
+      const reads = countReads([1, 2]);
+      expect(reads).toBeGreaterThanOrEqual(32 * 32);
+      expect(
+        countReads([1, 2, ...Array.from({ length: 50 }, (_, i) => 10 + i)])
+      ).toBe(reads);
+    });
+  });
 });
 
 describe('largest bidirectional', () => {

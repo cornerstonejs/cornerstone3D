@@ -93,6 +93,24 @@ it('returns false for a missing segment and for a failed worker', async () => {
   expect(history.canUndo).toBe(false);
 });
 
+it('refuses a wrong value of the worker, also under another segment', async () => {
+  const before = voxels();
+  getWebWorkerManager().executeTask.mockImplementation(
+    async (_worker, _method, { mask }) => {
+      const result = mask.slice();
+      result[on(1)[0]] = 1;
+      // Segment 2 has this voxel.
+      result[lesions[2][0]] = 2;
+      return result;
+    }
+  );
+  await expect(interpolate(target)).rejects.toThrow(
+    'Expected a binary segment mask'
+  );
+  expect(voxels()).toEqual(before);
+  expect(history.canUndo).toBe(false);
+});
+
 it('needs images that are one regular grid', async () => {
   closeScene();
   openScene({ slices: 4, gap: true });

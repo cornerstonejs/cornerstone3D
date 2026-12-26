@@ -5562,6 +5562,11 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   `SEGMENTATION_DATA_MODIFIED` fires once for a stroke. Removing small
   islands takes back only what the stroke added. In 5.x it could erase older
   parts of the segment.
+- **A worker of your own can still interpolate a labelmap.** If you register one
+  as `interpolation`, `interpolate` gives it `{ mask, geometry, configuration }`
+  of the whole series, and it answers with a mask of the same size. With a value
+  other than 0 and 1 `interpolate` rejects, also when another segment holds that
+  voxel.
 - **The region window tool reads the right pixels.** `WindowLevelRegionTool`
   measures the region that you drew, on colour images and turned views too.
   A region without pixels changes nothing. An oblique slice stays as it is,
