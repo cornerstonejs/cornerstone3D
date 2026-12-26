@@ -1,21 +1,28 @@
+import { mountedViews } from '../../display/mounted';
+import { ChangeTypes } from '../../enums';
+import type { AnnotationModifiedEventType } from '../../types/EventTypes';
+import filterAnnotationsForDisplay from '../../utilities/planar/filterAnnotationsForDisplay';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
-/**
- * This is a callback function that is called when an annotation is modified.
- * Since we are throttling the cachedStats calculation for annotation tools,
- * we need to trigger a final render for the annotation. so that the annotation
- * textBox is updated.
- * Todo: This will trigger all the annotation tools to re-render, although DOM
- * will update those that have changed, but more efficient would be to only
- * update the changed annotation.
- * Todo: A better way is to extract the textBox render logic from the renderAnnotation
- * of all tools and just trigger a render for that (instead of the entire annotation., even if
- * no svg update happens since the attributes for handles are the same)
- */
-function annotationModifiedListener(evt): void {
-  const { viewportId, renderingEngineId } = evt.detail;
-  if (viewportId && renderingEngineId)
+function annotationModifiedListener(evt: AnnotationModifiedEventType): void {
+  const { annotation, changeType, viewportId, renderingEngineId } = evt.detail;
+  if (viewportId && renderingEngineId) {
     triggerAnnotationRender({ viewportId, renderingEngineId });
+  }
+
+  // A throttled calculation reports only its last caller. Other panes may
+  // have drawn the same annotation with the previous value before it ran.
+  if (changeType !== ChangeTypes.StatsUpdated || !annotation) return;
+  for (const viewport of mountedViews()) {
+    if (
+      viewport.id === viewportId &&
+      viewport.renderingEngineId === renderingEngineId
+    )
+      continue;
+    if (filterAnnotationsForDisplay(viewport, [annotation]).length) {
+      triggerAnnotationRender(viewport);
+    }
+  }
 }
 
 export default annotationModifiedListener;
