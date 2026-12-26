@@ -1,7 +1,7 @@
 import cache from '../cache/cache';
 import Events from '../enums/Events';
 import MetadataModules from '../enums/MetadataModules';
-import { ImageQualityStatus } from '../enums';
+import { ImageQualityStatus, RequestType } from '../enums';
 import eventTarget from '../eventTarget';
 import genericMetadataProvider from '../utilities/genericMetadataProvider';
 import ProgressiveIterator from '../utilities/ProgressiveIterator';
@@ -25,6 +25,7 @@ import type {
   RetrieveOptions,
 } from '../types';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
+import imageRetrievalPoolManager from '../requestPool/imageRetrievalPoolManager';
 import { expectedImageQuality } from './retrieveQuality';
 import * as metaData from '../metaData';
 import { applyModalityLUT } from '../utilities/applyModalityLUT';
@@ -94,6 +95,28 @@ function getRequestedImageQualityStatus(
 const expectedQualities = new WeakMap<IImageLoadObject, ImageQualityStatus>();
 
 /**
+ * Lets the download of an image pass the ones that wait before it, when the user
+ * asks for an image that a background load has asked for already. Like the image
+ * loaders, it takes a request without a type for one of the user.
+ */
+function hurryRetrieval(
+  imageId: string,
+  {
+    requestType = RequestType.Interaction,
+    additionalDetails,
+    priority,
+  }: ImageLoaderOptions
+): void {
+  if (requestType === RequestType.Interaction) {
+    imageRetrievalPoolManager.moveToInteraction(
+      imageId,
+      additionalDetails,
+      priority
+    );
+  }
+}
+
+/**
  * Loads an image with `load`, after the request of another consumer that asks
  * for a lower quality than these options. The cache holds one request for each
  * image, so the better one waits for it. The reduced image is delivered
@@ -111,6 +134,10 @@ function loadAtRequestedQuality(
   const reduced = options.ignoreCache
     ? undefined
     : cache.getImageLoadObject(imageId);
+
+  if (reduced && !cache.isLoaded(imageId)) {
+    hurryRetrieval(imageId, options);
+  }
 
   if (
     !reduced ||
@@ -471,7 +498,7 @@ export function createAndCacheDerivedImage(
     },
   });
 
-  const localImage = createAndCacheLocalImage(imageId, {
+  const localImage = cacheLocalImage(imageId, 'new', {
     scalarData: imageScalarData,
     onCacheAdd,
     skipCreateBuffer,
@@ -566,6 +593,18 @@ export function createAndCacheDerivedImages(
 
 export function createAndCacheLocalImage(
   imageId: string,
+  options: LocalImageOptions
+): IImage {
+  return cacheLocalImage(imageId, 'supplied', options);
+}
+
+/**
+ * @param pixels - 'new' when this module made `scalarData` for the image, so
+ * that it holds only zeros
+ */
+function cacheLocalImage(
+  imageId: string,
+  pixels: 'new' | 'supplied',
   options: LocalImageOptions
 ): IImage {
   const {
@@ -727,11 +766,14 @@ export function createAndCacheLocalImage(
     voxelManager.setFromScalarData(scalarDataToUse);
   }
 
-  // Calculate min and max pixel values
+  // Calculate min and max pixel values. The first pixel of a blank image tells
+  // both: a search would take longer than all the rest of a new mask.
   let minPixelValue = scalarDataToUse[0];
   let maxPixelValue = scalarDataToUse[0];
+  const isBlank = pixels === 'new' || !scalarData;
+  const searchedPixels = isBlank ? 1 : scalarDataToUse.length;
 
-  for (let i = 1; i < scalarDataToUse.length; i++) {
+  for (let i = 1; i < searchedPixels; i++) {
     if (scalarDataToUse[i] < minPixelValue) {
       minPixelValue = scalarDataToUse[i];
     }

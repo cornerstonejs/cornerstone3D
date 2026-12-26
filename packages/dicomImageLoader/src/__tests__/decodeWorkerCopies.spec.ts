@@ -100,18 +100,23 @@ function startWorker() {
 const frameOf = (value: number) =>
   Uint8Array.from({ length: FRAME_BYTES }, (_, i) => (value + i) % 251);
 
+/** The image ids name the bits of a sample, 8 without a number. */
 function pixelModule(type: string, imageId: string) {
-  return type === 'imagePixelModule' && imageId.includes('copies')
-    ? {
-        samplesPerPixel: 1,
-        photometricInterpretation: 'MONOCHROME2',
-        rows: SIZE,
-        columns: SIZE,
-        bitsAllocated: 8,
-        bitsStored: 8,
-        pixelRepresentation: 0,
-      }
-    : undefined;
+  if (type !== 'imagePixelModule' || !imageId.includes('copies')) {
+    return;
+  }
+
+  const bits = Number(/copies(\d+)/.exec(imageId)?.[1] ?? 8);
+
+  return {
+    samplesPerPixel: 1,
+    photometricInterpretation: 'MONOCHROME2',
+    rows: SIZE,
+    columns: SIZE,
+    bitsAllocated: bits,
+    bitsStored: bits,
+    pixelRepresentation: 0,
+  };
 }
 
 const pixelsOf = (image) => Array.from(image.getPixelData());
@@ -230,6 +235,93 @@ describe('a wadors frame', () => {
     ]);
     expect(copied.toPage).toEqual([0, 0]);
   });
+});
+
+describe('a native frame that starts anywhere in its response', () => {
+  const { fetch: originalFetch, XMLHttpRequest: originalXhr } = globalThis;
+  const text = (value: string) =>
+    Uint8Array.from(value, (c) => c.charCodeAt(0));
+
+  /** A response whose frame starts at this place past a multiple of eight. */
+  function responseOf(frame: Uint8Array, place: number) {
+    const start =
+      '--part\r\nContent-Type: application/octet-stream; transfer-syntax=1.2.840.10008.1.2.1\r\nX-Pad: ';
+    const padding = (place - start.length - 4 + 800) % 8;
+    const header = text(`${start}${'p'.repeat(padding)}\r\n\r\n`);
+    const end = text('\r\n--part--\r\n');
+    const body = new Uint8Array(header.length + frame.length + end.length);
+
+    expect(header.length % 8).toBe(place);
+    body.set(header);
+    body.set(frame, header.length);
+    body.set(end, header.length + frame.length);
+
+    return body;
+  }
+
+  /** Answers a plain request, and a streamed one in two pieces. */
+  function serve(body: Uint8Array) {
+    const contentType = 'multipart/related; boundary=part';
+    const pieces = [body.slice(0, 200), body.slice(200)];
+
+    globalThis.XMLHttpRequest = class {
+      readyState = 4;
+      status = 200;
+      response = body.slice().buffer;
+      onreadystatechange?: (event: unknown) => void;
+      open() {}
+      setRequestHeader() {}
+      getResponseHeader = () => contentType;
+      send() {
+        this.onreadystatechange?.({});
+      }
+    } as never;
+    globalThis.fetch = (async () => ({
+      status: 200,
+      headers: new Map([['content-type', contentType]]),
+      body: {
+        getReader: () => ({
+          read: async () => ({ done: !pieces.length, value: pieces.shift() }),
+        }),
+      },
+    })) as never;
+  }
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    globalThis.XMLHttpRequest = originalXhr;
+  });
+
+  it.each([
+    [8, 'a plain request', {}],
+    [16, 'a plain request', {}],
+    [32, 'a plain request', {}],
+    [8, 'a stream', { streaming: true, initialChunkSize: 150 }],
+    [16, 'a stream', { streaming: true, initialChunkSize: 150 }],
+    [32, 'a stream', { streaming: true, initialChunkSize: 150 }],
+  ])(
+    'has its samples of %d bits after %s',
+    async (bits, _, retrieveOptions) => {
+      const samples = Array.from(
+        { length: SIZE * SIZE },
+        (_, i) => (i * 7) % 251
+      );
+      const Samples = { 8: Uint8Array, 16: Uint16Array, 32: Uint32Array }[bits];
+      const frame = new Uint8Array(Samples.from(samples).buffer);
+
+      for (let place = 0; place < 8; place++) {
+        serve(responseOf(frame, place));
+        const image = await loadWadors(
+          `wadors:https://server/copies${bits}/${place}/frames/1`,
+          { retrieveOptions } as unknown as CornerstoneWadoRsLoaderOptions
+        ).promise;
+
+        expect([place, pixelsOf(image)]).toEqual([place, samples]);
+      }
+      // The decode gets bytes of its own, which go to the worker without a copy.
+      expect(copied.toWorker).toEqual(new Array(8).fill(0));
+    }
+  );
 });
 
 describe('a frame of a multi-frame file', () => {

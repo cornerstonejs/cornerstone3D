@@ -32,6 +32,8 @@ const server = {
   startsEmpty: false,
   /** The bytes of the frame. */
   content: frame,
+  /** What separates the parts of a multipart answer. A server can change it. */
+  boundary: 'part',
   /** Lets a page of another origin read Content-Range. */
   exposesRange: true,
   /** The status of each answer, when it is an error. */
@@ -113,9 +115,11 @@ function multipart(content: Uint8Array) {
   const bytes = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
 
   return Uint8Array.from([
-    ...bytes('--part\r\nContent-Type: application/octet-stream\r\n\r\n'),
+    ...bytes(
+      `--${server.boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`
+    ),
     ...content,
-    ...bytes('\r\n--part--'),
+    ...bytes(`\r\n--${server.boundary}--`),
   ]);
 }
 
@@ -135,6 +139,7 @@ beforeEach(() => {
     pieces: 1,
     startsEmpty: false,
     content: frame,
+    boundary: 'part',
     exposesRange: true,
     errors: [],
     breaksAfter: Infinity,
@@ -335,6 +340,42 @@ describe('a stream that breaks', () => {
       ImageQualityStatus.FULL_RESOLUTION
     );
   });
+});
+
+describe('a stream for a frame that was streamed before', () => {
+  // A retry and a later stage of a load use the same options again.
+  it.each([
+    ['ended, without a length', Infinity, false],
+    ['ended, with a length', Infinity, true],
+    ['broke, without a length', 2, false],
+    ['broke, with a length', 2, true],
+  ])(
+    'ends at the boundary of its own answer, when the one before %s',
+    async (_, breaksAfter, sendsLength) => {
+      const options = {
+        retrieveOptions: {
+          streaming: true,
+          initialChunkSize: 100,
+          chunkSize: 100,
+        },
+      } as CornerstoneWadoRsLoaderOptions;
+      Object.assign(server, {
+        contentType: 'multipart/related; type="application/octet-stream"',
+        sendsLength,
+        pieces: 4,
+        breaksAfter,
+      });
+      await loadImage(imageId, options).promise.catch(() => undefined);
+
+      Object.assign(server, {
+        boundary: 'the-next-one',
+        breaksAfter: Infinity,
+      });
+      await loadImage(imageId, options).promise;
+
+      expect(Array.from(decoded().at(-1))).toEqual(Array.from(frame));
+    }
+  );
 });
 
 describe('a stream without a frame', () => {

@@ -1,6 +1,8 @@
 import type { Types, Enums } from '@cornerstonejs/core';
 import { logging } from '@cornerstonejs/metadata';
 import { getOptions } from './options';
+import promiseFrom from './promiseFrom';
+import type { DownloadWatch } from './watchDownload';
 import type {
   LoaderXhrRequestError,
   LoaderXhrRequestPromise,
@@ -34,13 +36,15 @@ type RangeRetrieveOptions = Types.RangeRetrieveOptions;
  * @param url - including an fsiz parameter
  * @param imageId - to fetch for
  * @param defaultHeaders  - to add to the request
+ * @param watch - learns when the request is sent and when data arrives
  * @returns Compressed image data
  */
 export default function rangeRequest(
   url: string,
   imageId: string,
   defaultHeaders: Record<string, string> = {},
-  options: CornerstoneWadoRsLoaderOptions = {}
+  options: CornerstoneWadoRsLoaderOptions = {},
+  watch?: DownloadWatch
 ): LoaderXhrRequestPromise<{
   contentType: string;
   pixelData: Uint8Array;
@@ -71,13 +75,12 @@ export default function rangeRequest(
   };
 
   // Make the request for the streamable image frame (i.e. HTJ2K)
-  const promise = new Promise<{
+  const promise = promiseFrom<{
     contentType: string;
     pixelData: Uint8Array;
     percentComplete: number;
     imageQualityStatus: Enums.ImageQualityStatus;
     extractDone: boolean;
-    // eslint-disable-next-line no-async-promise-executor
   }>(async (resolve, reject) => {
     try {
       const beforeSendHeaders = await globalOptions.beforeSend?.(
@@ -105,7 +108,8 @@ export default function rangeRequest(
         url,
         headers,
         byteRange,
-        streamingData
+        streamingData,
+        watch
       );
 
       // Resolve promise with the first range, so it can be passed through to
@@ -146,7 +150,8 @@ async function fetchRangeAndAppend(
   url: string,
   headers: Record<string, string>,
   range: [number, number | ''],
-  streamingData
+  streamingData,
+  watch?: DownloadWatch
 ) {
   if (range) {
     headers = Object.assign(headers, {
@@ -157,6 +162,7 @@ async function fetchRangeAndAppend(
   if (range[1] && encodedData?.byteLength > range[1]) {
     return streamingData;
   }
+  watch?.onSent();
   const response = await fetch(url, {
     headers,
     signal: undefined,
@@ -177,6 +183,7 @@ async function fetchRangeAndAppend(
   }
 
   const responseArrayBuffer = await response.arrayBuffer();
+  watch?.onData();
   const responseTypedArray = new Uint8Array(responseArrayBuffer);
 
   // Append new data

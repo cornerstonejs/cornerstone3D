@@ -16,6 +16,7 @@ interface RequestDetailsInterface {
   requestFn: () => Promise<IImage | void>;
   type: RequestType;
   additionalDetails: AdditionalDetails;
+  onRemoved?: () => void;
 }
 
 type RequestPool = {
@@ -70,11 +71,10 @@ type RequestPool = {
  * ### ImageRetrievalPoolManager
  * You don't need to directly use the imageRetrievalPoolManager to load images
  * since the imageLoadPoolManager will automatically use it for retrieval. However,
- * maximum number of concurrent requests can be set by calling `setMaxConcurrentRequests`.
+ * maximum number of concurrent requests can be set by calling `setMaxSimultaneousRequests`.
  */
 class RequestPoolManager {
   private id: string;
-  private awake: boolean;
   private requestPool: RequestPool;
   private numRequests = {
     [RequestType.Interaction]: 0,
@@ -109,7 +109,6 @@ class RequestPoolManager {
     };
 
     this.grabDelay = 5;
-    this.awake = false;
 
     this.numRequests = {
       [RequestType.Interaction]: 0,
@@ -175,19 +174,24 @@ class RequestPoolManager {
    * For instance the volumeId for the volume requests
    * @param priority - Priority number for each category of requests. Its default
    * value is priority 0. The lower the priority number, the higher the priority number
+   * @param onRemoved - Called when the request is taken out of the pool before it
+   * was sent (`filterRequests`, `clearRequestStack`), for a caller that has already
+   * promised the result to someone.
    *
    */
   public addRequest(
     requestFn: () => Promise<IImage | void>,
     type: RequestType,
     additionalDetails: Record<string, unknown>,
-    priority = 0
+    priority = 0,
+    onRemoved?: () => void
   ): void {
     // Describe the request
     const requestDetails: RequestDetailsInterface = {
       requestFn,
       type,
       additionalDetails,
+      onRemoved,
     };
 
     // Check if the priority group exists on the request type
@@ -210,16 +214,81 @@ class RequestPoolManager {
   public filterRequests(
     filterFunction: (requestDetails: RequestDetailsInterface) => boolean
   ): void {
+    const removed: RequestDetailsInterface[] = [];
+
     Object.keys(this.requestPool).forEach((type: string) => {
       const requestType = this.requestPool[type];
       Object.keys(requestType).forEach((priority) => {
         requestType[priority] = requestType[priority].filter(
           (requestDetails: RequestDetailsInterface) => {
-            return filterFunction(requestDetails);
+            const isKept = filterFunction(requestDetails);
+
+            if (!isKept) {
+              removed.push(requestDetails);
+            }
+            return isKept;
           }
         );
       });
     });
+    removed.forEach(({ onRemoved }) => onRemoved?.());
+  }
+
+  /**
+   * Brings the waiting requests of an image forward when the user now waits for
+   * it, and a background load asked for it before. They become requests of the
+   * user: they get the place and the details that a new request of type
+   * interaction would get, so what removes the requests of the background load
+   * leaves them alone. One that has a better place keeps it.
+   *
+   * An image can wait more than once, for example when it left the cache and was
+   * asked for again. The pool cannot tell which request the user waits for, so
+   * all of them move. A request that runs stays as it is.
+   *
+   * @internal
+   * @param imageId - The image that the user waits for
+   * @param additionalDetails - The details of the request of the user
+   * @param priority - The priority of the request of the user, or that of the
+   * waiting request when the user gave none
+   */
+  public moveToInteraction(
+    imageId: string,
+    additionalDetails?: Record<string, unknown>,
+    priority?: number
+  ): void {
+    const isOfImage = (request: RequestDetailsInterface) =>
+      request.additionalDetails?.imageId === imageId;
+    const moved: { request: RequestDetailsInterface; priority: number }[] = [];
+
+    Object.entries(this.requestPool).forEach(([type, requestsByPriority]) => {
+      Object.entries(requestsByPriority).forEach(([key, requests]) => {
+        const present = Number(key);
+        const wanted = priority ?? present;
+        const hasBetterPlace =
+          type === RequestType.Interaction && present <= wanted;
+
+        if (hasBetterPlace || !requests.some(isOfImage)) {
+          return;
+        }
+
+        requestsByPriority[key] = requests.filter(
+          (request) => !isOfImage(request)
+        );
+        requests
+          .filter(isOfImage)
+          .forEach((request) => moved.push({ request, priority: wanted }));
+      });
+    });
+
+    moved.forEach(({ request, priority: wanted }) =>
+      this.addRequest(
+        request.requestFn,
+        RequestType.Interaction,
+        { ...additionalDetails, imageId },
+        wanted,
+        request.onRemoved
+      )
+    );
   }
 
   /**
@@ -233,7 +302,12 @@ class RequestPoolManager {
     if (!this.requestPool[type]) {
       throw new Error(`No category for the type ${type} found`);
     }
+    const removed: RequestDetailsInterface[] = Object.values(
+      this.requestPool[type] as Record<number, RequestDetailsInterface[]>
+    ).flat();
+
     this.requestPool[type] = { 0: [] };
+    removed.forEach(({ onRemoved }) => onRemoved?.());
   }
 
   private sendRequests(type) {
@@ -241,12 +315,16 @@ class RequestPoolManager {
     let syncImageCount = 0;
 
     for (let i = 0; i < requestsToSend; i++) {
+      // A request can ask for others when it is sent, and those took places too.
+      if (this.numRequests[type] >= this.maxNumRequests[type]) {
+        break;
+      }
+
       const requestDetails = this.getNextRequest(type);
       if (requestDetails === null) {
-        return false;
+        return;
       } else if (requestDetails) {
         this.numRequests[type]++;
-        this.awake = true;
 
         let requestResult;
         try {
@@ -270,8 +348,6 @@ class RequestPoolManager {
     if (syncImageCount) {
       this.startAgain();
     }
-
-    return true;
   }
 
   private getNextRequest(type): RequestDetailsInterface | null {
@@ -286,29 +362,20 @@ class RequestPoolManager {
   }
 
   protected startGrabbing(): void {
-    const hasRemainingInteractionRequests = this.sendRequests(
-      RequestType.Interaction
-    );
-    const hasRemainingThumbnailRequests = this.sendRequests(
-      RequestType.Thumbnail
-    );
-    const hasRemainingPrefetchRequests = this.sendRequests(
-      RequestType.Prefetch
-    );
-    const hasRemainingComputeRequests = this.sendRequests(RequestType.Compute);
+    this.sendRequests(RequestType.Interaction);
+    this.sendRequests(RequestType.Thumbnail);
+    this.sendRequests(RequestType.Prefetch);
+    this.sendRequests(RequestType.Compute);
+  }
 
-    if (
-      !hasRemainingInteractionRequests &&
-      !hasRemainingThumbnailRequests &&
-      !hasRemainingPrefetchRequests &&
-      !hasRemainingComputeRequests
-    ) {
-      this.awake = false;
-    }
+  private hasWaitingRequests(): boolean {
+    return Object.values(this.requestPool).some((requestsByPriority) =>
+      Object.values(requestsByPriority).some(({ length }) => length > 0)
+    );
   }
 
   protected startAgain(): void {
-    if (!this.awake) {
+    if (!this.hasWaitingRequests()) {
       return;
     }
 

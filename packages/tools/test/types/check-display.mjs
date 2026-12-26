@@ -187,6 +187,8 @@ const humanInputs = {
     import {
       cache,
       displaySetRegistry,
+      Enums,
+      imageRetrievalPoolManager,
       utilities,
       type Types,
     } from '@cornerstonejs/core';

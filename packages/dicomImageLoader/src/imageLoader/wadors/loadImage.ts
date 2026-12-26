@@ -7,9 +7,11 @@ import { Enums as csCoreEnums, type Types } from '@cornerstonejs/core';
 import { logging } from '@cornerstonejs/metadata';
 
 import createImage from '../createImage';
-import getPixelData from './getPixelData';
+import requestFrame from '../internal/requestFrame';
+import { streamRequestForDecode } from '../internal/streamRequest';
 import { loadImageFromCompressedFrameRegistry } from './loadImageFromRegistry';
 import { DEFAULT_MS_BETWEEN_DECODE } from '../internal/retrieveDefaults';
+import watchDownload from '../internal/watchDownload';
 import type { DICOMLoaderIImage, DICOMLoaderImageOptions } from '../../types';
 
 const log = logging.loaderLog.getLogger('wadors');
@@ -177,17 +179,40 @@ function loadImageFromNetwork(
   const uncompressedIterator = new ProgressiveIterator<DICOMLoaderIImage>(
     'decompress'
   );
+  /**
+   * Retrieves the frame, and decodes it as it arrives. The promise settles when
+   * the last byte is there or the request has failed, because the retrieval pool
+   * counts the request until then, or when its server is silent for too long. It
+   * does not wait for the decode, which the pool of the workers counts, and it
+   * never rejects: the image does.
+   */
   async function sendXHR(imageURI: string, imageId: string, mediaType: string) {
-    uncompressedIterator.generate(async (it) => {
+    const watch = watchDownload(imageURI);
+    let compressedIt;
+
+    try {
       // get the pixel data from the server
-      const compressedIt = ProgressiveIterator.as(
-        getPixelData(imageURI, imageId, mediaType, options)
+      compressedIt = ProgressiveIterator.as(
+        requestFrame(
+          imageURI,
+          imageId,
+          mediaType,
+          options,
+          streamRequestForDecode,
+          watch
+        )
       );
+    } catch (error) {
+      log.warn("Couldn't retrieve", error);
+      uncompressedIterator.reject(error as Error);
+      return;
+    }
+
+    uncompressedIterator.generate(async (it) => {
       let lastDecodeLevel = 10;
       let lastDecodeTime = 0;
       for await (const result of compressedIt) {
         const {
-          pixelData,
           imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION,
           percentComplete,
           done = true,
@@ -236,7 +261,7 @@ function loadImageFromNetwork(
           };
           const image = (await createImage(
             imageId,
-            pixelData,
+            result.readPixelData?.() ?? result.pixelData,
             transferSyntax,
             useOptions
           )) as DICOMLoaderIImage;
@@ -261,6 +286,8 @@ function loadImageFromNetwork(
         }
       }
     });
+
+    await watch.endOrSilence(compressedIt.getDonePromise());
   }
 
   const requestType =
@@ -273,7 +300,14 @@ function loadImageFromNetwork(
     sendXHR.bind(this, uri, imageId, mediaType),
     requestType,
     additionalDetails,
-    priority
+    priority,
+    () =>
+      uncompressedIterator.reject(
+        Object.assign(
+          new Error(`The request of ${imageId} was removed before it was sent`),
+          { name: 'AbortError' }
+        )
+      )
   );
 
   return {
