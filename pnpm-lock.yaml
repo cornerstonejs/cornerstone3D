@@ -678,6 +678,9 @@ importers:
 
   packages/codemods:
     dependencies:
+      '@vue/compiler-sfc':
+        specifier: 3.5.48
+        version: 3.5.48
       codemod:
         specifier: 1.18.7
         version: 1.18.7
@@ -1379,10 +1382,24 @@ packages:
       }
     engines: { node: '>=6.9.0' }
 
+  '@babel/helper-string-parser@7.29.20':
+    resolution:
+      {
+        integrity: sha512-sPRQqeKNPZPktD7DhGmytVyH0Ay2SSAMww5db18ElaHSYjeQAJU6sDteBQSNRK9lJyOMPReVD5AzsFDAE2vhew==,
+      }
+    engines: { node: '>=6.9.0' }
+
   '@babel/helper-string-parser@7.29.7':
     resolution:
       {
         integrity: sha512-Pb5ijPrZ89GDH8223L4UP8i6QApWxs04RbPQJTeWDV0/keR2E36MeKnyr6LYmUUvqRRI+Iv87SuF1W6ErINzYw==,
+      }
+    engines: { node: '>=6.9.0' }
+
+  '@babel/helper-validator-identifier@7.29.20':
+    resolution:
+      {
+        integrity: sha512-k1kpe/n+l8pQW3pgxjRZQbnesfk1DSQpVV7pQ98VEe0EtK4LD79cFg576z6epzA/5WsKv5Gm866TD2tkH2+kvA==,
       }
     engines: { node: '>=6.9.0' }
 
@@ -1413,6 +1430,14 @@ packages:
         integrity: sha512-1k2lAGRMfHTcwuNYcCNUmaUffmQv8KWMfh2iJUUeRlwlwH4FdNG7mfPI10NPfLHJFThE4Tyr4mv7kTNZOiPuBg==,
       }
     engines: { node: '>=6.9.0' }
+
+  '@babel/parser@7.29.21':
+    resolution:
+      {
+        integrity: sha512-PBD4t1z/yythmTKxpfqMBzoILri96GfWiGk/oB9N6D9dRdX+8MRgv7SWuS2JKGMgqzPv8OmCRjQndxa0y9km7Q==,
+      }
+    engines: { node: '>=6.0.0' }
+    hasBin: true
 
   '@babel/parser@7.29.7':
     resolution:
@@ -2287,6 +2312,13 @@ packages:
     resolution:
       {
         integrity: sha512-EhlfNQtZ+NK22w5BM61ciuiq1m58ed33Wr1Xan//ZRTy6hgjnwyCffRYwzsGXdASJSUJ1guZILsErh1eQcl+zw==,
+      }
+    engines: { node: '>=6.9.0' }
+
+  '@babel/types@7.29.20':
+    resolution:
+      {
+        integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==,
       }
     engines: { node: '>=6.9.0' }
 
@@ -6561,6 +6593,36 @@ packages:
         integrity: sha512-fy9am/HWxbaGt/Sawrp90vt6Y6jQwf1RX77cz3uwoJwJVMli/e1IEwRPnMNJ7vKfPTwo0diXifkpPvwH9v7nGA==,
       }
 
+  '@vue/compiler-core@3.5.48':
+    resolution:
+      {
+        integrity: sha512-CmXQCSb3UJMwFzkKU1fHj6q/Ab36BsNwfSmeHF1L1DRNVGwkzOhVoIFtNb3oro0E24OoZWKp2mAe/LYi3wPFjg==,
+      }
+
+  '@vue/compiler-dom@3.5.48':
+    resolution:
+      {
+        integrity: sha512-KDOIgoJuUh6kyFpNLG7My2dqSZqlPetdjT7sFXa5WjVgWK07DlBDK17gqhb7uct/OEaxDJ9+CbQKVFbmDZiGEQ==,
+      }
+
+  '@vue/compiler-sfc@3.5.48':
+    resolution:
+      {
+        integrity: sha512-rrjRGfB2DJ46s65ZY7dXjsxaG44inSUEemPYp06WibTFQib8+7lm/eRWuvg5eOT/8+xK/24CFKHg3nihJLvxFQ==,
+      }
+
+  '@vue/compiler-ssr@3.5.48':
+    resolution:
+      {
+        integrity: sha512-rxudMgbXZf8jf0/mUsCtEZd8i/M12aaShdDArimKTMq52saExdGsCR33yt7ylSJHwDFVF3WZp/IGnfRCAMFN1Q==,
+      }
+
+  '@vue/shared@3.5.48':
+    resolution:
+      {
+        integrity: sha512-ikUHOOKXU+tw2kbPWqEh++rIOXac/ruO7RCEn+iQV0QrtwZUTdBrfmx+i54QyNXLMx5FKxtXcX8jJolwA1WVgw==,
+      }
+
   '@web3-storage/car-block-validator@1.2.2':
     resolution:
       {
@@ -9475,6 +9537,13 @@ packages:
     resolution:
       {
         integrity: sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==,
+      }
+    engines: { node: '>=0.12' }
+
+  entities@7.0.1:
+    resolution:
+      {
+        integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==,
       }
     engines: { node: '>=0.12' }
 
@@ -13706,6 +13775,14 @@ packages:
     engines: { node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1 }
     hasBin: true
 
+  nanoid@3.3.20:
+    resolution:
+      {
+        integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==,
+      }
+    engines: { node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1 }
+    hasBin: true
+
   napi-build-utils@2.0.0:
     resolution:
       {
@@ -15457,6 +15534,13 @@ packages:
       }
     engines: { node: ^10 || ^12 || >=14 }
 
+  postcss@8.5.35:
+    resolution:
+      {
+        integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==,
+      }
+    engines: { node: ^10 || ^12 || >=14 }
+
   prebuild-install@7.1.3:
     resolution:
       {
@@ -16854,6 +16938,13 @@ packages:
         integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==,
       }
     engines: { node: '>=0.10.0' }
+
+  source-map-js@1.3.0:
+    resolution:
+      {
+        integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==,
+      }
+    engines: { node: '>=6.0.0' }
 
   source-map-support@0.5.13:
     resolution:
@@ -19322,7 +19413,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@babel/helper-string-parser@7.29.20': {}
+
   '@babel/helper-string-parser@7.29.7': {}
+
+  '@babel/helper-validator-identifier@7.29.20': {}
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
@@ -19348,6 +19443,10 @@ snapshots:
     dependencies:
       '@babel/template': 7.29.7
       '@babel/types': 7.29.7
+
+  '@babel/parser@7.29.21':
+    dependencies:
+      '@babel/types': 7.29.20
 
   '@babel/parser@7.29.7':
     dependencies:
@@ -20660,6 +20759,11 @@ snapshots:
       debug: 4.4.3(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
+
+  '@babel/types@7.29.20':
+    dependencies:
+      '@babel/helper-string-parser': 7.29.20
+      '@babel/helper-validator-identifier': 7.29.20
 
   '@babel/types@7.29.7':
     dependencies:
@@ -24131,6 +24235,38 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.0
 
+  '@vue/compiler-core@3.5.48':
+    dependencies:
+      '@babel/parser': 7.29.21
+      '@vue/shared': 3.5.48
+      entities: 7.0.1
+      estree-walker: 2.0.2
+      source-map-js: 1.3.0
+
+  '@vue/compiler-dom@3.5.48':
+    dependencies:
+      '@vue/compiler-core': 3.5.48
+      '@vue/shared': 3.5.48
+
+  '@vue/compiler-sfc@3.5.48':
+    dependencies:
+      '@babel/parser': 7.29.21
+      '@vue/compiler-core': 3.5.48
+      '@vue/compiler-dom': 3.5.48
+      '@vue/compiler-ssr': 3.5.48
+      '@vue/shared': 3.5.48
+      estree-walker: 2.0.2
+      magic-string: 0.30.21
+      postcss: 8.5.35
+      source-map-js: 1.3.0
+
+  '@vue/compiler-ssr@3.5.48':
+    dependencies:
+      '@vue/compiler-dom': 3.5.48
+      '@vue/shared': 3.5.48
+
+  '@vue/shared@3.5.48': {}
+
   '@web3-storage/car-block-validator@1.2.2':
     dependencies:
       '@multiformats/blake2': 2.0.2
@@ -26051,6 +26187,8 @@ snapshots:
   entities@4.5.0: {}
 
   entities@6.0.1: {}
+
+  entities@7.0.1: {}
 
   envinfo@7.21.0: {}
 
@@ -29209,6 +29347,8 @@ snapshots:
 
   nanoid@3.3.18: {}
 
+  nanoid@3.3.20: {}
+
   napi-build-utils@2.0.0: {}
 
   napi-postinstall@0.3.4: {}
@@ -30402,6 +30542,12 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
+  postcss@8.5.35:
+    dependencies:
+      nanoid: 3.3.20
+      picocolors: 1.1.1
+      source-map-js: 1.3.0
+
   prebuild-install@7.1.3:
     dependencies:
       detect-libc: 2.1.2
@@ -31449,6 +31595,8 @@ snapshots:
   source-list-map@2.0.1: {}
 
   source-map-js@1.2.2: {}
+
+  source-map-js@1.3.0: {}
 
   source-map-support@0.5.13:
     dependencies:

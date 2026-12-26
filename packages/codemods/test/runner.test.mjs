@@ -22,6 +22,7 @@ import {
   slashed,
   snapshot,
   summarize,
+  targetTexts,
   workflowSteps,
   writeBack,
 } from '../scripts/run-registry.mjs';
@@ -495,4 +496,89 @@ test('generated stack mounts isolate shared first frames and release only owned 
     /superseded/
   );
   assert.deepEqual([...registry.records.values()], [other]);
+});
+
+test('Vue scripts run in source order and diagnostics point into the component', (t) => {
+  const root = sandbox(t);
+  const file = join(root, 'Viewport.vue');
+  const template = `<template><code>Enums.ViewportType.STACK</code></template>`;
+  const style = '<style scoped>p::after { content: "STACK" }</style>';
+  const source = [
+    template,
+    '<!-- <script>notCode()</script> -->',
+    '<script lang="ts">',
+    "import { Enums, RenderingEngine } from '@cornerstonejs/core';",
+    "const engine = new RenderingEngine('engine');",
+    'engine.enableElement({',
+    "  viewportId: 'axial',",
+    '  element,',
+    '  type: Enums.ViewportType.ORTHOGRAPHIC,',
+    '});',
+    '</script>',
+    '<script setup lang="ts">',
+    "import { annotation } from '@cornerstonejs/tools';",
+    "annotation.locking.setAnnotationLocked('prior', true);",
+    "const forUID = '1.2.3';",
+    "const count = annotation.state.getNumberOfAnnotations('Length', forUID);",
+    '</script>',
+    style,
+    '',
+  ]
+    .join('\n')
+    .replaceAll('\n', '\r\n');
+  writeFileSync(file, source);
+  const diff = join(root, 'change.diff');
+  const options = { steps: 'viewport-types,api-names' };
+  const preview = migrate([root], { ...options, diff, 'dry-run': true });
+  assert.equal(read(file), source);
+  assert.match(read(diff), /Viewport\.vue/);
+  assert.doesNotMatch(read(diff), /snippet-/);
+
+  const result = migrate([file], options);
+  const output = read(file);
+  assert(output.startsWith(template));
+  assert(output.endsWith(style + '\r\n'));
+  assert.match(output, /ViewportType.PLANAR,\r\n  defaultOptions:/);
+  assert.match(output, /annotation.state.getAnnotations\(\{ toolName:/);
+  assert.doesNotMatch(output, /(?<!\r)\n/);
+  assert.equal(result.summary.totals.filesChanged, 1);
+  assert.deepEqual(Object.keys(result.summary.files), ['Viewport.vue']);
+  assert.equal(preview.summary.totals.manual, result.summary.totals.manual);
+  assert(
+    result.entries.some(
+      ({ snippet, location }) =>
+        location === 'final' && snippet.includes('setAnnotationLocked')
+    )
+  );
+  for (const entry of result.entries) {
+    assert.equal(entry.target, file);
+    assert.equal(entry.inputFile, undefined);
+    if (entry.location === 'step-input')
+      assert.equal(source.split('\n')[entry.line - 1].trim(), entry.snippet);
+    if (entry.location === 'final')
+      assert.equal(output.split('\n')[entry.line - 1].trim(), entry.snippet);
+  }
+  assert.equal(migrate([file], options).summary.totals.filesChanged, 0);
+});
+
+test('Vue script extraction preserves tags, adjacent markup and template-only files', (t) => {
+  const root = sandbox(t);
+  const file = join(root, 'App.vue');
+  const template = '<template><p>Hello</p></template>';
+  writeFileSync(join(root, 'Static.vue'), template);
+  writeFileSync(file, template + '<script setup>before()</script>');
+  const work = join(root, 'work');
+  const copy = copyTargets([root], work);
+  const [path] = copy.documents[0].snippetFiles;
+  assert.match(path, /\.js$/);
+  assert.equal(read(join(work, path)), 'before()');
+  assert.equal(
+    targetTexts(copy, new Map([[path, 'after()']])).get(copy.documents[0].work),
+    template + '<script setup>after()</script>'
+  );
+
+  writeFileSync(file, '<script setup>oops');
+  assert.throws(() => migrate([file]), /Cannot parse .*App.vue/);
+  writeFileSync(file, '<script lang="coffee">oops</script>');
+  assert.throws(() => migrate([file]), /unsupported script language coffee/);
 });

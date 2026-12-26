@@ -16,6 +16,7 @@
     "cornerstone-migrate": "scripts/run-registry.mjs"
   },
   "dependencies": {
+    "@vue/compiler-sfc": "3.5.48",
     "codemod": "1.18.7",
     "diff": "8.0.4"
   },

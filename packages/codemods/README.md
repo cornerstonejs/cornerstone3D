@@ -19,9 +19,10 @@ same steps, run the installed executable again without `--dry-run`.
 ./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
-The steps read `.ts`, `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs` files. They
-skip `.vue` and `.svelte` files, and the report does not name them. See
-[what to do with these files](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents#vue-and-svelte-files).
+The runner reads `.ts`, `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`
+files. In Vue components it migrates inline `<script>` and `<script setup>`
+blocks independently and keeps templates and styles intact. Include external
+scripts in the targets too. See [Vue and Svelte files](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents#vue-and-svelte-files).
 
 Reports should live outside the source directory. Each JSON `entries` row
 contains a rule, step, metric, snippet and location. For `location: 'final'`,

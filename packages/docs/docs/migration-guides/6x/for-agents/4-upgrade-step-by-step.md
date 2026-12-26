@@ -125,8 +125,8 @@ Keep the package lock and both reports. Follow the
 and [migrate a viewer](./7-display-migration.md) for a worked example.
 
 It reads the files with the endings `.ts`, `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`,
-`.mjs` and `.cjs`. **It skips `.vue` and `.svelte` files without a word**, so see
-[Vue and Svelte](./index.md#vue-and-svelte-files). It changes code only where the
+`.mjs`, `.cjs` and the inline scripts of `.vue` components. See
+[Vue and Svelte](./index.md#vue-and-svelte-files) for the limits. It changes code only where the
 file shows that it is Cornerstone's: a name bound to an import of
 `@cornerstonejs/*`, a viewport got from a rendering engine, an enabled
 element or a Cornerstone type, a viewport input or a configuration that

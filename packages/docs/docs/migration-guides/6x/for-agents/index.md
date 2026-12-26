@@ -56,17 +56,15 @@ answer questions from the report. Do not apply each row as another edit.
 
 ### Vue and Svelte files
 
-The codemods read `.ts`, `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs` files only.
-They skip `.vue` and `.svelte` files, and the report does not name them. A project that has
-its Cornerstone3D code in components can report 0 changes and still need the whole upgrade.
-List these files first:
+Pass a `.vue` component or the directory containing it to `cornerstone-migrate`.
+It migrates each inline `<script>` and `<script setup>` block as a separate file
+in its declared language (JavaScript by default). The patch and final line numbers
+refer to the component. Check references across blocks and in templates by hand.
+Templates, styles and custom blocks stay unchanged. For `<script src="…">`,
+include the external file in the migration targets.
 
-```sh
-rg -l "@cornerstonejs" -g "*.vue" -g "*.svelte" src
-```
-
-Move the script of each listed component to a `.ts` or `.js` file next to it, run the
-codemods, and move the result back. Or migrate it by hand with the [API map](./3-api-map.md).
+The runner skips `.svelte` files. Find them with
+`rg -l "@cornerstonejs" -g "*.svelte" src` and migrate them with the [API map](./3-api-map.md).
 
 ## Choose the reference for the task
 

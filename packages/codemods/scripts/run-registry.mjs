@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createTwoFilesPatch, diffLines } from 'diff';
+import { parse as parseComponent } from '@vue/compiler-sfc';
 import { runCodemod } from './codemod-cli.mjs';
 import {
   cpSync,
@@ -45,7 +46,18 @@ export const packageRoot = resolve(
 export const defaultRegistry = resolve(packageRoot, 'registry/cornerstone3d/6');
 
 /** The extensions of the files that the steps read. */
-const SOURCE_FILE = /\.(ts|mts|cts|tsx|js|jsx|mjs|cjs)$/;
+const SCRIPT_EXTENSIONS = new Set([
+  'ts',
+  'mts',
+  'cts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+]);
+const isScript = (path) => SCRIPT_EXTENSIONS.has(extname(path).slice(1));
+const VUE_FILE = /\.vue$/;
 
 /** The folders that the steps leave out. */
 const SKIPPED_FOLDERS = new Set(['node_modules', 'dist', 'build', '.git']);
@@ -115,11 +127,9 @@ export function slashed(path, separator = sep) {
  * Returns the source files under a path, relative to it, without the
  * folders that the steps leave out. A file gives itself.
  */
-export function sourceFiles(path, found = [], base = path) {
+export function sourceFiles(path, accept = isScript, found = [], base = path) {
   if (statSync(path).isFile()) {
-    return SOURCE_FILE.test(path)
-      ? [slashed(relative(dirname(base), path))]
-      : [];
+    return accept(path) ? [slashed(relative(dirname(base), path))] : [];
   }
 
   for (const entry of readdirSync(path)) {
@@ -128,9 +138,9 @@ export function sourceFiles(path, found = [], base = path) {
     if (lstatSync(entryPath).isSymbolicLink()) continue;
     if (statSync(entryPath).isDirectory()) {
       if (!SKIPPED_FOLDERS.has(entry)) {
-        sourceFiles(entryPath, found, base);
+        sourceFiles(entryPath, accept, found, base);
       }
-    } else if (SOURCE_FILE.test(entry)) {
+    } else if (accept(entry)) {
       found.push(slashed(relative(base, entryPath)));
     }
   }
@@ -460,11 +470,52 @@ export function markdownSnippets(text) {
   return snippets;
 }
 
-/**
- * Returns a Markdown text with the code of its snippets replaced, each
- * snippet with its own new text, indented as its fence.
- */
+/** Parse only top-level scripts. Vue gives exact offsets, including when
+ * a tag and the first statement share a line or the file uses CRLF. */
+function vueScripts(text, filename) {
+  const { descriptor, errors } = parseComponent(text, {
+    filename,
+    sourceMap: false,
+  });
+  if (errors.length) {
+    throw new Error(`Cannot parse ${filename}: ${errors.join('\n')}`);
+  }
+  return [descriptor.script, descriptor.scriptSetup]
+    .filter(Boolean)
+    .sort((a, b) => a.loc.start.offset - b.loc.start.offset)
+    .flatMap(({ src, lang, content, loc }) => {
+      if (src) {
+        console.warn(
+          `${filename}: include external script ${src} in the migration targets`
+        );
+        return [];
+      }
+      const extension = (lang ?? 'js').toLowerCase();
+      if (!SCRIPT_EXTENSIONS.has(extension)) {
+        throw new Error(`${filename}: unsupported script language ${lang}`);
+      }
+      return [
+        {
+          start: loc.start.line - 1,
+          from: loc.start.offset,
+          to: loc.end.offset,
+          extension,
+          text: content,
+        },
+      ];
+    });
+}
+
+/** Replace just the script bodies or the indented Markdown fences. */
 export function replaceSnippets(text, snippets, texts) {
+  if (snippets[0]?.from !== undefined) {
+    for (let i = snippets.length - 1; i >= 0; i--) {
+      const { from, to } = snippets[i];
+      text =
+        text.slice(0, from) + (texts[i] ?? snippets[i].text) + text.slice(to);
+    }
+    return text;
+  }
   const lines = text.split('\n');
 
   for (let index = snippets.length - 1; index >= 0; index -= 1) {
@@ -488,8 +539,8 @@ export function replaceSnippets(text, snippets, texts) {
 }
 
 /**
- * Returns the path of the file that holds one snippet of a Markdown file in
- * the work folder: `guide.md.snippet-3.ts` for its third snippet.
+ * The temporary script for a Vue block or Markdown fence, for example
+ * `guide.md.snippet-3.ts` for the third snippet.
  */
 function snippetPath(path, index, extension) {
   return `${path}.snippet-${index + 1}.${extension}`;
@@ -497,11 +548,11 @@ function snippetPath(path, index, extension) {
 
 /**
  * Copies the targets into a work folder, each under its label: their source
- * files, and with `markdown` the code blocks of their Markdown files as
+ * files, Vue scripts, and with `markdown` the code blocks of their Markdown files as
  * files of their own. The Markdown files of a `migration-guides` folder are
  * left out (`guides` counts them): they show the old code on purpose.
  * Returns what is needed to write the result back: each work file with its
- * target file, and each Markdown file with its snippets.
+ * target file, and each document with its snippets.
  */
 export function copyTargets(targets, work, { markdown = false } = {}) {
   const used = new Set();
@@ -521,7 +572,13 @@ export function copyTargets(targets, work, { markdown = false } = {}) {
     const base = isFile ? dirname(target) : target;
     const paths = isFile
       ? [basename(target)]
-      : [...sourceFiles(target), ...(markdown ? markdownFiles(target) : [])];
+      : sourceFiles(
+          target,
+          (name) =>
+            isScript(name) ||
+            VUE_FILE.test(name) ||
+            (markdown && MARKDOWN_FILE.test(name))
+        );
 
     for (const path of paths) {
       const from = join(base, path);
@@ -530,7 +587,7 @@ export function copyTargets(targets, work, { markdown = false } = {}) {
       sources.add(key);
       const to = isFile ? label : `${label}/${path}`;
 
-      if (SOURCE_FILE.test(path)) {
+      if (isScript(path)) {
         if (existsSync(join(work, to)))
           throw new Error(`Duplicate work path ${to}`);
         mkdirSync(dirname(join(work, to)), { recursive: true });
@@ -539,17 +596,18 @@ export function copyTargets(targets, work, { markdown = false } = {}) {
         continue;
       }
 
-      if (!markdown || !MARKDOWN_FILE.test(path)) {
+      const vue = VUE_FILE.test(path);
+      if (!vue && (!markdown || !MARKDOWN_FILE.test(path))) {
         continue;
       }
 
-      if (GUIDE_FOLDER.test(from)) {
+      if (!vue && GUIDE_FOLDER.test(from)) {
         guides += 1;
         continue;
       }
 
       const text = readFileSync(from, 'utf8');
-      const snippets = markdownSnippets(text);
+      const snippets = vue ? vueScripts(text, from) : markdownSnippets(text);
       const snippetFiles = snippets.map((snippet, index) =>
         snippetPath(to, index, snippet.extension)
       );
@@ -585,28 +643,8 @@ const MARKDOWN_FILE = /\.(md|mdx)$/;
 const GUIDE_FOLDER = /(^|[\\/])migration-guides[\\/]/;
 
 /**
- * Returns the Markdown files under a folder, relative to it.
- */
-function markdownFiles(folder, found = [], base = folder) {
-  for (const entry of readdirSync(folder)) {
-    const path = join(folder, entry);
-
-    if (lstatSync(path).isSymbolicLink()) continue;
-    if (statSync(path).isDirectory()) {
-      if (!SKIPPED_FOLDERS.has(entry)) {
-        markdownFiles(path, found, base);
-      }
-    } else if (MARKDOWN_FILE.test(entry)) {
-      found.push(slashed(relative(base, path)));
-    }
-  }
-
-  return found;
-}
-
-/**
  * Returns the texts of a copy as its targets read: each source file as it
- * is, each Markdown file with its snippets put back.
+ * is, each component or Markdown file with its snippets put back.
  */
 export function targetTexts(copy, texts) {
   const result = new Map();
@@ -687,12 +725,18 @@ function sumBy(entries, key) {
  * Returns the counts of a run: per step, per rule and per file, with the
  * totals.
  */
-export function summarize(results) {
+export function summarize(results, documents = []) {
+  const hosts = new Map(
+    documents.flatMap((doc) => doc.snippetFiles.map((file) => [file, doc.work]))
+  );
+  const host = (file) => hosts.get(file) ?? file;
+  const paths = (result) => Object.keys(result.files).map(host);
   const entries = results.flatMap((result) =>
     result.metrics.map((entry) => ({ ...entry, step: result.step }))
   );
   const files = new Map();
-  const fileRow = (path) => {
+  const fileRow = (file) => {
+    const path = host(file);
     if (!files.has(path)) {
       files.set(path, { changedLines: 0, rewritten: 0, manual: 0, review: 0 });
     }
@@ -753,7 +797,7 @@ export function summarize(results) {
       step: result.step,
       status: result.status,
       seconds: result.seconds,
-      filesChanged: Object.keys(result.files).length,
+      filesChanged: new Set(paths(result)).size,
       changedLines: Object.values(result.files).reduce(
         (sum, file) => sum + file.changedLines,
         0
@@ -777,9 +821,7 @@ export function summarize(results) {
     ),
     totals: {
       // Not by `changedLines`: a file that only lost lines has none.
-      filesChanged: new Set(
-        results.flatMap((result) => Object.keys(result.files))
-      ).size,
+      filesChanged: new Set(results.flatMap(paths)).size,
       changedLines: steps.reduce((sum, step) => sum + step.changedLines, 0),
       rewritten: steps.reduce((sum, step) => sum + step.rewritten, 0),
       manual: steps.reduce((sum, step) => sum + step.manual, 0),
@@ -835,7 +877,8 @@ export function printSummary(summary, { byFile = true } = {}) {
 
 const HELP = `Usage: cornerstone-migrate [options] <target> [<target> ...]
 
-Runs the local Cornerstone3D 6.0 registry packages on the targets, step by
+Runs the local Cornerstone3D 6.0 registry packages on JS and TS files and
+inline Vue scripts (including <script setup>), step by
 step in the order of registry/cornerstone3d/6/workflow.yaml, and prints what
 each step rewrote and reported, per step, per rule and per file. The steps
 run on a copy of the targets in a work folder; the changed files are
@@ -860,7 +903,7 @@ Options:
   --no-files        do not print the counts per file
   --help            print this text`;
 
-/** Map a diagnostic through later edits. A Markdown snippet uses its host's line numbers. */
+/** Map a diagnostic through later edits. Snippets use the host's line numbers. */
 export function locatedEntries(run, copy) {
   const paths = new Map(
     copy.files.map(({ work, target }) => [
@@ -872,16 +915,25 @@ export function locatedEntries(run, copy) {
   const cache = new Map();
   for (const doc of copy.documents) {
     let delta = 0;
+    const inputDeltas = run.inputs.map(() => 0);
     doc.snippetFiles.forEach((path, i) => {
       const snippet = doc.snippets[i];
       paths.set(path, {
         file: doc.work,
         target: doc.target,
         offset: snippet.start + delta,
+        // Earlier blocks can change length at every migration step.
+        inputOffsets: VUE_FILE.test(doc.work)
+          ? inputDeltas.map((lines) => snippet.start + lines)
+          : undefined,
       });
-      delta +=
-        run.after.get(path).split('\n').length -
-        snippet.text.split('\n').length;
+      const original = snippet.text.split('\n').length;
+      delta += run.after.get(path).split('\n').length - original;
+      if (VUE_FILE.test(doc.work)) {
+        run.inputs.forEach((input, index) => {
+          inputDeltas[index] += input.get(path).split('\n').length - original;
+        });
+      }
     });
   }
   return run.results.flatMap(({ step, metrics }, index) =>
@@ -889,7 +941,7 @@ export function locatedEntries(run, copy) {
       const path = entry.file;
       const source = run.inputs[index].get(path);
       const final = run.after.get(path);
-      const { file, target, offset } = paths.get(path);
+      const { file, target, offset, inputOffsets } = paths.get(path);
       const key = index + ':' + path;
       if (!originals.has(key)) originals.set(key, source.split('\n'));
       if (!cache.has(key)) {
@@ -905,15 +957,16 @@ export function locatedEntries(run, copy) {
       const { mapping, lines } = cache.get(key);
       const at = mapping ? mapping.get(inputLine) : inputLine;
       const snippet = at ? lines[at - 1] : input;
+      const sourceLine = inputLine + (inputOffsets?.[index] ?? 0);
       return {
         ...entry,
         step,
         file,
         target,
-        inputLine,
-        line: at ? at + offset : inputLine,
+        inputLine: sourceLine,
+        line: at ? at + offset : sourceLine,
         location: at ? 'final' : 'step-input',
-        ...(!at && file !== path ? { inputFile: path } : {}),
+        ...(!at && !inputOffsets && file !== path ? { inputFile: path } : {}),
         snippet: snippet.trim().slice(0, 320),
       };
     })
@@ -969,7 +1022,7 @@ export function migrate(targets, options = {}) {
     const before = targetTexts(copy, run.before);
     const after = targetTexts(copy, run.after);
     const entries = locatedEntries(run, copy);
-    const summary = summarize(run.results);
+    const summary = summarize(run.results, copy.documents);
     const report = { registry, steps, targets: resolved, summary, entries };
     printSummary(summary, { byFile: !options['no-files'] });
 
