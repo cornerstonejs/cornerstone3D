@@ -61,6 +61,26 @@ describe('statistics of a volume with images that have not arrived', () => {
     await expect(measure('seg')).rejects.toThrow(/no file/);
   });
 
+  // The others were there when the statistics began to wait. Their voxels are not
+  // 0 now, they are gone.
+  it('reject when an image leaves while they wait for another one', async () => {
+    const ids = await createSeries('pet', [0, 3, 6, 9], PET);
+    const { voxelManager } = await volumeLoader.createAndCacheVolumeFromImages(
+      'pet-volume',
+      ids
+    );
+    createMask('seg', ids, square, { referencedVolumeId: 'pet-volume' });
+    evictImage(ids[1]);
+    voxelManager.invalidateSlice(1);
+    const asked = measure('seg');
+    evictImage(ids[2]);
+    voxelManager.invalidateSlice(2);
+    await expect(asked).rejects.toThrow(
+      `The image ${ids[2]} under the segmentation is not in the cache`
+    );
+    expect(workerTasks()).toEqual([]);
+  });
+
   it('load the images around the segment for the peak', async () => {
     const positions = [0, 3, 6, 9, 12, 15, 18, 21];
     const value = (k) => (k === 3 ? 10 : 4);

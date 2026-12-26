@@ -21,9 +21,10 @@ import {
   getUnitOfImages,
 } from './utilsForWorker';
 import {
-  clearSlices,
-  getMaskedSlices,
+  copySlices,
   getSliceImageIds,
+  hasImages,
+  hasSegments,
   loadImage,
   loadSlices,
 } from './volumeSlices';
@@ -217,32 +218,35 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
     });
   }
 
-  // Through the voxel manager, so this works whatever representation the
-  // labelmap uses (a full frame buffer or an RLE map, which expands here).
-  const segmentationScalarData =
-    segmentationVoxelManager.getCompleteScalarDataArray();
+  // The background is no segment, and it has voxels on every slice.
+  if (indices.includes(0)) {
+    throw new Error('Segment index is required for stats calculation');
+  }
 
-  if (!segmentationScalarData?.length) {
+  // Copies of this moment. The mask can change while an image loads.
+  const masks = operationData.selection.maskedSlices(
+    segmentationVoxelManager,
+    segmentationImageData
+  );
+
+  if (!masks) {
     return;
   }
 
   const dimensions = segmentationImageData.getDimensions();
-  const mask = operationData.selection.volume(
-    segmentationScalarData,
-    segmentationImageData
-  );
-  const masked = getMaskedSlices(mask, dimensions, indices);
   const imageIds = getSliceImageIds(imageVolume);
-  const measured = await loadSlices(imageVoxelManager, imageIds, masked);
+  const measured = await loadSlices(imageVoxelManager, imageIds, [
+    ...masks.keys(),
+  ]);
   const measuredIds = measured.map((k) => imageIds[k]).filter(Boolean);
   unit = getUnitOfImages(measuredIds, unit);
 
+  if (!measured.length && !hasImages(imageVoxelManager)) {
+    return;
+  }
+
   const segmentationInfo = {
-    scalarData: clearSlices(
-      mask,
-      dimensions,
-      masked.filter((k) => !measured.includes(k))
-    ),
+    slices: new Map(measured.map((k) => [k, masks.get(k)])),
     dimensions,
     spacing,
     origin: segmentationImageData.getOrigin(),
@@ -250,16 +254,15 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
   };
 
   const imageInfo = {
-    scalarData: imageVoxelManager.getCompleteScalarDataArray(),
+    // A pixel in colour has several values. Such a volume is sent as a whole.
+    ...(imageVoxelManager.numberOfComponents > 1
+      ? { scalarData: imageVoxelManager.getCompleteScalarDataArray() }
+      : { slices: copySlices(imageVoxelManager, imageIds, measured) }),
     dimensions: imageData.getDimensions(),
     spacing: imageData.getSpacing(),
     origin: imageData.getOrigin(),
     direction: imageData.getDirection(),
   };
-
-  if (!imageInfo.scalarData?.length) {
-    return;
-  }
 
   const stats = await getWebWorkerManager().executeTask(
     'compute',
@@ -485,10 +488,9 @@ async function calculateStackStatistics({
   segmentationInfo.forEach((frame, i) => {
     frame.scalarData = selection.slice(frame.scalarData, segImageIds[i]);
   });
-  const measuredIds = (referencedImageIds ?? []).filter((_, i) => {
-    const { scalarData, dimensions } = segmentationInfo[i];
-    return getMaskedSlices(scalarData, dimensions, indices).length;
-  });
+  const measuredIds = (referencedImageIds ?? []).filter((_, i) =>
+    hasSegments(segmentationInfo[i].scalarData, indices)
+  );
   unit = getUnitOfImages(measuredIds, unit);
 
   const stats = await getWebWorkerManager().executeTask(

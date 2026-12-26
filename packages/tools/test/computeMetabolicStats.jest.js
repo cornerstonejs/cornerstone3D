@@ -368,6 +368,23 @@ describe('the totals use the values of the images', () => {
   );
 });
 
+it('the totals reject when an image leaves while they wait for another one', async () => {
+  const ids = await createSeries('pet', [0, 3, 6, 9], PET);
+  const { voxelManager } = await volumeLoader.createAndCacheVolumeFromImages(
+    'pet-volume',
+    ids
+  );
+  createMask('seg', ids, square, { referencedVolumeId: 'pet-volume' });
+  evictImage(ids[1]);
+  voxelManager.invalidateSlice(1);
+  const asked = total(['seg']);
+  evictImage(ids[2]);
+  voxelManager.invalidateSlice(2);
+  await expect(asked).rejects.toThrow(
+    `The image ${ids[2]} under the segmentation is not in the cache`
+  );
+});
+
 describe('the totals of a 4D PET', () => {
   const HOLE = { 2: [2] };
   const voxels = (count, value) => {

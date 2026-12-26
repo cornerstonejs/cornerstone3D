@@ -602,6 +602,11 @@ function _shiftSuperSampledContourInPlace(c1i, c2i) {
         (c1i.y[node] - c2i.y[iteration]) ** 2 +
         (c1i.z[node] - c2i.z[iteration]) ** 2;
 
+      // The sum only grows, so this starting node cannot be the best one.
+      if (totalSquaredXYLengths > optimal.totalSquaredXYLengths) {
+        break;
+      }
+
       node++;
 
       if (node === c1iLength) {

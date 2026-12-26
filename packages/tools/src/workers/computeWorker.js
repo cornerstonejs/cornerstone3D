@@ -1,5 +1,6 @@
 import { expose } from 'comlink';
-import { utilities } from '@cornerstonejs/core';
+import VoxelManager from '@cornerstonejs/core/utilities/VoxelManager';
+import { createPositionCallback } from '@cornerstonejs/core/utilities/createPositionCallback';
 import SegmentStatsCalculator from '../utilities/segmentation/SegmentStatsCalculator';
 import vtkImageMarchingSquares from '@kitware/vtk.js/Filters/General/ImageMarchingSquares';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
@@ -12,8 +13,6 @@ import { createBidirectionalForSlice } from '../utilities/segmentation/findLarge
 import { findSegmentBounds } from '@cornerstonejs/core/utilities/findSegmentBounds';
 import { createIsInSegmentMetadata } from '../utilities/segmentation/isLineInSegment';
 
-const { VoxelManager } = utilities;
-
 const computeWorker = {
   createVoxelManager: (dimensions, scalarData) => {
     return VoxelManager.createScalarVolumeVoxelManager({
@@ -21,22 +20,30 @@ const computeWorker = {
       scalarData,
     });
   },
+  // Reads some slices of a volume by the indices of the whole volume.
+  createSliceVoxelManager: (dimensions, slices) => {
+    const size = dimensions[0] * dimensions[1];
+    const pixelsOfSlice = [];
+    slices.forEach((pixels, k) => {
+      pixelsOfSlice[k] = pixels;
+    });
+    return new VoxelManager(dimensions, {
+      _get: (index) => {
+        const k = Math.floor(index / size);
+        return pixelsOfSlice[k]?.[index - k * size];
+      },
+    });
+  },
+  // A volume comes with all its voxels (scalarData), or with some of its slices
+  // by their number (slices).
   createDataStructure: (info) => {
-    const { scalarData, dimensions, spacing, origin, direction } = info;
+    const { scalarData, slices, dimensions } = info;
 
-    const voxelManager = computeWorker.createVoxelManager(
-      dimensions,
-      scalarData
-    );
+    const voxelManager = slices
+      ? computeWorker.createSliceVoxelManager(dimensions, slices)
+      : computeWorker.createVoxelManager(dimensions, scalarData);
 
-    return {
-      voxelManager,
-      dimensions,
-      spacing,
-      origin,
-      direction,
-      scalarData,
-    };
+    return { ...info, voxelManager };
   },
   createVTKImageData: (dimensions, origin, direction, spacing, scalarData) => {
     const imageData = vtkImageData.newInstance();
@@ -142,10 +149,6 @@ const computeWorker = {
     const { mode, indices, unit, hasPixelSpacing, voxelVolume } = args;
     const { segmentation, image } = computeWorker.getArgsFromInfo(args);
 
-    const { voxelManager: segVoxelManager, spacing: segmentationSpacing } =
-      segmentation;
-    const { voxelManager: imageVoxelManager } = image;
-
     const imageData = computeWorker.createVTKImageData(
       segmentation.dimensions,
       segmentation.origin,
@@ -155,18 +158,39 @@ const computeWorker = {
 
     SegmentStatsCalculator.statsInit({ storePointData: false, indices, mode });
 
-    // Process segment statistics
-    computeWorker.processSegmentStatistics({
-      segVoxelManager,
-      imageVoxelManager,
-      indices,
-      imageData,
-      voxelVolume,
-    });
+    // Every voxel of the segments, in the order of the volume. The slices share
+    // one loop: a `forEach` of a voxel manager for each of them took longer than
+    // the whole volume does, for a segment that fills the slices.
+    const [columns] = segmentation.dimensions;
+    const selected = new Set(indices);
+    const indexToWorld = createPositionCallback(imageData);
+
+    for (const [k, mask] of segmentation.slices) {
+      for (let n = 0; n < mask.length; n++) {
+        // Most of a slice is background
+        while (n < mask.length && !mask[n]) {
+          n++;
+        }
+
+        if (n === mask.length || !selected.has(mask[n])) {
+          continue;
+        }
+
+        const pointIJK = [n % columns, Math.floor(n / columns), k];
+
+        SegmentStatsCalculator.statsCallback({
+          segmentIndex: mask[n],
+          value: image.voxelManager.getAtIndex(k * mask.length + n),
+          pointIJK,
+          pointLPS: indexToWorld(pointIJK),
+          voxelVolume,
+        });
+      }
+    }
 
     // Get statistics based on the mode
     const stats = SegmentStatsCalculator.getStatistics({
-      spacing: segmentationSpacing,
+      spacing: segmentation.spacing,
       mode,
       unit,
       hasPixelSpacing,
@@ -174,19 +198,22 @@ const computeWorker = {
 
     return stats;
   },
-  // Each part has a mask, the values under it, and the volume of a voxel in mm³
+  // Each part has slices, with a mask and the values under it, and the volume of
+  // a voxel in mm³
   computeMetabolicStats({ parts }) {
     let tmtv = 0;
     let tlg = 0;
 
-    for (const { mask, values, voxelVolume } of parts) {
+    for (const { slices, voxelVolume } of parts) {
       let count = 0;
       let sum = 0;
 
-      for (let i = 0; i < mask.length; i++) {
-        if (mask[i]) {
-          count++;
-          sum += values[i];
+      for (const { mask, values } of slices) {
+        for (let i = 0; i < mask.length; i++) {
+          if (mask[i]) {
+            count++;
+            sum += values[i];
+          }
         }
       }
 

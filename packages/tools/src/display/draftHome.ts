@@ -12,7 +12,7 @@ import {
   originalFrame,
   originalPlace,
 } from '../stateManagement/segmentation/labelmapModel/movedStorage';
-import { storedImageIds } from '../stateManagement/segmentation/labelmapModel/layerSlices';
+import { storedImages } from '../stateManagement/segmentation/labelmapModel/layerSlices';
 import { mergedSources } from '../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import type { LabelmapLayer } from '../types/LabelmapTypes';
 import type { Segmentation } from '../types/SegmentationStateTypes';
@@ -78,7 +78,13 @@ function holds(
   group: number | undefined,
   layer = home.layer
 ) {
-  const images = layer && storedImageIds(layer);
+  // The whole list is read before any place is compared. This brings the volume
+  // of the layer up to date, and an entry can be a getter of the application.
+  const images = layer ? [...storedImages(layer)] : [];
+  // Slices that no volume can hold have a stroke each, and every open stroke
+  // asks at each move. So a stroke on one image makes no set of all of them.
+  const all = home.imageId ? undefined : new Set(images);
+  const isStored = (id: string) => (all ? all.has(id) : images.includes(id));
   for (const [slice, origin] of origins) {
     if (frameOf(home, slice, group) !== origin) return false;
     const id =
@@ -86,11 +92,7 @@ function holds(
       (home.volume && !home.pixels.getWritableScalarData?.()
         ? imageAt(home.volume, slice, group)
         : undefined);
-    if (
-      id &&
-      images?.size &&
-      !(mergedSources(id) ?? [id]).every((source) => images.has(source))
-    )
+    if (id && images.length && !(mergedSources(id) ?? [id]).every(isStored))
       return false;
   }
   return true;

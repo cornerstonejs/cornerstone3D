@@ -81,6 +81,8 @@ export type Entry = {
 // The canonical UID index. The tool and segmentation iterators are secondary
 // indexes over the same records and have no independent state.
 const entries = new Map<string, Entry>();
+/** `annotationList()`, until the next entry is added or removed. */
+let annotations: readonly Annotation[] | undefined;
 // A number without a segment is a possible destination. A stroke, a job or a
 // step can name it without publishing a segment, binding or panel row. They
 // hold it, and nothing else does. Undo and Redo can pass several of them for
@@ -217,6 +219,15 @@ export function allEntries() {
   return entries.values();
 }
 
+/** All annotations of this moment, for work that comes again and again, as with
+ * each slice of a volume. The same list comes back while nothing is added or
+ * removed. */
+export function annotationList(): readonly Annotation[] {
+  return (annotations ??= [...entries.values()]
+    .filter((entry) => entry.target.annotationUID)
+    .map((entry) => entry.value as Annotation));
+}
+
 export function isCurrent(entry: Entry): boolean {
   return (
     !!entry &&
@@ -316,6 +327,7 @@ export function attach(entry: Entry, recorded = removedFrom.has(entry)) {
     taken.set(entry, place);
   }
   entries.set(entry.key, entry);
+  annotations = undefined;
   if (entry.target.segmentationId && entry.target.segmentIndex === undefined)
     masks.add(entry);
   entry.parent?.children.add(entry);
@@ -329,6 +341,7 @@ export function detach(entry: Entry, remember = false) {
     endDestinations(entry, key);
   for (const child of entry.children) detach(child, remember);
   entries.delete(entry.key);
+  annotations = undefined;
   masks.delete(entry);
   entry.parent?.children.delete(entry);
   if (remember) {

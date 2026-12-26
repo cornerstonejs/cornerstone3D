@@ -16,8 +16,7 @@ import {
   triggerWorkerProgress,
 } from './utilsForWorker';
 import {
-  clearSlices,
-  getMaskedSlices,
+  copySlices,
   getSliceImageIds,
   loadImage,
   loadSlices,
@@ -31,8 +30,11 @@ type Mask = { id: string; task: Task };
 type Pixels = ArrayLike<number>;
 type VolumeData = ReturnType<typeof prepareVolumeStrategyDataForWorker>;
 
-/** A part of the union with voxels of one size: a slice, or a whole volume. */
-type Part = { mask: Pixels; values: Pixels; voxelVolume: number | undefined };
+/** Slices of the union with voxels of one size. */
+type Part = {
+  slices: { mask: Pixels; values: Pixels }[];
+  voxelVolume: number | undefined;
+};
 type Union = {
   parts: Part[];
   /** The source images under the union, as far as they are known. */
@@ -173,7 +175,7 @@ async function joinVolumes(
   segmentIndex: number,
   viewport?: Types.IViewport
 ): Promise<Union> {
-  let union: Uint8Array;
+  const union = new Map<number, Uint8Array>();
   let source: VolumeData;
   let voxelVolume: number;
   for (const { id, task } of masks) {
@@ -196,37 +198,35 @@ async function joinVolumes(
     if (source && !sameSource(source, data)) throw otherSource();
     if (!source) {
       source = data;
-      const [columns, rows, count] = grid.dimensions;
-      union = new Uint8Array(columns * rows * count);
       const measured = getMeasuredSpacing(task, data, viewport);
       const [x, y, z] = measured.spacing;
       voxelVolume = measured.hasSize
         ? (measured.voxelVolume ?? x * y * z)
         : undefined;
     }
-    const selected = task.operationData.selection.volume(
-      data.segmentationVoxelManager.getCompleteScalarDataArray(),
+    const selected = task.operationData.selection.maskedSlices(
+      data.segmentationVoxelManager,
       data.segmentationImageData
     );
-    if (selected?.length !== union.length)
-      throw new Error('Incomplete data for ' + id);
-    addTo(union, selected, segmentIndex);
+    if (!selected) throw new Error('Incomplete data for ' + id);
+    for (const [k, pixels] of selected) {
+      if (!union.has(k)) union.set(k, new Uint8Array(pixels.length));
+      addTo(union.get(k), pixels, segmentIndex);
+    }
   }
-  const { dimensions } = geometry(source.imageData);
   const { imageVoxelManager } = source;
   const sliceIds = getSliceImageIds(source.imageVolume);
-  const masked = getMaskedSlices(union, dimensions, [1]);
+  const masked = [...union.keys()].sort((a, b) => a - b);
   const measured = await loadSlices(imageVoxelManager, sliceIds, masked);
   if (!measured.length) return { parts: [], imageIds: [] };
+  const values = copySlices(imageVoxelManager, sliceIds, measured);
   return {
     parts: [
       {
-        mask: clearSlices(
-          union,
-          dimensions,
-          masked.filter((k) => !measured.includes(k))
-        ),
-        values: imageVoxelManager.getCompleteScalarDataArray(),
+        slices: measured.map((k) => ({
+          mask: union.get(k),
+          values: values.get(k),
+        })),
         voxelVolume,
       },
     ],
@@ -274,8 +274,7 @@ async function joinImages(
   slices = await slices.withFiles();
   return {
     parts: images.map((image, i) => ({
-      mask: unions.get(imageIds[i]),
-      values: image.getPixelData(),
+      slices: [{ mask: unions.get(imageIds[i]), values: image.getPixelData() }],
       voxelVolume: slices.voxelVolumeOf(imageIds[i]),
     })),
     imageIds,

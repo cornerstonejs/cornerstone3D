@@ -17,6 +17,8 @@ export type ThresholdRangeOptions = {
   viewport?: Types.IViewport;
 };
 
+const AXIAL = [1, 0, 0, 0, 1, 0, 0, 0, 1] as Types.Mat3;
+
 /** Both limits are inclusive. On a different grid, test the overlapping
  * source voxels in world space with the requested any/all rule. */
 function rangeTest(
@@ -31,18 +33,19 @@ function rangeTest(
   const float32 = pixels.getConstructor?.() === Float32Array;
   const lower = float32 ? Math.fround(range.lower) : range.lower;
   const upper = float32 ? Math.fround(range.upper) : range.upper;
+  // A slice that has not arrived has no samples, and `null` would count as 0.
+  const isInRange = (sample: number | null) =>
+    sample !== null && sample >= lower && sample <= upper;
   if (
     utilities.isEqual(destination.dimensions, volume.dimensions) &&
     utilities.isEqual(destination.spacing, volume.spacing) &&
     utilities.isEqual(destination.origin, volume.origin) &&
     utilities.isEqual(destination.direction, volume.direction)
   ) {
-    return (index: number) => {
-      const value = pixels.getAtIndex(index);
-      return value >= lower && value <= upper;
-    };
+    return (index: number) => isInRange(pixels.getAtIndex(index));
   }
   const all = options.overlapType === 1;
+  const isAxial = utilities.isEqual(destination.direction, AXIAL);
   return (_index: number, x: number, y: number, z: number) => {
     const center = utilities.transformIndexToWorld(destination.imageData, [
       x,
@@ -53,13 +56,13 @@ function rangeTest(
       volume.imageData,
       volume.dimensions,
       destination.spacing,
-      center
+      center,
+      isAxial ? undefined : destination.direction
     );
     for (let k = z0; k <= z1; k++)
       for (let j = y0; j <= y1; j++)
         for (let i = x0; i <= x1; i++) {
-          const value = pixels.getAtIJK(i, j, k);
-          const matches = value >= lower && value <= upper;
+          const matches = isInRange(pixels.getAtIJK(i, j, k));
           if (matches !== all) return matches;
         }
     return all && x0 <= x1 && y0 <= y1 && z0 <= z1;
@@ -67,7 +70,9 @@ function rangeTest(
 }
 
 /** Threshold the selected layer and group as one undo step. Refused and empty
- * edits return false. A successful call returns the volume containing the result. */
+ * edits return false. A successful call returns the volume containing the result.
+ * A slice of a source that has not arrived marks nothing, and the answer does not
+ * tell that it was missing. */
 export default function thresholdVolumeByRange(
   segmentationVolume: Types.IImageVolume,
   ranges: ThresholdInformation[],

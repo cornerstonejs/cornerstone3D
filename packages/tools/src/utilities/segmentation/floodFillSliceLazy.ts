@@ -21,7 +21,11 @@ export type FloodFillSliceLazyOptions = {
    * `abs(i - seedI) <= maxDeltaIJ` AND `abs(j - seedJ) <= maxDeltaIJ`.
    */
   maxDeltaIJ?: number;
-  /** Cooperative cancellation hook; returns true to stop at next checkpoint. */
+  /**
+   * Cooperative cancellation hook; returns true to stop. The fill asks before it
+   * begins, before each voxel and after each wait, so it reads nothing once this
+   * is true. The result then holds a part of the region or nothing. Do not use it.
+   */
   isCancelled?: () => boolean;
   /**
    * Compute-safety budget on filled voxels: the flood stops as soon as more
@@ -77,28 +81,32 @@ export async function floodFill3dSliceLazy(
     validateEvery = 2048,
   } = options;
 
+  const empty = (): FloodFillSliceLazyResult => ({
+    sliceMasks: new Map(),
+    voxelCount: 0,
+    truncated: false,
+    bbox: null,
+  });
+
   const [sx, sy, sz] = seed;
   if (sx < 0 || sx >= w || sy < 0 || sy >= h || sz < 0 || sz >= d) {
-    return {
-      sliceMasks: new Map(),
-      voxelCount: 0,
-      truncated: false,
-      bbox: null,
-    };
+    return empty();
   }
 
+  if (isCancelled?.()) {
+    return empty();
+  }
   if (ensureSliceLoaded) {
     await ensureSliceLoaded(sz);
+    // The caller may have released the images by now.
+    if (isCancelled?.()) {
+      return empty();
+    }
   }
 
   const startNode = getter(sx, sy, sz);
   if (!equals(startNode, startNode)) {
-    return {
-      sliceMasks: new Map(),
-      voxelCount: 0,
-      truncated: false,
-      bbox: null,
-    };
+    return empty();
   }
 
   const frameSize = w * h;
@@ -173,7 +181,7 @@ export async function floodFill3dSliceLazy(
   let truncated = false;
   let nextValidateAt = validateEvery;
 
-  while (qh < queue.length) {
+  fill: while (qh < queue.length) {
     if (isCancelled?.()) {
       break;
     }
@@ -192,6 +200,9 @@ export async function floodFill3dSliceLazy(
     steps++;
     if (yieldEvery > 0 && steps % yieldEvery === 0) {
       await new Promise<void>((r) => setTimeout(r, 0));
+      if (isCancelled?.()) {
+        break;
+      }
     }
 
     const p = queue[qh++];
@@ -222,7 +233,7 @@ export async function floodFill3dSliceLazy(
       if (ensureSliceLoaded) {
         await ensureSliceLoaded(nz);
         if (isCancelled?.()) {
-          break;
+          break fill;
         }
       }
       const nv = getter(nx, ny, nz);

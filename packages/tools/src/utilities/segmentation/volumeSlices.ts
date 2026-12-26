@@ -1,10 +1,14 @@
 import { cache, imageLoader, type Types } from '@cornerstonejs/core';
+import {
+  createSliceReader,
+  hasSlice,
+  type SliceReader,
+  type VolumeVoxels,
+} from '@cornerstonejs/core/utilities/volumeSliceReader';
 
-type Pixels = ArrayLike<number>;
-type VoxelManager = {
-  dimensions: Types.Point3;
-  getAtIndex(index: number): unknown;
-};
+type Pixels = Types.PixelDataTypedArray;
+/** Slices of a volume by their number, in the order of the volume. */
+export type VolumeSlices = Map<number, Pixels>;
 
 /** The image from the cache, or from its loader. */
 export const loadImage = async (imageId: string): Promise<Types.IImage> =>
@@ -27,19 +31,66 @@ export function getSliceImageIds(
   );
 }
 
-/** The slices of a volume on which a mask has voxels of some segments. */
-export function getMaskedSlices(
-  mask: Pixels,
-  [columns, rows, count]: Types.Point3,
-  segments: number[]
-): number[] {
+/** Whether any image of a volume is in the cache. */
+export const hasImages = (voxelManager: VolumeVoxels) =>
+  Array.from({ length: voxelManager.dimensions[2] }).some((_, k) =>
+    hasSlice(voxelManager, k)
+  );
+
+const notInCache = (imageId: string) =>
+  new Error(`The image ${imageId} under the segmentation is not in the cache`);
+
+/**
+ * Copies of some slices of a volume.
+ * @throws when an image has left the cache since `loadSlices`
+ */
+export function copySlices(
+  voxelManager: VolumeVoxels,
+  imageIds: (string | undefined)[],
+  slices: number[]
+): VolumeSlices {
+  const readSlice = createSliceReader(voxelManager);
+  return new Map(
+    slices.map((k) => {
+      const pixels = readSlice(k);
+      if (!pixels) throw notInCache(imageIds[k]);
+      return [k, pixels.slice()];
+    })
+  );
+}
+
+/** Whether a slice of a mask has voxels of some segments. The background (0)
+ * counts as being on every slice. */
+export function hasSegments(mask: Pixels, segments: number[]): boolean {
+  if (segments.includes(0)) return true;
+  // The search for a single value is built in, and much faster than a loop.
+  if (segments.length === 1) return mask.includes(segments[0]);
   const selected = new Set(segments);
-  const size = columns * rows;
-  return Array.from({ length: count }, (_, k) => k).filter((k) => {
-    for (let i = k * size; i < (k + 1) * size; i++)
-      if (mask[i] && selected.has(mask[i])) return true;
-    return false;
-  });
+  for (let i = 0; i < mask.length; i++)
+    if (mask[i] && selected.has(mask[i])) return true;
+  return false;
+}
+
+/**
+ * Copies of the slices on which a mask has voxels of some segments. A lesion
+ * lies on a few slices of a series, and nobody needs the others to measure it.
+ *
+ * @returns undefined when no slice of the mask has an image
+ */
+export function copyMaskedSlices(
+  readSlice: SliceReader,
+  count: number,
+  segments: number[]
+): VolumeSlices | undefined {
+  const masked: VolumeSlices = new Map();
+  let hasMask = false;
+  for (let k = 0; k < count; k++) {
+    const mask = readSlice(k);
+    if (!mask) continue;
+    hasMask = true;
+    if (hasSegments(mask, segments)) masked.set(k, mask.slice());
+  }
+  return hasMask ? masked : undefined;
 }
 
 /**
@@ -52,37 +103,18 @@ export function getMaskedSlices(
  * @throws when an image does not load
  */
 export async function loadSlices(
-  voxelManager: VoxelManager,
+  voxelManager: VolumeVoxels,
   imageIds: (string | undefined)[],
   slices: number[]
 ): Promise<number[]> {
-  const [columns, rows] = voxelManager.dimensions;
-  const isThere = (k: number) =>
-    (voxelManager.getAtIndex(k * columns * rows) ?? null) !== null;
   const found = await Promise.all(
     slices.map(async (k) => {
-      if (isThere(k)) return true;
+      if (hasSlice(voxelManager, k)) return true;
       if (!imageIds[k]) return false;
       await loadImage(imageIds[k]);
-      if (!isThere(k))
-        throw new Error(
-          `The image ${imageIds[k]} under the segmentation is not in the cache`
-        );
+      if (!hasSlice(voxelManager, k)) throw notInCache(imageIds[k]);
       return true;
     })
   );
   return slices.filter((_, i) => found[i]);
-}
-
-/** The mask without its voxels on some slices. */
-export function clearSlices(
-  mask: Pixels,
-  [columns, rows]: Types.Point3,
-  slices: number[]
-): Pixels {
-  if (!slices.length) return mask;
-  const size = columns * rows;
-  const copy = (mask as Uint8Array).slice();
-  for (const k of slices) copy.fill(0, k * size, (k + 1) * size);
-  return copy;
 }

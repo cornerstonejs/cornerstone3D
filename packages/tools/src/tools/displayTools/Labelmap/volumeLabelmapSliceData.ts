@@ -213,12 +213,20 @@ function getSliceState(
 /** The members of a voxel manager that find what holds a slice only once. */
 type SliceAccess = Types.IVoxelManager<number> & {
   _getSliceView?: (k: number) => Types.PixelDataTypedArray | undefined;
-  _getSliceReader?: (k: number) => ((i: number, j: number) => number) | null;
+  _getSliceReader?: (k: number) => SliceReader | null;
+};
+
+/** Reads a voxel of a slice. When the reads do nothing else than take it from an
+ * array, `getArray` gives the voxels of the whole slice in rows of `rowLength`. */
+type SliceReader = {
+  (i: number, j: number): number;
+  getArray?: () => Types.PixelDataTypedArray | undefined;
+  rowLength?: number;
 };
 
 /**
- * Copies one slice of voxels. Every pane does this at every move of a brush, and
- * a read through the volume for each voxel takes longer than all the rest.
+ * Copies one slice of voxels. Every pane does this at every scroll and at every
+ * move of a brush, and a call for each voxel takes longer than all the rest.
  *
  * The camera already orients the slice in the world, so the voxel indices
  * increase along both axes. Reversing a row or column also reverses which label
@@ -259,6 +267,23 @@ function copySlice(
       read = (i, j) => image[j * columns + i];
     } else if (read === null) {
       // The slice has no image.
+      continue;
+    }
+
+    const array = sliceAxis === 2 ? undefined : read?.getArray?.();
+
+    if (array) {
+      // A slice across the images takes one column or one row of each.
+      const { rowLength } = read;
+      const along = 1 - sliceAxis;
+      const [start, stride] =
+        sliceAxis === 0 ? [sliceIndex, rowLength] : [sliceIndex * rowLength, 1];
+
+      for (let n = 0; n < dimensions[along]; n++) {
+        pixelData[k * step[2] + n * step[along]] = Number(
+          array[start + n * stride]
+        );
+      }
       continue;
     }
 

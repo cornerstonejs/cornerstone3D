@@ -1,9 +1,7 @@
-import { utilities } from '@cornerstonejs/core';
+import PointsManager from '@cornerstonejs/core/utilities/PointsManager';
 import type { NamedStatistics } from '../../../types';
 import { Calculator, InstanceCalculator } from './Calculator';
 import type { Types } from '@cornerstonejs/core';
-
-const { PointsManager } = utilities;
 
 // Define an interface for the internal state used by the basic stats calculators
 interface BasicStatsState {

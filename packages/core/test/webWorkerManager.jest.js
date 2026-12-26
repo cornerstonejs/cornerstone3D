@@ -473,6 +473,40 @@ describe('The web worker manager makes and chooses instances', () => {
     ).resolves.toBe(5);
     expect(created.length).toBe(2);
     expect(created[1].terminated).toBe(false);
-    clearInterval(manager.workerRegistry.three.idleCheckIntervalId);
+
+    await sleep(80);
+    expect(created[1].terminated).toBe(true);
+    expect(manager.workerRegistry.three.idleCheckIntervalId).toBeNull();
+  });
+
+  // The timer of the first task used to keep its arguments: the voxels of a CT.
+  it('lets go of the arguments of a task while its timer waits for the worker to be idle', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collect = require('vm').runInNewContext('gc');
+    const manager = new CentralizedWorkerManager();
+    const created = [];
+
+    registerCountingWorker(manager, created, {
+      autoTerminateOnIdle: { enabled: true, idleTimeThreshold: 60000 },
+    });
+
+    const runWith = async (pixels) => {
+      await manager.executeTask('three', 'run', { delay: 1, pixels });
+      return new WeakRef(pixels);
+    };
+    const pixels = [
+      await runWith(new Uint8Array(1000)),
+      await runWith(new Uint8Array(1000)),
+    ];
+
+    for (let n = 0; n < 20 && pixels.some((ref) => ref.deref()); n++) {
+      await sleep(0);
+      collect();
+    }
+
+    expect(manager.workerRegistry.three.idleCheckIntervalId).not.toBeNull();
+    expect(created.map(({ terminated }) => terminated)).toEqual([false]);
+    expect(pixels.map((ref) => ref.deref())).toEqual([undefined, undefined]);
+    manager.terminate('three');
   });
 });

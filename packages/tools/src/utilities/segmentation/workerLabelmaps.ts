@@ -1,4 +1,8 @@
 import { cache, utilities, type Types } from '@cornerstonejs/core';
+import {
+  createSliceReader,
+  type VolumeVoxels,
+} from '@cornerstonejs/core/utilities/volumeSliceReader';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import {
@@ -14,6 +18,7 @@ import {
   forEachLabelmapImageReference,
   getLabelmapFrames,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import { copyMaskedSlices } from './volumeSlices';
 
 type Layer = { source: LabelmapLayer; labels: Map<number, number> };
 type Pixels = ArrayLike<number>;
@@ -121,6 +126,42 @@ function selection(group: Layer[], viewport?: Types.IViewport) {
         add(output, layer, manager.getCompleteScalarDataArray());
       }
       return output;
+    },
+    /**
+     * Copies of the slices on which the segments have voxels, by their number.
+     *
+     * @param voxelManager - the volume of the first layer
+     * @returns undefined when no image of that volume is in the cache
+     */
+    maskedSlices(voxelManager: VolumeVoxels, geometry) {
+      const [columns, rows, count] = voxelManager.dimensions;
+      const size = columns * rows;
+      if (group.length === 1) {
+        // Search for what is stored, and relabel only the slices that have it.
+        const stored =
+          direct || indices.includes(0)
+            ? indices
+            : [...labels.keys()].filter(Boolean);
+        const masked = copyMaskedSlices(
+          createSliceReader(voxelManager),
+          count,
+          stored
+        );
+        if (!direct)
+          masked?.forEach((pixels, k) =>
+            masked.set(k, this.volume(pixels, geometry) as Uint8Array)
+          );
+        return masked;
+      }
+      // Several layers join as whole volumes.
+      const stored = voxelManager.getCompleteScalarDataArray();
+      if (!stored.length) return;
+      const joined = this.volume(stored, geometry) as Uint8Array | Uint32Array;
+      return copyMaskedSlices(
+        (k) => joined.subarray(k * size, (k + 1) * size),
+        count,
+        indices
+      );
     },
     slice(pixels: Pixels, imageId: string) {
       const entries = frames.get(imageId) ?? [{ imageId, layer: group[0] }];

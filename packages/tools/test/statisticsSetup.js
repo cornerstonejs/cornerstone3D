@@ -34,8 +34,11 @@ const cross = (a, b) => [
 /**
  * Registers a series with one image for each position in mm along the normal.
  *
+ * @param options.size - the columns and the rows of an image, if it is square
+ * @param options.typeOf - the array type that image k is stored in
  * @param options.spacing - the size of a pixel along a row and along a column
- * @param options.value - the value of pixel i, j of image k
+ * @param options.value - the value of pixel i, j of image k, or its values
+ * @param options.components - the values of a pixel, 3 for images in colour
  * @param options.plane - more of the image plane module, or a function of k
  * @param options.suvbw - the factor to SUV of a PET image, or a function of k
  * @param options.loaded - the images that are in the cache, all by default
@@ -47,6 +50,9 @@ export async function createSeries(
   {
     modality = 'CT',
     size = 16,
+    columns = size,
+    rows = size,
+    typeOf = () => Float32Array,
     spacing = [1, 1],
     row = [1, 0, 0],
     column = [0, 1, 0],
@@ -54,6 +60,7 @@ export async function createSeries(
     plane = {},
     phases,
     value = (k) => 10 * (k + 1),
+    components = 1,
     suvbw = 1,
     loaded = positions.map((_, k) => k),
     displaySet = true,
@@ -63,13 +70,16 @@ export async function createSeries(
   const imageIds = positions.map((_, k) => `stats:${name}:${k}`);
   imageIds.forEach((imageId, k) => {
     planes.set(imageId, {
-      size,
+      columns,
+      rows,
+      PixelArray: typeOf(k),
+      components,
       modality,
       value: (i, j) => value(k, i, j),
       imagePlaneModule: {
         frameOfReferenceUID: 'frame',
-        rows: size,
-        columns: size,
+        rows,
+        columns,
         imageOrientationPatient: [...row, ...column],
         rowCosines: row,
         columnCosines: column,
@@ -82,12 +92,22 @@ export async function createSeries(
         ...(typeof plane === 'function' ? plane(k) : plane),
       },
       imagePixelModule: {
-        bitsAllocated: 16,
-        bitsStored: 16,
-        highBit: 15,
-        samplesPerPixel: 1,
-        pixelRepresentation: 1,
-        photometricInterpretation: 'MONOCHROME2',
+        ...(components === 1
+          ? {
+              bitsAllocated: 16,
+              bitsStored: 16,
+              highBit: 15,
+              pixelRepresentation: 1,
+              photometricInterpretation: 'MONOCHROME2',
+            }
+          : {
+              bitsAllocated: 8,
+              bitsStored: 8,
+              highBit: 7,
+              pixelRepresentation: 0,
+              photometricInterpretation: 'RGB',
+            }),
+        samplesPerPixel: components,
       },
       generalSeriesModule: { modality, seriesInstanceUID: name },
       scalingModule:
@@ -186,29 +206,38 @@ function loadImage(imageId) {
     return { promise: Promise.reject(new Error(`no file for ${imageId}`)) };
   const entry = planes.get(imageId);
   if (entry.hidden) planes.set(imageId, entry.hidden);
-  const { size, value, modality, imagePlaneModule } = planes.get(imageId);
-  const pixels = new Float32Array(size * size);
-  for (let j = 0; j < size; j++)
-    for (let i = 0; i < size; i++) pixels[j * size + i] = value(i, j);
+  const {
+    columns,
+    rows,
+    PixelArray,
+    components,
+    value,
+    modality,
+    imagePlaneModule,
+  } = planes.get(imageId);
+  const pixels = new PixelArray(columns * rows * components);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < columns; i++)
+      pixels.set([value(i, j)].flat(), (j * columns + i) * components);
   const image = {
     imageId,
-    rows: size,
-    columns: size,
-    height: size,
-    width: size,
+    rows,
+    columns,
+    height: rows,
+    width: columns,
     slope: 1,
     intercept: 0,
-    dataType: 'Float32Array',
-    numberOfComponents: 1,
+    dataType: PixelArray.name,
+    numberOfComponents: components,
     sizeInBytes: pixels.byteLength,
     rowPixelSpacing: imagePlaneModule.rowPixelSpacing,
     columnPixelSpacing: imagePlaneModule.columnPixelSpacing,
     getPixelData: () => pixels,
     voxelManager: utilities.VoxelManager.createImageVoxelManager({
-      width: size,
-      height: size,
+      width: columns,
+      height: rows,
       scalarData: pixels,
-      numberOfComponents: 1,
+      numberOfComponents: components,
     }),
     ...(modality === 'PT' && {
       preScale: {
@@ -225,17 +254,16 @@ function loadImage(imageId) {
  * Adds a segmentation with one labelmap image for each given source image.
  *
  * @param segmentAt - the segment of pixel i, j of the source image
+ * @param options - how to store the labelmap images
  */
-export function createMask(segmentationId, sourceIds, segmentAt, data = {}) {
-  const images = imageLoader.createAndCacheDerivedLabelmapImages(sourceIds);
-  images.forEach((image, index) => {
-    const { columns, rows, voxelManager } = image;
-    for (let j = 0; j < rows; j++)
-      for (let i = 0; i < columns; i++) {
-        const segment = segmentAt(i, j, sourceIds[index]);
-        if (segment) voxelManager.setAtIndex(j * columns + i, segment);
-      }
-  });
+export function createMask(
+  segmentationId,
+  sourceIds,
+  segmentAt,
+  data = {},
+  options = {}
+) {
+  const images = createMaskImages(sourceIds, segmentAt, options);
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -250,6 +278,23 @@ export function createMask(segmentationId, sourceIds, segmentAt, data = {}) {
       },
     },
   ]);
+  return images;
+}
+
+/** One labelmap image for each given source image, with its voxels. */
+export function createMaskImages(sourceIds, segmentAt, options = {}) {
+  const images = imageLoader.createAndCacheDerivedLabelmapImages(
+    sourceIds,
+    options
+  );
+  images.forEach((image, index) => {
+    const { columns, rows, voxelManager } = image;
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < columns; i++) {
+        const segment = segmentAt(i, j, sourceIds[index]);
+        if (segment) voxelManager.setAtIndex(j * columns + i, segment);
+      }
+  });
   return images;
 }
 

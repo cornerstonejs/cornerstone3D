@@ -68,14 +68,17 @@ async function calculateVolumeBidirectional({ operationData, indices }) {
   if (!strategyData) return [];
   const { segmentationVoxelManager, segmentationImageData } = strategyData;
 
-  const segmentationScalarData =
-    segmentationVoxelManager.getCompleteScalarDataArray();
+  const slices = operationData.selection.maskedSlices(
+    segmentationVoxelManager,
+    segmentationImageData
+  );
+  if (!slices)
+    throw new Error(
+      'Incomplete labelmap data for ' + operationData.segmentationId
+    );
 
   const segmentationInfo = {
-    scalarData: operationData.selection.volume(
-      segmentationScalarData,
-      segmentationImageData
-    ),
+    slices,
     dimensions: segmentationImageData.getDimensions(),
     spacing: segmentationImageData.getSpacing(),
     origin: segmentationImageData.getOrigin(),

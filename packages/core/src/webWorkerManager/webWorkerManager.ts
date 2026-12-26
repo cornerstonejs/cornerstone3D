@@ -308,15 +308,7 @@ class CentralizedWorkerManager {
             if (pool.nativeWorkers[index] === worker) {
               pool.loadCounters[index]--;
               pool.lastActiveTime[index] = Date.now();
-              if (
-                pool.autoTerminateOnIdle &&
-                !pool.idleCheckIntervalId &&
-                pool.idleTimeThreshold
-              ) {
-                pool.idleCheckIntervalId = setInterval(() => {
-                  this.terminateIdleWorkers(workerName, pool.idleTimeThreshold);
-                }, pool.idleTimeThreshold);
-              }
+              this.startIdleCheck(workerName, pool);
             }
           }
         } catch (error) {
@@ -335,6 +327,23 @@ class CentralizedWorkerManager {
         priority
       );
     });
+  }
+
+  /**
+   * Ends the instances of a worker that stay idle. The timer runs until all of
+   * them ended, and keeps alive what its function can reach. A function made
+   * within `executeTask` would keep the arguments of that task.
+   */
+  private startIdleCheck(workerName: string, pool: WebWorkerProperties) {
+    if (
+      pool.autoTerminateOnIdle &&
+      !pool.idleCheckIntervalId &&
+      pool.idleTimeThreshold
+    ) {
+      pool.idleCheckIntervalId = setInterval(() => {
+        this.terminateIdleWorkers(workerName, pool.idleTimeThreshold);
+      }, pool.idleTimeThreshold);
+    }
   }
 
   terminateIdleWorkers(workerName: string, idleTimeThreshold: number) {

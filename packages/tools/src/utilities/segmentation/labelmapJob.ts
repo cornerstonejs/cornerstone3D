@@ -35,6 +35,14 @@ function fingerprint(pixels: Pixels, copies: readonly Copy[] = []) {
   return `${length}:${a}:${b}`;
 }
 
+function isEmpty(pixels: Pixels) {
+  const data = pixels.getWritableScalarData?.();
+  const length = data?.length ?? pixels.getScalarDataLength();
+  for (let i = 0; i < length; i++)
+    if (data ? data[i] : pixels.getAtIndex(i)) return false;
+  return true;
+}
+
 // The images or the volume that a target is stored in, when it has exactly one
 // place for each slice of the input.
 function planesOf(
@@ -160,7 +168,10 @@ function captureBuffers(
   const seen = new Set<Pixels>();
   function capture(read: () => Pixels) {
     const pixels = read();
-    if (!pixels || seen.has(pixels)) return;
+    if (!pixels) return;
+    // Two images can share their voxels, and each of them can get others.
+    checks.push(() => read() === pixels);
+    if (seen.has(pixels)) return;
     seen.add(pixels);
     const data = pixels.getWritableScalarData?.();
     const copies = (data && parts.get(data)) || [];
@@ -170,24 +181,34 @@ function captureBuffers(
       const [copy] = copies;
       const compare = captureBinary(pixels, copy?.mask, copy?.label);
       if (compare) {
-        checks.push(() => read() === pixels && compare());
+        checks.push(compare);
         return;
       }
     }
     const hash = fingerprint(pixels, copies);
-    checks.push(() => read() === pixels && fingerprint(pixels) === hash);
+    checks.push(() => fingerprint(pixels) === hash);
   }
   for (const layer of getLabelmaps(segmentation)) {
     const volume = layer.volumeId && cache.getVolume(layer.volumeId);
-    const ids = layer.imageIds ?? volume?.imageIds;
-    if (ids?.length && ids.every((id) => cache.getImage(id)?.voxelManager)) {
-      for (const id of ids)
-        capture(() => cache.getImage(id)?.voxelManager as Pixels);
-    } else if (volume) {
-      capture(() => cache.getVolume(layer.volumeId)?.voxelManager as Pixels);
-    } else {
-      capture(() => edit.pixels);
+    const ids = layer.imageIds ?? volume?.imageIds ?? [];
+    let complete = ids.length > 0;
+    for (const id of ids) {
+      const read = () => cache.getImage(id)?.voxelManager as Pixels;
+      if (read()) {
+        capture(read);
+        continue;
+      }
+      complete = false;
+      // The calculation takes a missing image as empty.
+      checks.push(() => !read() || isEmpty(read()));
     }
+    // A volume can store voxels that no image has.
+    if (!complete)
+      capture(() =>
+        volume
+          ? (cache.getVolume(layer.volumeId)?.voxelManager as Pixels)
+          : edit.pixels
+      );
   }
   // RLE, scaled frames and externally supplied managers need the logical
   // voxel accessor, and so does a slice with several images or none. A

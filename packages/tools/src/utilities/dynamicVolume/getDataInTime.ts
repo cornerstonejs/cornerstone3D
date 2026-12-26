@@ -20,7 +20,11 @@ import {
  *        Note: dimensionGroupNumber starts at 1 in 4D DICOM specification
  * maskVolumeId: segmentationId to get dimension group data of
  * worldCoordinate: world coordinate to get dimension group data of
- * @returns
+ * @returns For a coordinate, its value in each requested group. For a mask
+ * `[values, ijkCoords]`: `ijkCoords[n]` is the index of a marked voxel in the mask,
+ * and `values[n]` has its value in each requested group. When the mask has another
+ * grid, this is the mean of the voxels of the volume that lie under the voxel of
+ * the mask, or NaN when there are none.
  * @throws {Error} If one of the groups does not hold a slice that is read, or does not exist
  */
 function getDataInTime(
@@ -211,23 +215,15 @@ function _getDimensionGroupDataMask(
     // count represents the number of voxels of the dynamic volume that represents
     // one voxel of the segmentation mask
     let count = 0;
-    const perDimensionGroupSum = new Map();
-
-    // Pre-initialize the Map
-    dimensionGroups.forEach((dimensionGroupNumber) =>
-      perDimensionGroupSum.set(dimensionGroupNumber, 0)
-    );
+    // One sum for each requested group, as a group can be requested twice. `map`
+    // would make sums of whole numbers when the groups come as a typed array.
+    const sums = new Array<number>(dimensionGroups.length).fill(0);
 
     const averageCallback = ({ index }) => {
       for (let i = 0; i < dimensionGroups.length; i++) {
-        const value = dynamicVolume.voxelManager.getAtIndexAndDimensionGroup(
+        sums[i] += dynamicVolume.voxelManager.getAtIndexAndDimensionGroup(
           index,
           dimensionGroups[i]
-        );
-        const dimensionGroupNumber = dimensionGroups[i];
-        perDimensionGroupSum.set(
-          dimensionGroupNumber,
-          perDimensionGroupSum.get(dimensionGroupNumber) + value
         );
       }
       count++;
@@ -241,14 +237,9 @@ function _getDimensionGroupDataMask(
       });
     }
 
-    // average the values
-    const averageValues = [];
-    perDimensionGroupSum.forEach((sum) => {
-      averageValues.push(sum / count);
-    });
-
-    ijkCoords.push(segPointIJK);
-    nonZeroVoxelValuesInTime.push(averageValues);
+    // The loop over the mask reuses its point for the next voxel.
+    ijkCoords.push([...segPointIJK]);
+    nonZeroVoxelValuesInTime.push(sums.map((sum) => sum / count));
   };
 
   // Since we have the non-zero voxel indices of the segmentation mask,

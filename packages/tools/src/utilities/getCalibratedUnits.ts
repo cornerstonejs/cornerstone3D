@@ -1,8 +1,6 @@
-import { Enums } from '@cornerstonejs/core';
+import { CalibrationTypes } from '@cornerstonejs/core/enums';
 import type { Types } from '@cornerstonejs/core';
 import getWorldGrid from './getWorldGrid';
-
-const { CalibrationTypes } = Enums;
 
 /** Image index points, column first: `[i, j]` or `[i, j, k]`. */
 type IndexHandles = ReadonlyArray<Types.Point2 | Types.Point3>;

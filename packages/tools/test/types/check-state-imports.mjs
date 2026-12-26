@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -188,4 +195,64 @@ test('existing loader and utility paths keep internal helpers private', async ()
   assert.ok(!('sliceGridStatus' in grid));
   assert.ok(!('inPlaneTolerance' in grid));
   assert.ok(!('getOrCreateRegularImageVolume' in images));
+});
+
+// The browser starts the compute worker again after each idle pause. One import
+// from the entry point of core brings all viewports and renderers with it, about
+// a thousand modules, for a worker that only calculates.
+test('the compute worker takes neither the entry point of core nor a renderer', async () => {
+  const { default: webpack } = await import('webpack');
+  const root = dirname(require.resolve('@cornerstonejs/tools/package.json'));
+  const output = mkdtempSync(join(tmpdir(), 'cs3d-compute-worker-'));
+  try {
+    const stats = await new Promise((done, fail) =>
+      webpack(
+        {
+          mode: 'production',
+          performance: false,
+          optimization: { minimize: false },
+          target: 'webworker',
+          entry: join(root, 'dist/esm/workers/computeWorker.js'),
+          output: { path: output },
+        },
+        (error, result) => (error ? fail(error) : done(result))
+      )
+    );
+    const { errors, modules } = stats.toJson({
+      all: false,
+      errors: true,
+      modules: true,
+      nestedModules: true,
+      // Vite serves every module that is imported, also without a use of it.
+      orphanModules: true,
+      modulesSpace: Infinity,
+      nestedModulesSpace: Infinity,
+    });
+    assert.deepEqual(errors, []);
+    const names = modules
+      .flatMap((module) => module.modules ?? [module])
+      // The runtime of webpack has no name.
+      .flatMap(({ name }) => name ?? []);
+    const uses = (path) => names.some((name) => name.endsWith(path));
+    // The list is complete, and the worker still has what it calculates with.
+    assert.ok(uses('core/dist/esm/utilities/VoxelManager.js'));
+    assert.ok(uses('Filters/General/ImageMarchingSquares.js'));
+    const isEntryPoint = (name) =>
+      /core\/dist\/esm\/(index|utilities\/index|RenderingEngine\/index)\.js/.test(
+        name
+      );
+    // vtk.js keeps its renderers, mappers and actors in one folder, and core its
+    // own in another. A file of constants is no harm.
+    const isRenderer = (name) =>
+      /\/(vtk\.js\/Rendering|vtkClasses)\//.test(name) &&
+      !name.endsWith('/Constants.js');
+    assert.ok(names.some((name) => /\/vtk\.js\/Rendering\//.test(name)));
+    assert.deepEqual(
+      names.filter((name) => isEntryPoint(name) || isRenderer(name)),
+      [],
+      'Import what the worker needs from its own path, such as @cornerstonejs/core/utilities/VoxelManager'
+    );
+  } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
 });

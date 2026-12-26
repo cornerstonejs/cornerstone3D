@@ -59,6 +59,26 @@ type SampleableVoxelVolume = VoxelVolumeGeometry & {
 };
 
 /**
+ * Reads the voxel (i, j) of one slice. When every read only takes the value at
+ * `j * rowLength + i` of one array, `getArray` gives the array of this moment, and
+ * a caller that copies rows or columns takes them from it without a call for each
+ * voxel.
+ */
+type SliceReader<T> = {
+  (i: number, j: number): T;
+  getArray?: () => PixelDataTypedArray | undefined;
+  rowLength?: number;
+};
+
+/**
+ * The array of each `_get` that only reads this array at the index. The factory
+ * that makes such a function says so here. The fields of a voxel manager do not
+ * tell: one that keeps runs or a history can also have an array, which its
+ * reads do not use.
+ */
+const arraysBehindGet = new WeakMap<object, () => PixelDataTypedArray>();
+
+/**
  * The lookup that takes a column and a row of a slice of a volume to an index
  * in an image that holds a different number of voxels in the plane.
  *
@@ -197,9 +217,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * and its scaling once, and gives null for a slice that has no image, whose
    * every voxel reads null.
    */
-  _getSliceReader?: (
-    sliceIndex: number
-  ) => ((i: number, j: number) => T) | null;
+  _getSliceReader?: (sliceIndex: number) => SliceReader<T> | null;
 
   /**
    * Gets the ID of the voxel manager
@@ -1690,7 +1708,13 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       const scaling = sliceScalings[sliceIndex];
 
       if (!scaling) {
-        return (i: number, j: number) => imageVoxelManager._get(j * width + i);
+        const read: SliceReader<number | RGB> = (i, j) =>
+          imageVoxelManager._get(j * width + i);
+
+        read.getArray = () => arraysBehindGet.get(imageVoxelManager._get)?.();
+        read.rowLength = width;
+
+        return read;
       }
 
       const { rows, columns } = scaling;
@@ -2249,6 +2273,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       _id: id || '_createNumberVolumeVoxelManager',
     });
     voxels.scalarData = scalarData;
+    arraysBehindGet.set(voxels._get, () => voxels.scalarData);
     voxels.clear = () => {
       // get the latest scalar data and set that to all 0
       voxels.scalarData.fill(0);

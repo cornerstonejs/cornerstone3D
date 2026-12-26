@@ -11,6 +11,7 @@ import { state } from '../../store/state';
 import {
   allEntries,
   annotationEntry,
+  annotationList,
   assertId,
   onAttach,
   onDetach,
@@ -245,12 +246,18 @@ eventTarget.addEventListener(
     // A stroke changes the volume of a mask, which says nothing about the
     // images under it. Only a tool set up to measure the mask reads its voxels.
     const isMask = !!volumeId && isMaskVolume(volumeId);
-    for (const record of allRecords()) {
-      if (
-        record.metadata.FrameOfReferenceUID === FrameOfReferenceUID &&
-        (!isMask || isMeasuredOnVolume(record, volumeId))
-      )
-        pixelsChanged(record);
+    // This comes for each slice that arrives, and to list all annotations takes
+    // longer than to go through them. What an observer adds or removes in the
+    // meantime counts from the next slice on.
+    const currentGuides = [...guides.values()];
+    for (const records of [annotationList(), currentGuides]) {
+      for (const record of records) {
+        if (
+          record.metadata.FrameOfReferenceUID === FrameOfReferenceUID &&
+          (!isMask || isMeasuredOnVolume(record, volumeId))
+        )
+          pixelsChanged(record);
+      }
     }
   }
 );

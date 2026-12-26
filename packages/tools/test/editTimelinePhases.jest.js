@@ -1,6 +1,7 @@
-import { cache, utilities } from '@cornerstonejs/core';
-import { segmentation } from '../src';
+import { cache, displaySetRegistry, utilities } from '@cornerstonejs/core';
+import { context, segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
+import { getLabelmaps } from '../src/stateManagement/segmentation/labelmapModel';
 import {
   closeScene,
   history,
@@ -105,6 +106,93 @@ describe('two time points', () => {
       expect(history.undo(2)).toBe(stays);
     }
   );
+});
+
+it('a proposal ends at once when its time point gets another number', async () => {
+  openScene({ slices: 2, groups: 3 });
+  const [own] = getLabelmaps(
+    segmentation.state.getSegmentation(segmentationId)
+  );
+  const series = [...own.referencedImageIds];
+  // The mask has no image of time point 1, and nobody knows the series yet.
+  own.imageIds.splice(0, 2);
+  own.referencedImageIds.splice(0, 2);
+  await segmentation.helpers.convertStackToVolumeLabelmap({ segmentationId });
+  // A second mask has the same volume, and names its images as well.
+  segmentation.addSegmentations([
+    {
+      segmentationId: 'second',
+      segments: { 1: {} },
+      representation: {
+        type: 'Labelmap',
+        data: {
+          volumeId: own.geometryVolumeId,
+          imageIds: [...own.imageIds],
+          referencedImageIds: [...own.referencedImageIds],
+        },
+      },
+    },
+  ]);
+  const viewport = pane('second', 2);
+  context.forViewport(viewport).configure({ activeSegmentationId: 'second' });
+  const options = { preview: true, viewport, dimensionGroupNumber: 2 };
+  const target = segmentation.get('second').segment(1);
+  expect(await modifySegment(target, 'add', strokeOf(3, 4), options)).toBe(
+    true
+  );
+  expect(getPreview(viewport)).toBeDefined();
+  // The second time point of the mask is the third one of the series.
+  displaySetRegistry.add('series', { imageIds: series });
+  try {
+    expect(getPreview(viewport)).toBeUndefined();
+    expect(getPreview(viewport)).toBeUndefined();
+  } finally {
+    displaySetRegistry.remove('series');
+  }
+});
+
+describe('a proposal on one image reads the whole list of the mask first', () => {
+  // No volume can hold these slices, so the proposal lies on the image itself.
+  async function propose() {
+    openScene({ slices: 4, gap: true });
+    const viewport = pane('pane', undefined, 'source:1:0');
+    const stroke = { grid: { imageIds: ['source:1:0'] }, runs: [3, 4] };
+    const options = { preview: true, viewport };
+    expect(await modifySegment(segment(1), 'add', stroke, options)).toBe(true);
+    expect(getPreview(viewport)).toBeDefined();
+    const [{ imageIds }] = getLabelmaps(
+      segmentation.state.getSegmentation(segmentationId)
+    );
+    return { viewport, imageIds };
+  }
+  /** The application answers for one entry of the list itself. */
+  function answer(imageIds, index, get) {
+    const id = imageIds[index];
+    let reads = 0;
+    Object.defineProperty(imageIds, index, {
+      configurable: true,
+      get: () => get(++reads) ?? id,
+    });
+  }
+
+  it('and ends when an entry of it exchanges the pixels', async () => {
+    const { viewport, imageIds } = await propose();
+    const [image, other] = [0, 1].map((z) => cache.getImage(`A:1:${z}`));
+    // Two questions come before: the place of the proposal, and its time point.
+    answer(imageIds, 0, (reads) => {
+      if (reads === 3) image.voxelManager = other.voxelManager;
+    });
+    expect(getPreview(viewport)).toBeUndefined();
+    expect(getPreview(viewport)).toBeUndefined();
+  });
+
+  it('and fails when an entry of it fails', async () => {
+    const { viewport, imageIds } = await propose();
+    answer(imageIds, 3, (reads) => {
+      if (reads === 2) throw new Error('No image');
+    });
+    expect(() => getPreview(viewport)).toThrow('No image');
+  });
 });
 
 describe('grouped targets', () => {

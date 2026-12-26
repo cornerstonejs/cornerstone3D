@@ -50,12 +50,16 @@ function volumeOf(layer: LabelmapLayer) {
 }
 
 /** The mask images that store the voxels of a layer now, in every phase. */
-export function storedImageIds(layer: LabelmapLayer): Set<string> {
+export function storedImages(layer: LabelmapLayer): readonly string[] {
   const volume = volumeOf(layer);
-  return new Set(
+  return (
     (volume && (getDynamicLabelmapImageIds(volume) ?? volume.imageIds)) ||
-      layer.imageIds
+    (layer.imageIds ?? [])
   );
+}
+
+export function storedImageIds(layer: LabelmapLayer): Set<string> {
+  return new Set(storedImages(layer));
 }
 
 /**
