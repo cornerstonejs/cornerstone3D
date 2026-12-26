@@ -190,6 +190,22 @@ describe('ArrowAnnotateTool and CobbAngleTool preventHandleOutsideImage', () => 
       expect(getAnnotation(annotation.annotationUID)).toBeUndefined();
     });
 
+    it('checks the handles against the target chosen for the annotation data', () => {
+      const tool = createTool(ToolClass);
+      const getTargetId = jest.fn(() => targetId);
+      tool.getTargetId = getTargetId;
+      const annotation = createAnnotation(
+        ToolClass.toolName,
+        insidePoints,
+        `${name}-target-data`
+      );
+      addAnnotation(annotation, frameOfReferenceUID);
+
+      endEdit(tool, annotation, false);
+
+      expect(getTargetId).toHaveBeenCalledWith(viewport, annotation.data);
+    });
+
     // Guards: these pass before and after the fix.
 
     it('keeps an annotation when the target has no image data', () => {
