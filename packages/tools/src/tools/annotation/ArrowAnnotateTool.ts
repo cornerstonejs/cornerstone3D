@@ -348,11 +348,26 @@ class ArrowAnnotateTool extends AnnotationTool {
     this._deactivateDraw(element);
     resetElementCursor(element);
 
+    if (this.configuration.preventHandleOutsideImage) {
+      this.isHandleOutsideImage = this._isHandleOutsideImage(
+        getEnabledElement(element).viewport,
+        data
+      );
+    }
+
     if (
       this.isHandleOutsideImage &&
       this.configuration.preventHandleOutsideImage
     ) {
       removeAnnotation(annotation.annotationUID);
+      if (newAnnotation) {
+        this.endGroupRecording();
+      }
+      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+      this.doneEditMemo();
+      this.editData = null;
+      this.isDrawing = false;
+      return;
     }
 
     if (newAnnotation) {
@@ -393,6 +408,26 @@ class ArrowAnnotateTool extends AnnotationTool {
     this.editData = null;
     this.isDrawing = false;
   };
+
+  /**
+   * Returns true if one of the handles is outside the image that the tool
+   * targets on the viewport for this annotation data, as when rendering.
+   */
+  _isHandleOutsideImage(
+    viewport: Types.IViewport,
+    data: Annotation['data']
+  ): boolean {
+    const targetId = this.getTargetId(viewport, data);
+    const image = targetId && this.getTargetImageData(targetId);
+    if (!image) {
+      return false;
+    }
+    const { imageData, dimensions } = image;
+    return !ArrowAnnotateTool.isInsideVolume(
+      dimensions,
+      data.handles.points.map((point) => imageData.worldToIndex(point))
+    );
+  }
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {
     this.isDrawing = true;
