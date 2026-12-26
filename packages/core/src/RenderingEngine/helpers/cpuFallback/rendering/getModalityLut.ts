@@ -28,7 +28,8 @@ function generateNonLinearModalityLUT(modalityLUT) {
       return maxValue;
     }
 
-    return modalityLUT.lut[storedPixelValue];
+    // The first LUT entry maps firstValueMapped, not stored value 0
+    return modalityLUT.lut[storedPixelValue - modalityLUT.firstValueMapped];
   };
 }
 
