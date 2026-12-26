@@ -27,7 +27,11 @@ type ImageScrollViewport = IViewport & {
  * - `volumeId` names another volume of the viewport whose spacing along the
  *   view gives the step in volume mode.
  * - `debounceLoading` is passed to a registered viewport that scrolls
- *   itself. A planar and a video viewport have no debounce.
+ *   itself. A planar and a video viewport do not read it.
+ *
+ * A fast scroll through a stack whose images are not loaded loads the image
+ * where the user stops first. An image waits while two before it are on their
+ * way, 40 ms at most, and is not loaded when the scroll has gone on by then.
  *
  * A scroll without `loop` that stops at the first or the last position fires
  * SCROLL_OUT_OF_BOUNDS on the element of the viewport and on the
@@ -35,8 +39,11 @@ type ImageScrollViewport = IViewport & {
  * viewport that has no index to scroll, as a 3D or a whole slide viewport,
  * is left as it is.
  *
- * @returns Resolves after the requested stack frame finishes loading. Returns
- * the image ID for indexed viewports, or undefined for other viewports.
+ * @returns For a stack, resolves when the image shows, when its load failed, or
+ * when a later scroll passed it by, with the ID of that image in each case:
+ * `getCurrentImageId()` of the viewport names the image on display. For a volume
+ * the ID of the image of the slice, if it shows a single one. Undefined for a
+ * viewport that is not planar.
  * @param viewport - The viewport in which to scroll
  * @param options - Options to use for scrolling, including direction, invert, and volumeId
  */

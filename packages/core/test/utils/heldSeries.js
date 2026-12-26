@@ -73,14 +73,17 @@ function createImage(imageId) {
 }
 
 function loadImage(imageId) {
-  const { gates, loads } = seriesByName.get(nameOf(imageId));
+  const { gates, loads, loadTime } = seriesByName.get(nameOf(imageId));
+  const slice = sliceOf(imageId);
+  const ms = loadTime(slice);
 
-  loads.push(sliceOf(imageId));
+  loads.push(slice);
 
   return {
-    promise: Promise.resolve(gates.get(sliceOf(imageId))?.promise).then(() =>
-      createImage(imageId)
-    ),
+    promise: Promise.resolve(
+      gates.get(slice)?.promise ??
+        (ms && new Promise((resolve) => setTimeout(resolve, ms)))
+    ).then(() => createImage(imageId)),
   };
 }
 
@@ -136,6 +139,8 @@ function provider(type, imageId) {
  * @param options.value - the value of the pixels of an image, but the first
  * @param options.instance - more tags of an image, as a time point
  * @param options.window - the window of an image, as its file gives it
+ * @param options.loadTime - how long the load of an image takes in ms, by the
+ * timers of the test
  */
 export function createHeldSeries(
   name,
@@ -148,6 +153,7 @@ export function createHeldSeries(
     value = (slice) => 10 * slice,
     instance,
     window: windowOf = () => ({ windowCenter: [500], windowWidth: [1000] }),
+    loadTime = () => 0,
     frameOfReferenceUID = 'held-series-frame',
   } = {}
 ) {
@@ -163,6 +169,7 @@ export function createHeldSeries(
     value,
     instance,
     window: windowOf,
+    loadTime,
     frameOfReferenceUID,
     /** The slices that were asked of the image loader, in that order. */
     loads: [],

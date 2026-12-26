@@ -1,4 +1,5 @@
 import { MetadataModules, RequestType } from '../../../enums';
+import cache from '../../../cache/cache';
 import { loadAndCacheImage } from '../../../loaders/imageLoader';
 import type { ImageLoaderOptions } from '../../../loaders/imageLoader';
 import { createProgressive } from '../../../loaders/ProgressiveRetrieveImages';
@@ -24,6 +25,35 @@ export type PlanarStackImageLoadArgs = {
   /** Called once when the load of the image fails for good. */
   onError?: (failure: PlanarStackImageLoadFailure) => void;
 };
+
+/** What a rendering of a stack keeps for the loads of its images. */
+export type PlanarStackImageRequests = {
+  /**
+   * The number of the last request. A request with another number is over: the
+   * rendering went on to another image, or was removed.
+   */
+  loadRequestId: number;
+  /** The loads that began last, `MOST_ON_THEIR_WAY` of them. */
+  lastLoads?: PlanarStackImageLoad[];
+};
+
+/**
+ * A load of an image. While the image is on its way, `onItsWay` resolves when it
+ * is there or its load failed. It is undefined after that.
+ */
+export type PlanarStackImageLoad = { onItsWay?: Promise<void> };
+
+/**
+ * So many images are on their way before the next one waits. With one, a single
+ * slow image would hold back all that come after it in a movement.
+ */
+const MOST_ON_THEIR_WAY = 2;
+
+/**
+ * The longest time that an image waits for one before it. In a fast scroll the
+ * next step comes sooner.
+ */
+const LONGEST_WAIT_MS = 40;
 
 /**
  * The loader of the images of a stack, as the legacy stack viewport chooses
@@ -144,4 +174,107 @@ export function loadPlanarStackImage({
         log.warn(`Showing the image ${imageId} failed`, error);
       }
     );
+}
+
+/**
+ * Loads the image that a rendering goes to, unless the rendering goes on to
+ * another one before the load begins.
+ *
+ * Otherwise a fast scroll over images that are not loaded would load every
+ * image that passes by, and the one where the user stops would come after them
+ * all. So an image waits while the two whose loads began last are on their way:
+ * until one of them is there or has failed, and `LONGEST_WAIT_MS` at most, as
+ * they may never come. An image that is loaded does not wait, and one that a
+ * prefetch loads waits no longer than for that load.
+ *
+ * @param rendering - The rendering. Its `loadRequestId` is that of this image.
+ * @returns a promise as that of `loadPlanarStackImage`. It resolves without a
+ * load for an image that passed by.
+ */
+export function loadPlanarStackImageUnlessPassed(
+  rendering: PlanarStackImageRequests,
+  args: PlanarStackImageLoadArgs
+): Promise<void> {
+  const { lastLoads = [], loadRequestId } = rendering;
+  const { imageIds, imageIdIndex, onError } = args;
+  const imageId = imageIds[imageIdIndex];
+
+  if (cache.isLoaded(imageId)) {
+    return loadPlanarStackImage(args);
+  }
+
+  const onTheirWay = lastLoads.flatMap(({ onItsWay }) => onItsWay ?? []);
+
+  if (onTheirWay.length < MOST_ON_THEIR_WAY) {
+    return loadImageOnItsWay(rendering, args);
+  }
+
+  return waitForFirst(
+    [...onTheirWay, cache.getImageLoadObject(imageId)?.promise],
+    LONGEST_WAIT_MS
+  )
+    .then(() =>
+      rendering.loadRequestId === loadRequestId
+        ? loadImageOnItsWay(rendering, args)
+        : undefined
+    )
+    .catch((error) => {
+      // Code of the application threw, as a metadata provider. The call that
+      // asked for the image has returned, so the image fails in its place.
+      log.error(`Loading the image ${imageId} failed`, error);
+      onError?.({ error, imageIdIndex, imageId });
+    });
+}
+
+/**
+ * Loads an image, which is on its way until its first stage is there. The image
+ * that a listener of NEW_IMAGE asks for then does not wait for it, nor does the
+ * next one while better stages load.
+ */
+function loadImageOnItsWay(
+  rendering: PlanarStackImageRequests,
+  args: PlanarStackImageLoadArgs
+): Promise<void> {
+  const load: PlanarStackImageLoad = {};
+  let arrive: () => void;
+
+  load.onItsWay = new Promise((resolve) => {
+    arrive = () => {
+      load.onItsWay = undefined;
+      resolve();
+    };
+  });
+
+  const loading = loadPlanarStackImage({
+    ...args,
+    onImage: (image) => {
+      arrive();
+      return args.onImage(image);
+    },
+  });
+
+  // Not before the call: a load that throws never ends. One that never ends is
+  // forgotten here, when newer ones begin.
+  rendering.lastLoads = [...(rendering.lastLoads ?? []), load].slice(
+    -MOST_ON_THEIR_WAY
+  );
+  void loading.then(arrive);
+
+  return loading;
+}
+
+/** Resolves when one of the loads ends, also by a failure, or after `ms`. */
+function waitForFirst(
+  loads: (Promise<unknown> | undefined)[],
+  ms: number
+): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const end = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+
+    loads.forEach((load) => load?.then(end, end));
+  });
 }

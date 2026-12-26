@@ -77,6 +77,38 @@ viewport mounts them. The mount then joins your load and starts no second one.
 [Custom volume loading order](../../../how-to-guides/custom-volume-loading-order.md)
 has the steps.
 
+## Check your download limit
+
+An application can limit how many downloads run at a time:
+
+```ts
+// The example of the 5.x documentation
+imageRetrievalPoolManager.setMaxSimultaneousRequests(
+  Enums.RequestType.Prefetch,
+  20
+);
+```
+
+**In 5.x this limit did nothing.** All downloads started at once. Now it holds,
+so this example lets 20 background downloads run at a time. The default is 200.
+
+Look for `imageRetrievalPoolManager` in your code, and check the number:
+
+- A low number can now make a load slower, most of all from a distant server.
+- If you have no reason for a number of your own, remove the line.
+
+An image that the user asks for passes the downloads that still wait. Up to 200
+of them can run already, and those still come first.
+
+There is one exception to the limit. If a server sends nothing for a minute, the
+downloads that wait for it no longer count, and the next ones start. So a server
+that does not answer cannot stop the others.
+
+If you empty this queue when a study closes, the images that still waited fail
+with an `AbortError`. That is no failure that a user has to see.
+[The limit on downloads](../../../concepts/cornerstone-core/requestPoolManager.md#the-limit-on-downloads)
+has the details, and what to do about a server that does not answer.
+
 ## What a full cache keeps
 
 When the cache needs room, it removes images that a loader can bring back. It

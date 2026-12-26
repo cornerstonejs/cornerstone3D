@@ -2448,6 +2448,11 @@ class PlanarViewport extends BaseViewport<
    * the index that is shown resolves at once. Asking again for an index whose
    * image failed to load loads it again.
    *
+   * While two images are on their way, the next one waits, 40 ms at most. When
+   * another one is asked for by then, as in a fast scroll, the image is not
+   * loaded, and its promise resolves with its id all the same:
+   * `getCurrentImageId` names the image on display.
+   *
    * In a volume the index counts the slices along the view, which can run
    * against the order of `getImageIds`. To go to an image by its id use
    * `setViewReference({ referencedImageId })`.
@@ -2524,8 +2529,9 @@ class PlanarViewport extends BaseViewport<
    * the slab thickness of the source in volume mode; `volumeId` names
    * another volume of the viewport whose spacing along the view gives the
    * step in volume mode.
-   * @returns The id of the image that it goes to, undefined for a slice of a
-   * volume that shows no single image, out of the acquisition plane.
+   * @returns The id of the image that it goes to, as `setImageIdIndex` gives
+   * it, undefined for a slice of a volume that shows no single image, out of
+   * the acquisition plane.
    */
   scroll(
     delta: number,

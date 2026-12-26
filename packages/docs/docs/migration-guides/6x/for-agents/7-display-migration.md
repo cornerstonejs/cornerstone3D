@@ -548,6 +548,14 @@ Compare a file that 5.x exported with one from 6.0. These points differ.
 - **A broken SEG rejects.** `createLabelmapsFromDICOMBuffer` rejects with the
   error of a bad frame and removes the images it made. It could wait for
   ever. Catch it and tell the user.
+- **A very large bitmap SEG keeps its voxels.** With `BitsAllocated` 1 and more
+  than 2,147,483,648 pixels in one file, which is from frame 8,193 of 512 x 512
+  on, some older versions lose marks or put them into other frames, without an
+  error: when they save, and when they read all frames from one uncompressed
+  buffer. 5.29.8 is one of them. Nothing to change in your code.
+  A correct file that was read wrong can be imported again. A file of that size
+  that such a version wrote can lack voxels for good: export it again if you
+  still have the original segmentation.
 
 A cut through a stored spline or livewire outline makes it a freehand
 contour, and Undo gives the spline back with its control points. It needs

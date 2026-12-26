@@ -19,7 +19,6 @@ class StackScrollTool extends BaseTool {
       supportedInteractionTypes: ['Mouse', 'Touch'],
       configuration: {
         invert: false,
-        debounceIfNotLoaded: true,
         loop: false,
       },
     }
@@ -47,7 +46,7 @@ class StackScrollTool extends BaseTool {
   _scrollDrag(evt: EventTypes.InteractionEventType) {
     const { deltaPoints, viewportId, renderingEngineId } = evt.detail;
     const { viewport } = getEnabledElementByIds(viewportId, renderingEngineId);
-    const { debounceIfNotLoaded, invert, loop } = this.configuration;
+    const { invert, loop } = this.configuration;
     const deltaPointY = deltaPoints.canvas[1];
 
     const pixelsPerImage = this._getPixelPerImage(viewport);
@@ -62,7 +61,7 @@ class StackScrollTool extends BaseTool {
 
       utilities.scroll(viewport, {
         delta: invert ? -imageIdIndexOffset : imageIdIndexOffset,
-        debounceLoading: debounceIfNotLoaded,
+        debounceLoading: true,
         loop: loop,
       });
 
@@ -84,7 +83,7 @@ class StackScrollTool extends BaseTool {
 
     utilities.scroll(viewport, {
       delta,
-      debounceLoading: this.configuration.debounceIfNotLoaded,
+      debounceLoading: true,
       loop: this.configuration.loop,
       scrollSlabs: this.configuration.scrollSlabs,
     });

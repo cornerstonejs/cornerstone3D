@@ -19,7 +19,8 @@ import { readContentMode } from '../internal/viewportContentMode';
  *
  * @param element - the HTML Div element scrolling inside
  * @param options - the options used for jumping to a slice
- * @returns Resolves when navigation completes, including the load of a requested stack frame.
+ * @returns Resolves when the slice shows. For an image of a stack also when its
+ * load failed, or when a later request came before its load began.
  */
 async function jumpToSlice(
   element: HTMLDivElement,

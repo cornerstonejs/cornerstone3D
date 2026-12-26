@@ -69,7 +69,7 @@ import {
 import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityIssues';
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
-import { loadPlanarStackImage } from './planarStackImageLoad';
+import { loadPlanarStackImageUnlessPassed } from './planarStackImageLoad';
 import { layFrameIntoPlane } from './planarFrameInPlane';
 import {
   clearLayerPlace,
@@ -321,7 +321,7 @@ export class VtkFrameRenderPath
     rendering.failedImageIdIndex = undefined;
     const requestId = ++rendering.loadRequestId;
 
-    rendering.imageLoad = loadPlanarStackImage({
+    rendering.imageLoad = loadPlanarStackImageUnlessPassed(rendering, {
       imageIds,
       imageIdIndex: nextImageIdIndex,
       onImage: async (image) => {

@@ -632,6 +632,9 @@ new display sets.
   images](./2-rendering-changes.md#a-load-can-end-without-all-images).
 - Closing a study while it opens can reject `setDisplaySets` with an
   `AbortError`. Catch it.
+- A limit that the application sets on `imageRetrievalPoolManager` had no effect
+  in 5.x. It holds now. See [the limit of
+  `imageRetrievalPoolManager`](./2-rendering-changes.md#the-limit-of-imageretrievalpoolmanager-holds).
 
 ## Step 4. The look of the data
 
@@ -814,7 +817,7 @@ the framing gives zoom 1 and pan `[0, 0]`.
 
 ```sh
 rg -n "\.(jumpToWorld|setOrientation|setBestOrentation|setViewPlane|setImageIdIndex|scroll|getTargetImageIdIndex|getSliceIndexForImage)\(" src
-rg -n "utilities\.(scroll|jumpToSlice)|debounceLoading|scrollSlabs|focalPoint" src
+rg -n "utilities\.(scroll|jumpToSlice)|debounceLoading|debounceIfNotLoaded|scrollSlabs|focalPoint" src
 ```
 
 **Change.** A move to a place in space is a view reference. A move by index
@@ -879,6 +882,12 @@ These calls work on any planar viewport and keep their names.
   `scrollSlabs: true` to `viewport.scroll(delta, options)` or to
   `utilities.scroll` to step by the slab, and `loop: true` to wrap at the
   ends.
+- Remove `debounceLoading` from the options of `utilities.scroll` and
+  `utilities.jumpToSlice`, and `debounceIfNotLoaded` from the configuration of
+  `StackScrollTool`. A fast scroll over images that are not loaded loads the
+  image where the user stops first, without a setting. The promise of an image
+  that passed by resolves although that image did not load. See
+  [Scroll and its event](./2-rendering-changes.md#scroll-and-its-event).
 - `setImageIdIndex` clamps an index that is out of range. It does not throw.
 - `getCurrentImageId()` takes no index: use `viewport.getImageIds()[index]`.
   For a volume it is undefined on a plane that is not the acquisition plane.

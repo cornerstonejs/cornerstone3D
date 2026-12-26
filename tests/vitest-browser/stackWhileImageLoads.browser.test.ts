@@ -216,6 +216,48 @@ describe.each(['gpu', 'cpu'] as const)('A stack on the %s', (renderBackend) => {
     expectGrey(greyAt(viewport, 0.25), 55);
   });
 
+  test('asks in a fast scroll for the first two images and the last one, and draws no image between', async () => {
+    const last = 30;
+    const asked: number[] = [];
+    // A link that brings an image 100 ms after it was asked for.
+    const stack = addStack({
+      sliceCount: 40,
+      value: (slice) => {
+        if (asked.at(-1) !== slice) {
+          asked.push(slice);
+          setTimeout(() => stack.release(slice), 100);
+        }
+
+        return 5 * (slice + 1);
+      },
+    });
+    const viewport = createPane();
+    const greys = new Set<number>();
+
+    await mount(viewport);
+    // The picture at rest of a linear image is drawn a little later.
+    await wait(400);
+    stack.hold(...stack.imageIds.keys());
+    asked.length = 0;
+    viewport.element.addEventListener(Events.IMAGE_RENDERED, () =>
+      greys.add(greyAt(viewport))
+    );
+
+    const answers = Array.from({ length: last }, () => viewport.scroll(1));
+
+    await answers.at(-1);
+    await expect.poll(() => greys.size).toBe(1);
+
+    expect(asked).toEqual([1, 2, last]);
+    expectGrey([...greys][0], 5 * (last + 1));
+    expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
+    // An image that passed by did not load. Its request ends all the same.
+    expect(await Promise.all(answers)).toEqual(
+      stack.imageIds.slice(1, last + 1)
+    );
+    expect(cache.isLoaded(stack.imageIds[3])).toBe(false);
+  });
+
   test('shows a flip, a pan, a zoom, a window and a resize on the image before at once', async () => {
     const { stack, viewport, shown, count } = await scrollToHangingImage();
     const drawn = async () => {

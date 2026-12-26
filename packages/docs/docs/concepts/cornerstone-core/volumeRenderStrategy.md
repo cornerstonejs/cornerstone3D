@@ -374,6 +374,14 @@ full-resolution texture of the current dimension group, as in 4.x. The dynamic t
 full frames before any check of the grid, and the reduced fill reads frames by image-id index. An
 open issue tracks the support, to resolve after the first merge.
 
+A draw sends the marked slices of that dimension group, and nothing when no slice changed. Another
+dimension group marks every slice. A volume hears of the images that reach or leave the cache only
+while it loads, so before each draw the texture also marks a slice when the cache holds other voxels
+for it than the ones that it was filled from. `volume.imageData.modified()` names no slice, so the
+next draw sends every slice, whatever else is marked. A stroke on a mask moves the same time stamp,
+and the tools name its slices with `announceSliceEdit`. An edit that nobody announces to this volume
+does not reach the texture, also when another volume over the same images was told.
+
 **VRS-I-14.** A volume of more than one component (for example RGB) is not reduced: its factors are
 `[1, 1, 1]`. The reduced fill and its upload have no component stride. An open issue tracks the
 support, to resolve after the first merge.

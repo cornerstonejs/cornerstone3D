@@ -105,6 +105,11 @@ if (complete.length > 1) {
 }
 ```
 
+- **Curves under a mask have the right coordinates.** `getDataInTime` returns
+  the values of each voxel of a mask, and the voxel itself. If the mask had
+  another grid than the 4D volume, 5.x named the same voxel in every row. Now
+  each row names its own. And if you ask for a group twice, you get its value
+  twice, where 5.x added the two up.
 - **Masks belong to a group too.** A brush paints the group on display. Your
   own code says which group it means, see
   [Say where the voxels are](./10-edit-segments.md#say-where-the-voxels-are).
@@ -116,6 +121,22 @@ GPU. In 6.0, a planar viewport slices the requested dimension group in CPU
 memory and uploads only the **one visible slice** as a 2D texture. (A slab deep
 enough to need a 3D texture is the only exception: a viewport pinned to its own
 dimension group allocates a 3D texture for that group.)
+
+That 3D texture gets a dimension group once, and later only the slices that
+change. Scrolling a slab or changing its window uploads nothing. If your
+application edits a 4D volume, call `modified()` after writing to the voxels.
+
+```ts
+if (volume.voxelManager) {
+  volume.voxelManager.setAtIJK(40, 60, 12, 0);
+  volume.modified();
+  left.render();
+}
+```
+
+Tell each volume that has the image. A 3D volume that you made from the images of
+one dimension group shares their voxels with the 4D volume, but neither hears of
+a write through the other, or through the cached image itself.
 
 Two controlled benchmarks compared 5.29.8 volume viewports against 6.0 planar
 viewports (`'auto'` mode) on identical synthetic data in Chrome:

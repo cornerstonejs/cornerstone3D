@@ -95,7 +95,7 @@ import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityI
 import { drawWithPlanarCrop } from './planarCrop';
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
-import { loadPlanarStackImage } from './planarStackImageLoad';
+import { loadPlanarStackImageUnlessPassed } from './planarStackImageLoad';
 import {
   clearLayerPlace,
   createLayerImages,
@@ -378,7 +378,7 @@ export class CanvasFrameRenderPath
     rendering.failedImageIdIndex = undefined;
     const requestId = ++rendering.loadRequestId;
 
-    rendering.imageLoad = loadPlanarStackImage({
+    rendering.imageLoad = loadPlanarStackImageUnlessPassed(rendering, {
       imageIds,
       imageIdIndex: nextImageIdIndex,
       onImage: async (image) => {

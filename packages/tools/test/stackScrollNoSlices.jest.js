@@ -77,3 +77,35 @@ describe('The stack scroll tool on a next viewport that has no slices', () => {
     ).toBe(6);
   });
 });
+
+describe('The stack scroll tool on a registered viewport that scrolls itself', () => {
+  it('asks it to load only the image where the user stops, by the wheel and by a drag', () => {
+    const element = document.createElement('div');
+    const viewport = {
+      type: 'registered',
+      element,
+      getCurrentMode: () => 'registered',
+      getImageIds: () => ['a', 'b', 'c'],
+      getCurrentImageIdIndex: () => 1,
+      scroll: jest.fn(),
+    };
+    const enabledElement = { viewport, renderingEngineId: 're' };
+
+    getEnabledElement.mockReturnValue(enabledElement);
+    getEnabledElementByIds.mockReturnValue(enabledElement);
+    coreGetEnabledElement.default.mockReturnValue(enabledElement);
+
+    const tool = new StackScrollTool();
+
+    tool._scroll({ detail: { wheel: { direction: 1 }, element } });
+    tool._scrollDrag({
+      detail: { deltaPoints: { canvas: [0, -3] }, viewportId: 'registered' },
+    });
+
+    // The arguments of a scroll in 5.x: the steps, `debounce` and `loop`.
+    expect(viewport.scroll.mock.calls).toEqual([
+      [1, true, false],
+      [-1, true, false],
+    ]);
+  });
+});

@@ -810,6 +810,27 @@ const [layer] = viewport.getRenderPlan();
   `viewport.scroll` fired nothing.
 - **A video scroll lands on a frame.** A video viewport pauses and goes to
   the frame `delta` steps away; with `loop` it wraps by frames.
+- **A fast scroll loads the image where the user stops first.** This is for a
+  stack whose images are not loaded yet. While two images are on their way, the
+  next one waits until one of them is there or has failed, and 40 ms at most.
+  If the user has gone on by then, the image is not loaded. So a fast drag over
+  a slow link loads the first images, a few that it passes and the last one. On
+  a fast link the pictures follow the hand, also when one image is late. An
+  image that is loaded shows at once.
+  Each viewport waits for its own images only. It does so for every way to go
+  to an image: `scroll`, `utilities.jumpToSlice`, `setImageIdIndex`, a view
+  reference, a view state and a linked viewport. In 5.x the `scroll()` of a
+  stack viewport waited 40 ms before each image that was not loaded, also
+  before the first one, and `setImageIdIndex` did not wait.
+- **The promise of an image that passed by resolves too**, with the ID of that
+  image, although it was not loaded. `getCurrentImageId()` names the image on
+  display. The image loads when the user comes back to it, or before that by a
+  prefetch, such as `utilities.stackContextPrefetch` of the tools.
+- **There is no setting for this wait.** `debounceIfNotLoaded` is gone from the
+  configuration of `StackScrollTool`. `debounceLoading` of `utilities.scroll`
+  and `utilities.jumpToSlice` changes nothing on a viewport of Cornerstone3D.
+  Only a viewport that the application registered, and that scrolls itself,
+  gets it, as the second argument of its `scroll()`.
 
 In 5.x, the application could listen for a stack-specific event.
 
@@ -1801,6 +1822,28 @@ a change of its number refills that texture. A viewport that follows the
 volume shares the texture of the volume, as before. The sampled slice paths
 read the voxels of the dimension group of the viewport and need no texture.
 
+**Announce an edit of the voxels of a 4D volume.** The 3D texture gets only the
+slices that changed: those of an image that arrives, is replaced or leaves the
+cache, all of them for another dimension group, and those of an edit that you
+announce. In 5.x each scroll, window and pan step sent the whole dimension group
+again, so an edit that nobody announced showed at the next one. As for a 3D
+volume, call `modified()` after the edit and render:
+
+```ts
+volume.voxelManager.setAtIJK(40, 60, 12, 0);
+volume.modified();
+viewport.render();
+```
+
+- Call `modified()` on **each volume that has the image**. A 3D volume over the
+  images of one dimension group shares their voxels with the 4D volume, and a
+  write through `cache.getImage(imageId).voxelManager` changes both. No volume
+  hears of a write through another one.
+- `volume.modified()` reaches every pane, and a 3D texture then gets every slice
+  once. `volume.markFrameModified(slice)` sends that slice only, but reaches 3D
+  textures only: a slab that needs one, and a 3D view. A thin plane is cut on the
+  CPU and does not follow it.
+
 If your application sets a texture budget with
 `ImageVolume.setTextureBudget(bytes)` and the budget is full, the pane never
 shows another group. A slab of a planar viewport is cut on the CPU, with the
@@ -1872,6 +1915,16 @@ without a known tag, still pass as one 3D series.
   }
   ```
 
+- **`getDataInTime` says which voxel each row belongs to.** With a `maskVolumeId`
+  it returns `[values, ijkCoords]`. For a mask on another grid than the volume,
+  5.x gave the same coordinate in every row: the last corner of the mask volume,
+  or of the box that was painted, whether the mask has a voxel there or not. Now
+  `ijkCoords[n]` is the voxel of the mask that `values[n]` belongs to, as it
+  already was for a mask on the grid of the volume. Each one is an array of its
+  own. `values[n]` has one value for each entry of
+  `dimensionGroupNumbers`, also when a group is named twice: `[2, 1, 2]` gives
+  three values. For a mask on another grid 5.x gave two, and the first was
+  twice the value of group 2.
 - **A group number needs the headers.** While headers are missing,
   `utilities.getImageDimensionGroup` can answer `undefined` for a 4D series.
   Do not store that answer before `utilities.areDimensionGroupsKnown(imageIds)`
@@ -2098,8 +2151,11 @@ remove();
   detail.
 - **`setImageIdIndex()` resolves when the image is shown,** as on the legacy
   stack viewport, and `getCurrentImageIdIndex()` gives the requested index
-  at once. In 5.x the promise resolved before the load and the index lagged
-  behind until the image was drawn. `getCurrentImageId()` gives the image
+  at once. The promise resolves too when the load failed, or when the user went
+  on to another image meanwhile (see
+  [Scroll and its event](#scroll-and-its-event)). In 5.x it resolved before the
+  load and the index lagged behind until the image was drawn.
+  `getCurrentImageId()` gives the image
   that is drawn, so the two can differ, see [the image on
   display](#the-image-on-display-and-the-image-that-was-asked-for). Before
   the first image of a mount is drawn it is undefined, also between
@@ -2603,6 +2659,9 @@ await viewport.setImageIdIndex(40);
 viewport.isReferenceViewable(reference);
 ```
 
+The promise resolves also when the load failed, or when the user went on to
+another image meanwhile. `getCurrentImageId()` says which image shows.
+
 **A click belongs to the picture under it.** The tools hold a click back for
 400 ms, as the possible first half of a double click. When code changes the
 view, the dimension group or the display sets of that viewport meanwhile, or
@@ -2918,6 +2977,55 @@ await viewport.setDisplaySets({
   the same on a pane that is still open. Ignore that error when your
   application closed the study.
 
+### The limit of `imageRetrievalPoolManager` holds
+
+The WADO-RS loader told this pool that a download was over before it was sent.
+So `setMaxSimultaneousRequests` and `maxNumRequests` of the pool did nothing in
+5.x, and every download started at once. In 6.0 a download counts from its start,
+`beforeSend` included, until its last byte or its failure. The default is 200 for
+each type.
+
+```ts
+imageRetrievalPoolManager.setMaxSimultaneousRequests(
+  Enums.RequestType.Prefetch,
+  20
+);
+// Before: no effect. A series of 400 images started 400 downloads.
+// Now: at most 20 background downloads run at a time.
+```
+
+- **Search the application for `imageRetrievalPoolManager`.** Report each limit
+  that it sets, with the number. The documentation of 5.x had an example with 20
+  for each type, so 20 is the most likely one. A number that did nothing can now
+  slow down a load. Remove the line, unless the application wants that limit.
+- **`imageLoadPoolManager` is another pool.** Its limit held in 5.x too.
+- **An image that the user asks for passes the waiting downloads.** A request of
+  type `Interaction` for an image that a background load has asked for moves that
+  download to type `Interaction`. The image is still downloaded once. It does not
+  pass the downloads that run, up to 200 by default. The moved request has the
+  `additionalDetails` of the new one, so a filter by the `volumeId` of the
+  background load no longer removes it.
+- **A removed download fails its image.** `clearRequestStack(type)` and
+  `filterRequests(keep)` of this pool now find downloads that wait. Their images
+  reject with an error whose `name` is `'AbortError'`, `IMAGE_LOAD_FAILED` fires
+  for each, and a later request downloads them again. An application that shows
+  each failure to the user leaves this name out.
+- **A silent server passes the limit.** When a server sends no data for 60 seconds,
+  the downloads that wait for it no longer count, and the next ones start. Nothing
+  is aborted, and there is no setting for it. The data of one download counts for
+  all that were sent to the same server. A byte range request gives its data only
+  when it is complete, so byte ranges can pass the limit on a slow line.
+  `imageLoadPoolManager` has no such rule.
+- **A server that never answers keeps a place** until then. An application can end
+  such a download with `xhr.timeout`, set in the `beforeSend` of
+  `dicomImageLoader.init`. Do not add it on your own: the time includes the wait
+  behind up to 200 other downloads, so on a slow line images fail that are fine. It
+  does not end a `beforeSend` that never finishes. `xhr` is `null` for streaming
+  and byte range requests.
+- **A hook that throws fails its image.** An error in `open`, `beforeSend`,
+  `beforeProcessing`, `onreadystatechange` or `errorInterceptor` could leave the
+  image loading for ever.
+
 ### Volume classes of your own
 
 If you extend a volume class, remove the line that sets `numFrames`. It is
@@ -3112,6 +3220,17 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `removeWidgets()` are on the planar viewport as on the 3D viewport. The
   orientation marker of `OrientationMarkerTool` shows on a planar viewport
   and turns with the orientation of the view, in both modes.
+- **The orientation marker keeps its corner.** The viewports of an engine draw
+  into one canvas, which has the size of the largest viewport. In 5.x the marker
+  of `OrientationMarkerTool` moved, often out of its picture, when a larger
+  viewport opened or closed, until its own viewport got another size. Now the
+  default engine puts it into its corner again. Remove code that calls
+  `updateViewport()` of the widget for this. Choose the place with
+  `viewportCorner`, `viewportSize`, `minPixelSize` and `maxPixelSize` of the
+  tool. A place that code sets with `setViewport()` on the renderer of the marker
+  lasts until the viewport or the canvas gets another size.
+  `OrientationControllerTool` also finds a click in a viewport that is smaller
+  than this canvas.
 - **No orientation marker on the CPU.** `OrientationMarkerTool` and
   `OrientationControllerTool` add no marker to a planar viewport that draws
   on the CPU, which would not draw it, so they make no WebGL context for
@@ -4469,6 +4588,24 @@ angle.
   `invert` or of the opacity rescales the colours that are there. In 5.x each
   appearance update rebuilt a grey ramp, so a preset was lost at the next
   change of the window.
+- **Another sample distance compiles no shader.** vtk.js writes the largest
+  number of samples of a ray into the shader of a volume, so each value of
+  `sampleDistanceMultiplier`, and each size of a volume, waited for the compiler
+  before its first picture. This number is a uniform now, and all volumes with the
+  same kind of look share one program. The pictures do not change. A shader with
+  code of the application stays that of vtk.js, with the number in its text:
+  `ShaderReplacements`, `FragmentShaderCode`, `VertexShaderCode` or
+  `GeometryShaderCode` in `mapper.setViewSpecificProperties({ OpenGL })`. So does
+  the shader of a segmentation that `VolumeCroppingTool` shows outside its box only
+  (`setDisjointSegmentation`).
+- **A 3D volume with light reads less on a GPU.** For the light, vtk.js reads the
+  six voxels around each sample of a ray, also where the opacity function gives 0.
+  A volume of whole numbers, with one value for each voxel, leaves out these reads
+  now, and the pictures do not change. How much time this saves depends on the preset and the
+  data: most for a preset that hides air and soft tissue, nothing for one that
+  gives every value an opacity. The shader of vtk.js stays without a GPU
+  (`getRenderingCapabilities().softwareRasterizer`), because some presets would be
+  slower there, and with code of the application, as above.
 - **The colour keys of the legacy `setProperties` are appearance keys:**
   `voiLUTFunction` (the legacy `VOILUTFunction`), `colormap` (with `name`,
   `opacityMapping` and `threshold`), `blendMode`, `sharpening` and
@@ -5562,6 +5699,10 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   `SEGMENTATION_DATA_MODIFIED` fires once for a stroke. Removing small
   islands takes back only what the stroke added. In 5.x it could erase older
   parts of the segment.
+- **Discard cancelled fills.** `floodFill3dSliceLazy` checks `isCancelled` before
+  it starts, before processing each voxel and after every wait, including the
+  first slice load. Once the callback returns `true`, the fill stops reading
+  images. Its result may contain only part of the region.
 - **A worker of your own can still interpolate a labelmap.** If you register one
   as `interpolation`, `interpolate` gives it `{ mask, geometry, configuration }`
   of the whole series, and it answers with a mask of the same size. With a value

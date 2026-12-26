@@ -226,12 +226,18 @@ const stored = await segmentation.modifySegment(
   dimension group of it, the result is refused with the reason
   `changedWhileRunning`. Nothing is overwritten. Offer the user to run the
   model again.
+- An image of the mask that has arrived with a mark in it by the end counts as
+  such a change. Load the mask completely before you start work on it.
 - In a 4D series, pass `dimensionGroupNumber` too. Without it the edit follows
   the viewport, so the result is refused when the user goes to another group.
 - `signal` aborts when the edit is cancelled, with
   `context.forViewport(viewport).cancel()` or with Escape if you use
   [`hotkeys.bind`](./6-annotations-and-segmentations.md#active-editing-listing-and-previews).
   Give it to `fetch` or to your worker, so the work stops too.
+
+If your code calls `floodFill3dSliceLazy`, the fill stops reading images as
+soon as `isCancelled` returns `true`. Discard the result of a cancelled fill
+because it may contain only part of the region.
 
 A second argument gives the voxels that other segments hold. For example, grow
 a tumor only into free voxels:

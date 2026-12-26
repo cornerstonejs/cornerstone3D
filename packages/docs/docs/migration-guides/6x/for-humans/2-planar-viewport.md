@@ -119,8 +119,10 @@ downsampling.
 
 ## The image on the screen
 
-A stack loads the next image while the user scrolls. Until it arrives, the
-viewport keeps showing the image before. Pan, zoom and window still work on it.
+A stack loads the next image while the user scrolls. In a fast scroll it does not
+load every image that passes by, so the one where the user stops comes first.
+Until an image arrives, the viewport keeps showing the image before. Pan, zoom
+and window still work on it.
 So for a moment there are two answers to "which image?":
 
 | The image that you see                                                          | The image that was asked for                  |

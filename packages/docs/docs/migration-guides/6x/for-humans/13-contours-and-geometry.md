@@ -93,6 +93,14 @@ try {
 The images that the import had made are removed, so you can try again.
 Segments that overlap in the file open and can be edited.
 
+Very large files keep all their voxels. A file with one bit for each voxel can
+have more than 8,192 frames of 512 x 512, for example with many segments on a
+long series. Some older versions, 5.29.8 among them, can lose voxels of such a
+file or move them to other frames when they save or read it, without an error. If
+such a version read a good file, open the file again. If it saved the file,
+voxels can be missing in it: save it again if you still have the original
+segmentation.
+
 ## Series with missing or uneven slices
 
 Images that do not form a regular volume stay in their acquisition plane, and

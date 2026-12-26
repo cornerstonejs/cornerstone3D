@@ -24,8 +24,10 @@ difference in this table is expected.
 | Values of a PET that is opened as a file                              | The loader now finds the dose in the file, so the values are SUV                                                                                                                                    |
 | Values of a PET in g/mL, or of a Philips PET in counts                | The unit or the factor in the file gives SUV, also without a dose                                                                                                                                   |
 | SUV peak near the edge of the scan                                    | Places outside the image no longer count as 0                                                                                                                                                       |
+| Threshold of a series that still loads                                | A slice that has not arrived marks nothing. 5.x took it for zeros. [Wait for the volume](./12-loading-and-memory.md#wait-for-a-volume)                                                              |
 | SUV peak with missing or uneven slices, or with a mask on some slices | The sphere lies [around the hottest voxel](./7-measurements.md#the-suv-peak), not at the best of ten places. The value is the same or lower. A complete series keeps the rule of 5.x, loaded or not |
 | Start and end threshold ROIs, coronal and sagittal                    | They now go through the slices, not through one line of pixels                                                                                                                                      |
+| Thresholds with another series, on a mask that is not axial           | With unequal spacing such as 1 x 1 x 4 mm, 5.x marked voxels beside the right ones                                                                                                                  |
 | Longest diameter of a segment                                         | [Outlines](./13-contours-and-geometry.md#contours-from-a-mask) go around the voxels                                                                                                                 |
 | Masks made from contours on a tilted series                           | [One layer](./13-contours-and-geometry.md#masks-from-contours), not a slab                                                                                                                          |
 | Rings of the ETDRS grid                                               | 1, 3 and 6 mm by default, the sizes of the standard. 5.x drew 10, 30 and 60 mm. Saved grids change too. For other rings set `diameters` in the configuration of the tool                            |
@@ -48,6 +50,8 @@ Values of a report that you load can be measured again. See
 - Code that hides the brush for overlapping segments, stops at 255 segments, or
   adds a labelmap layer for the next one. The library handles all three.
 - Code that converts a labelmap when a viewport changes its plane.
+- Code that puts the orientation marker back into its corner after another
+  viewport opened or closed. The marker stays there now.
 - Code that reverses `labelmaps2D` from `generateLabelMaps2DFrom3D` before a SEG
   export. Entry `i` is now slice `i`, as `generateSegmentation` reads it.
 

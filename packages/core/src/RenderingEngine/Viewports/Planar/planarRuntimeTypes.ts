@@ -40,6 +40,7 @@ import type {
 } from './PlanarViewportTypes';
 import type { PlanarSliceCacheStatistics } from './planarCpuSlice';
 import type { PlanarRenderModeId } from './planarRenderModeIds';
+import type { PlanarStackImageLoad } from './planarStackImageLoad';
 
 /**
  * Mounted rendering state for the GPU single-image path (`vtkFrame`).
@@ -85,9 +86,11 @@ export type PlanarVtkFrameRendering = MountedRendering<{
   lastRequestedImageIdIndex?: number;
   /**
    * The load of the image of the last request: it resolves when the image
-   * is shown or its load failed.
+   * is shown, its load failed, or a newer request came before the load began.
    */
   imageLoad?: Promise<void>;
+  /** The loads that the next image waits for, see `PlanarStackImageRequests`. */
+  lastLoads?: PlanarStackImageLoad[];
   /** The index of the last request when its image failed to load. */
   failedImageIdIndex?: number;
   /** The images by their place, for a layer that shows them by it. */
@@ -121,9 +124,11 @@ export type PlanarCanvasFrameRendering = MountedRendering<{
   lastRequestedImageIdIndex?: number;
   /**
    * The load of the image of the last request: it resolves when the image
-   * is shown or its load failed.
+   * is shown, its load failed, or a newer request came before the load began.
    */
   imageLoad?: Promise<void>;
+  /** The loads that the next image waits for, see `PlanarStackImageRequests`. */
+  lastLoads?: PlanarStackImageLoad[];
   /** The index of the last request when its image failed to load. */
   failedImageIdIndex?: number;
   /** The images by their place, for a layer that shows them by it. */

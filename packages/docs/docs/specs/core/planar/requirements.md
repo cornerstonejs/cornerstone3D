@@ -41,7 +41,9 @@ change a requirement.
   names. The viewport shows no other image first.
 - **PLANAR-U-2** While the next image loads, the image before stays on display.
   The clinician can still pan, zoom and change the window. A new measurement
-  cannot start until the next image shows.
+  cannot start until the next image shows. When the clinician scrolls fast over
+  images that are not loaded, the image where they stop does not wait for all
+  those that passed by.
 - **PLANAR-U-3** When an image cannot be loaded, the image before stays on
   display, and a new measurement cannot start on it. The clinician can go to
   other images, and can ask for the failed image again.

@@ -227,8 +227,10 @@ a slice point of that volume internally.
 await viewport.setImageIdIndex(viewport.getCurrentImageIdIndex() + 1);
 ```
 
-The promise resolves with the ID of the image when the image shows. The index
-changes at once, and `viewport.getCurrentImageId()` follows with the picture.
+The promise resolves with the ID of the image when the image shows. It resolves
+with that ID too when the load failed, or when another image was asked for
+before this one was loaded, as in a fast scroll. The index changes at once, and
+`viewport.getCurrentImageId()` follows with the picture.
 
 In a volume the index counts the slices along the view, which can run against
 the order of `viewport.getImageIds()`, and the promise gives `undefined` for a

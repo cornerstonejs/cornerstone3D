@@ -721,6 +721,15 @@ arguments can select more voxels than in 5.x. For source values 99, 100,
 101, 299, 300 and 301, a range of 100–300 used to select only 101 and 299.
 It now selects 100, 101, 299 and 300. Use 100–100 to select only 100.
 
+A voxel without a sample is not marked. A slice that had not arrived read
+`null`, which counted as 0. So 5.x marked the whole slice when the range
+included 0. A stored 0 still counts. With a source on another grid, one sample
+in range is enough by default, whatever is missing beside it. With
+`overlapType: 1` every overlapping sample has to be there and in range. With
+several source volumes, a voxel needs its samples in each of them. The call does
+not tell you that slices were missing. When you need all of them, threshold after
+[a load without missing images](./2-rendering-changes.md#a-load-can-end-without-all-images).
+
 The limits are compared at the precision of the source pixels. In a
 Float32 image, a range of 0.1–0.3 includes the stored Float32 values for
 both endpoints. The adjacent values outside this range remain excluded.
@@ -728,6 +737,15 @@ Threshold brushes and previews use the same inclusive comparison. The
 brush still reads the nearest source voxel. On different grids, volume
 and rectangle thresholds still test any overlapping voxel by default or
 all overlapping voxels with `overlapType: 1`.
+
+With a source on another grid, a voxel of the mask is a box along the axes of the
+mask, and it takes the samples between its corners. 5.x laid the box along the
+axes of the patient, whatever the direction of the mask. On a sagittal or coronal
+mask with unequal spacing, such as 1 x 1 x 4 mm, that marked voxels beside the
+right ones and left others out. Nothing changes for an axial mask. As before, a
+source that is tilted against the mask can add a sample that lies close beside the
+voxel.
+
 Try [Threshold a mask and update its surface](pathname:///live-examples/thresholdToSurface.html).
 
 ### Narrow a segment to a range of values
@@ -1508,6 +1526,11 @@ removed, `updateSegmentations` on this segmentation, and a new label or color
 of the target refuse it too. So does a pane that goes to another time point,
 unless the call names its `dimensionGroupNumber`. Work that you start before
 the call has no such check.
+
+A mask can miss an image while the work runs, because your application still
+loads it. The work takes that image as empty. If it is there with a mark in it
+when the work ends, the result is refused. Load the mask completely before you
+start work on it.
 
 ```ts
 function smoothLesion(lesion: LiveSegment) {
