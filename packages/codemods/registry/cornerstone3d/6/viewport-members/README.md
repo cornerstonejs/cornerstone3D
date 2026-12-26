@@ -132,6 +132,11 @@ The step also reports removed helpers of the core
 `renderFrameOfReference` on a rendering engine (also in brackets): call
 `renderViewports` with the ids of the viewports of that frame of reference.
 
+When upgrading an older example, the step also flags `getStackViewports()`
+and `getVolumeViewports()` on a Cornerstone engine. Look up the intended
+viewport by ID. Filtering the new list by viewport type cannot recover the
+old ordering because a planar viewport can show either source.
+
 ## Review
 
 **A reset keeps the slice now.** In 5.x the reset of a volume viewport went

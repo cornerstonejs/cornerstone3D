@@ -19,6 +19,7 @@ import {
   locatedEntries,
   migrate,
   parseMetrics,
+  printSummary,
   slashed,
   snapshot,
   summarize,
@@ -136,6 +137,33 @@ test('a file that a step only deletes lines from counts as changed', () => {
   ]);
   assert.equal(reported.totals.filesChanged, 0);
   assert.equal(reported.totals.manualFiles, 1);
+});
+
+test('summary distinguishes changed lines from optional rewrite counts', (t) => {
+  const output = [];
+  t.mock.method(console, 'log', (line) => output.push(line));
+  const step = {
+    step: 'display-sets',
+    status: 0,
+    files: { 'viewer.ts': { changedLines: 5 } },
+    metrics: [],
+  };
+  printSummary(summarize([step]));
+  assert.match(output.at(-1), /5 changed lines, manual 0/);
+  assert.doesNotMatch(output.join('\n'), /rewritten/);
+
+  const counted = {
+    ...step,
+    step: 'api-names',
+    metrics: [
+      { file: 'viewer.ts', metric: METRICS.rewritten, count: 1, rule: 'api' },
+    ],
+  };
+  printSummary(summarize([step, counted]));
+  assert.match(
+    output.at(-1),
+    /10 changed lines, rewritten 1 \(counted by api-names\)/
+  );
 });
 
 test('two loose inputs with the same basename remain distinct and overlapping targets are counted once', (t) => {
@@ -496,6 +524,48 @@ test('generated stack mounts isolate shared first frames and release only owned 
     /superseded/
   );
   assert.deepEqual([...registry.records.values()], [other]);
+});
+
+test('a Vue setup ending in a volume render migrates across steps', (t) => {
+  const root = sandbox(t);
+  const file = join(root, 'Viewport.vue');
+  writeFileSync(
+    file,
+    `<script setup lang="ts">
+import { Enums, RenderingEngine, type Types, volumeLoader } from '@cornerstonejs/core'
+const setup = async (element: HTMLDivElement, imageIds: string[]) => {
+  const engine = new RenderingEngine('engine')
+  const viewportId = 'ct'
+  engine.enableElement({ element, viewportId, type: Enums.ViewportType.ORTHOGRAPHIC })
+  const viewport = engine.getViewport(viewportId) as Types.IVolumeViewport
+  const volumeId = 'series'
+  const volume = await volumeLoader.createAndCacheVolume(volumeId, { imageIds })
+  volume.load()
+  viewport.setVolumes([{ volumeId }])
+  // Render the image
+  viewport.render()
+}
+</script>
+<template><div /></template>`
+  );
+  const options = { steps: 'viewport-types,classes-and-types,display-sets' };
+  const result = migrate([file], options);
+  const output = read(file);
+  assert.match(output, /ViewportType\.PLANAR/);
+  assert.match(output, /engine\.getViewport<PlanarViewport>/);
+  assert.doesNotMatch(output, /\bTypes\b|\.setVolumes\(/);
+  assert.match(output, /displaySetRegistry\.add\(volumeId,/);
+  assert.match(
+    output,
+    /await viewport\.setDisplaySets\(.*\);\s+\/\/ Render the image\s+viewport\.render\(\)/
+  );
+  assert.equal(result.summary.totals.manual, 0);
+  assert(
+    result.entries.some(({ rule }) =>
+      rule.includes('the final render now waits')
+    )
+  );
+  assert.equal(migrate([file], options).summary.totals.filesChanged, 0);
 });
 
 test('Vue scripts run in source order and diagnostics point into the component', (t) => {

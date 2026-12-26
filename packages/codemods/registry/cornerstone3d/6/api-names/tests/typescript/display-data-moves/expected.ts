@@ -6,6 +6,6 @@ export function open(collectionId: string, segmentationId: string, locked: boole
   cs.setReadOnly({ segmentationId, segmentIndex: 2 }, locked);
   return changed && cs.unload({ collectionId });
 }
-function unrelated(shared: any) {
+function unrelated(shared: { unload(target: { collectionId: string }): boolean }) {
   return shared.unload({ collectionId: 'A' });
 }

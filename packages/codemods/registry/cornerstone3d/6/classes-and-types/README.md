@@ -19,7 +19,9 @@ repeat without `--dry-run` to write the changes.
   `Types.IBaseVolumeViewport` become `PlanarViewport`;
   `Types.IVideoViewport`, `Types.IWSIViewport` and `Types.IECGViewport`
   become `VideoViewport`, `WSIViewport` and `ECGViewport`. The class comes in
-  as a type import of `@cornerstonejs/core`.
+  as a type import of `@cornerstonejs/core`. The step drops a named
+  `Types` import, including an alias, when it replaces every use of that
+  binding. Other uses such as `Types.Point2` and re-exports keep the import.
 - `Types.IVolumeViewport`, `Types.IBaseVolumeViewport` and
   `BaseVolumeViewport` become `VolumeViewport3D` where the file shows a 3D
   viewport: every viewport input with the id of the `getViewport` call (the

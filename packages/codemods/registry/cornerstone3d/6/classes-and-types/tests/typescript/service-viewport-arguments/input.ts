@@ -5,7 +5,7 @@ function cine(vp: Types.IBaseVolumeViewport) {
   return vp.getCurrentImageIdIndex();
 }
 
-export function onSeries(service: any, id: string) {
+export function onSeries(service: ViewerService, id: string) {
   const vp = service.getCornerstoneViewport(id);
   const other = service.getDocument(id);
   histogram(vp);
@@ -14,4 +14,9 @@ export function onSeries(service: any, id: string) {
   adapter(vp).canReorientInPlace();
   histogram(other);
   cine(other);
+}
+
+interface ViewerService {
+  getCornerstoneViewport(id: string): Parameters<typeof cine>[0];
+  getDocument(id: string): unknown;
 }

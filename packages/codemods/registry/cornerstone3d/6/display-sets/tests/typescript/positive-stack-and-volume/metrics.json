@@ -11,16 +11,18 @@
     {
       "cardinality": {
         "file": "input.ts",
-        "line": "27",
-        "rule": "setVolumes: not awaited"
+        "line": "9",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
       },
       "count": 1
-    },
+    }
+  ],
+  "cornerstone3d-6-review": [
     {
       "cardinality": {
         "file": "input.ts",
-        "line": "9",
-        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+        "line": "27",
+        "rule": "setVolumes: the final render now waits for setDisplaySets. Check callers that rely on setup completing earlier and handle mount failures"
       },
       "count": 1
     }

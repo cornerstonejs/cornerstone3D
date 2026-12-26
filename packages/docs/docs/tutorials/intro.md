@@ -28,9 +28,10 @@ and why `@beta` is there.
 ## 2. Configure the development server
 
 Vite bundles each dependency before its development server serves it. The DICOM
-image loader does not work after that, because its worker and its decoders have to
-stay where they are. So leave it out, and name the CommonJS packages that the
-workers import:
+image loader needs the original paths to its worker and decoders. Exclude the
+loader and include the CommonJS dependencies. Include `@cornerstonejs/metadata`
+explicitly so core and the loader use the same pre-bundled module even when
+the application imports `displaySetRegistry` from core.
 
 ```js title="vite.config.js"
 import { defineConfig } from 'vite';
@@ -42,6 +43,7 @@ export default defineConfig({
   optimizeDeps: {
     exclude: [loader],
     include: [
+      '@cornerstonejs/metadata',
       `${loader} > dicom-parser`,
       `${loader} > @cornerstonejs/codec-charls/decodewasmjs`,
       `${loader} > @cornerstonejs/codec-libjpeg-turbo-8bit/decodewasmjs`,

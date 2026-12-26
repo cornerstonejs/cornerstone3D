@@ -9,4 +9,4 @@ helpers.contours.generateContourSetsFromLabelmap({ ...options, segmentations });
 helpers.contours.generateContourSetsFromLabelmap({ segmentation, segmentations });
 rt.Cornerstone3D.RTSS.generateContourSetsFromLabelmap(input);
 other.contours.generateContourSetsFromLabelmap({ segmentations });
-function local(helpers: any) { helpers.contours.generateContourSetsFromLabelmap({ segmentations }); }
+function local(helpers: { contours: { generateContourSetsFromLabelmap(input: unknown): void } }) { helpers.contours.generateContourSetsFromLabelmap({ segmentations }); }

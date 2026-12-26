@@ -836,9 +836,16 @@ export function summarize(results, documents = []) {
  * Prints the counts of a run.
  */
 export function printSummary(summary, { byFile = true } = {}) {
-  console.log(
-    '\nSteps (changed lines from a diff; rewritten from the metric of a step that fills it):'
-  );
+  const counted = summary.steps
+    .filter((step) => step.countsRewrites)
+    .map((step) => step.step);
+  const heading = counted.length ? 'rewritten / ' : '';
+  const counts = (row) =>
+    [...(counted.length ? [row.rewritten] : []), row.manual, row.review]
+      .map((n) => String(n).padStart(5))
+      .join(' ');
+
+  console.log('\nSteps (changed lines from the diff):');
 
   for (const step of summary.steps) {
     const rewritten = step.countsRewrites
@@ -850,28 +857,29 @@ export function printSummary(summary, { byFile = true } = {}) {
     );
   }
 
-  console.log('\nRules (rewritten / manual / review):');
+  console.log(`\nRules (${heading}manual / review):`);
 
   for (const rule of summary.rules) {
-    console.log(
-      `  ${String(rule.rewritten).padStart(5)} ${String(rule.manual).padStart(5)} ${String(rule.review).padStart(5)}  [${rule.step}] ${rule.rule}`
-    );
+    console.log(`  ${counts(rule)}  [${rule.step}] ${rule.rule}`);
   }
 
   if (byFile) {
-    console.log('\nFiles (changed lines / rewritten / manual / review):');
+    console.log(`\nFiles (changed lines / ${heading}manual / review):`);
 
     for (const [path, row] of Object.entries(summary.files)) {
       console.log(
-        `  ${String(row.changedLines).padStart(5)} ${String(row.rewritten).padStart(5)} ${String(row.manual).padStart(5)} ${String(row.review).padStart(5)}  ${path}`
+        `  ${String(row.changedLines).padStart(5)} ${counts(row)}  ${path}`
       );
     }
   }
 
   const { totals } = summary;
+  const rewritten = counted.length
+    ? `, rewritten ${totals.rewritten} (counted by ${counted.join(', ')})`
+    : '';
 
   console.log(
-    `\nTotal: ${totals.filesChanged} files changed, ${totals.changedLines} changed lines, rewritten ${totals.rewritten} (steps with the metric), manual ${totals.manual} in ${totals.manualFiles} files, review ${totals.review} in ${totals.reviewFiles} files`
+    `\nTotal: ${totals.filesChanged} files changed, ${totals.changedLines} changed lines${rewritten}, manual ${totals.manual} in ${totals.manualFiles} files, review ${totals.review} in ${totals.reviewFiles} files`
   );
 }
 
