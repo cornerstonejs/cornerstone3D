@@ -323,6 +323,13 @@ class LabelTool extends AnnotationTool {
     this.isDrawing = false;
     this.doneEditMemo();
 
+    if (this.configuration.preventHandleOutsideImage) {
+      this.isHandleOutsideImage = this._isHandleOutsideImage(
+        getEnabledElement(element).viewport,
+        annotation.data.handles.points
+      );
+    }
+
     if (
       this.isHandleOutsideImage &&
       this.configuration.preventHandleOutsideImage
@@ -336,6 +343,26 @@ class LabelTool extends AnnotationTool {
       triggerAnnotationCompleted(annotation);
     }
   };
+
+  /**
+   * Returns true if one of the points is outside the image that the tool
+   * targets on the viewport.
+   */
+  _isHandleOutsideImage(
+    viewport: Types.IViewport,
+    points: Types.Point3[]
+  ): boolean {
+    const targetId = this.getTargetId(viewport);
+    const image = targetId && this.getTargetImageData(targetId);
+    if (!image) {
+      return false;
+    }
+    const { imageData, dimensions } = image;
+    return !LabelTool.isInsideVolume(
+      dimensions,
+      points.map((point) => imageData.worldToIndex(point))
+    );
+  }
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {
     const eventDetail = evt.detail;

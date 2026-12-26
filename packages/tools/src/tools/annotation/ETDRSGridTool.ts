@@ -314,10 +314,17 @@ class ETDRSGridTool extends AnnotationTool {
 
     resetElementCursor(element);
 
-    const { renderingEngine } = getEnabledElement(element);
+    const { renderingEngine, viewport } = getEnabledElement(element);
 
     this.editData = null;
     this.isDrawing = false;
+
+    if (this.configuration.preventHandleOutsideImage) {
+      this.isHandleOutsideImage = this._isHandleOutsideImage(
+        viewport,
+        data.handles.points
+      );
+    }
 
     if (
       this.isHandleOutsideImage &&
@@ -332,6 +339,26 @@ class ETDRSGridTool extends AnnotationTool {
       triggerAnnotationCompleted(annotation);
     }
   };
+
+  /**
+   * Returns true if one of the points is outside the image that the tool
+   * targets on the viewport.
+   */
+  _isHandleOutsideImage(
+    viewport: Types.IViewport,
+    points: Types.Point3[]
+  ): boolean {
+    const targetId = this.getTargetId(viewport);
+    const image = targetId && this.getTargetImageData(targetId);
+    if (!image) {
+      return false;
+    }
+    const { imageData, dimensions } = image;
+    return !ETDRSGridTool.isInsideVolume(
+      dimensions,
+      points.map((point) => imageData.worldToIndex(point))
+    );
+  }
 
   _dragDrawCallback = (evt: EventTypes.InteractionEventType): void => {
     this.isDrawing = true;
