@@ -11,7 +11,7 @@ import type {
 } from '../types';
 import { createContourSet } from './utils/contourSet/createContourSet';
 import { createSurface } from './utils/surface/createSurface';
-import { createMesh } from './utils/mesh/createMesh';
+import { createMeshGeometry } from './utils/mesh/createMesh';
 import Events from '../enums/Events';
 import eventTarget from '../eventTarget';
 import triggerEvent from '../utilities/triggerEvent';
@@ -191,11 +191,16 @@ export function createAndCacheGeometry(
       options.geometryData as PublicSurfaceData
     );
   } else if (options.type === GeometryType.MESH) {
-    createMesh(geometryId, options.geometryData as PublicMeshData).then(
-      (mesh) => {
-        geometry = mesh;
-      }
-    );
+    const meshData = options.geometryData as PublicMeshData;
+
+    // The material loads asynchronously, which this function cannot wait for.
+    if (meshData.materialUrl) {
+      throw new Error(
+        'createAndCacheGeometry: a mesh with a materialUrl loads asynchronously, use loadAndCacheGeometry'
+      );
+    }
+
+    geometry = createMeshGeometry(geometryId, meshData);
   } else {
     throw new Error(`Unknown geometry type: ${options.type}`);
   }
