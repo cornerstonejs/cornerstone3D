@@ -32,15 +32,20 @@ function extractOrientationFromMetadata(metaData) {
  * from the Detector Information Sequence (for NM images) if image type equal
  * to RECON TOMO or RECON GATED TOMO
  * @param {*} metaData
+ * @param frameNumber - The 1-based frame of an NM multi-frame image; the first
+ *   frame when not given.
  * @returns
  */
-function extractPositionFromMetadata(metaData) {
+function extractPositionFromMetadata(metaData, frameNumber?: number) {
   let imagePositionPatient = getNumberValues(metaData['00200032'], 3);
 
   // If position not valid to this point, trying to get the position
   // from the Detector Information Sequence (for NM images)
   if (!imagePositionPatient && isNMModality(metaData)) {
-    imagePositionPatient = extractPositionFromNMMultiframeMetadata(metaData);
+    imagePositionPatient = extractPositionFromNMMultiframeMetadata(
+      metaData,
+      frameNumber
+    );
   }
 
   return imagePositionPatient;
