@@ -3,7 +3,7 @@ import { close, history, modified, setup, target } from './labelmapEditSetup';
 import { arrive, streamingVolume } from './streamingSource';
 
 // A slice of the source that has not arrived has no samples. That is not the
-// value 0, so no range marks a voxel for it.
+// value 0, so a value filter cannot match it.
 
 const SIZE = 4;
 const slicesOf = (...marked) =>
@@ -68,6 +68,57 @@ it('leaves a voxel out when one of several sources has no sample for it', () => 
   ];
   expect(around0(mask, sources)).toBe(mask);
   expect([...values]).toEqual(slicesOf(1, 0, 1));
+});
+
+describe('an unbounded companion to a PET intensity threshold', () => {
+  const extent = (volume) => ({ volume, lower: -Infinity, upper: Infinity });
+  const above = (volume) => ({ volume, lower: 4, upper: Infinity });
+
+  it('uses the PET values when the matching CT has missing slices', () => {
+    const values = new Uint8Array(4 * SIZE);
+    const mask = setup(values, [2, 2, 4]);
+    const pet = sourceOf('pet', [6, 2, undefined, 5]);
+    const ct = sourceOf('ct', [undefined, undefined, 0, 0]);
+    thresholdVolumeByRange(mask, [above(pet), extent(ct)], {
+      ...target,
+      overwrite: true,
+    });
+    expect([...values]).toEqual(slicesOf(1, 0, 0, 1));
+  });
+
+  it.each([0, 1])(
+    'still clips to the CT grid with overlapType %i',
+    (overlapType) => {
+      const values = new Uint8Array(3 * SIZE);
+      const mask = setup(values, [2, 2, 3]);
+      const pet = sourceOf('pet', [6, 6, 6]);
+      // Only the first two slices overlap the single CT slice.
+      const ct = sourceOf('ct', [undefined], [0, 0, 0.4]);
+      thresholdVolumeByRange(mask, [extent(ct), above(pet)], {
+        ...target,
+        overwrite: true,
+        overlapType,
+      });
+      expect([...values]).toEqual(slicesOf(1, 1, 0));
+    }
+  );
+
+  it('requires a sample for a one-sided range and for a lone source', () => {
+    const values = new Uint8Array(2 * SIZE);
+    const mask = setup(values, [2, 2, 2]);
+    const pet = sourceOf('pet', [6, 6]);
+    const ct = sourceOf('ct', [undefined, undefined]);
+    for (const ranges of [
+      [extent(ct)],
+      [above(pet), { volume: ct, lower: 0, upper: Infinity }],
+      [above(pet), { volume: ct, lower: -Infinity, upper: 0 }],
+    ]) {
+      expect(
+        thresholdVolumeByRange(mask, ranges, { ...target, overwrite: true })
+      ).toBe(false);
+      expect([...values]).toEqual(slicesOf(0, 0));
+    }
+  });
 });
 
 it('empties a voxel without a sample when it replaces the whole mask', () => {

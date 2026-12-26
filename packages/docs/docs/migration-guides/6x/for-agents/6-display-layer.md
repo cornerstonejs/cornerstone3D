@@ -721,13 +721,20 @@ arguments can select more voxels than in 5.x. For source values 99, 100,
 101, 299, 300 and 301, a range of 100–300 used to select only 101 and 299.
 It now selects 100, 101, 299 and 300. Use 100–100 to select only 100.
 
-A voxel without a sample is not marked. A slice that had not arrived read
+A value threshold requires a sample. A slice that had not arrived read
 `null`, which counted as 0. So 5.x marked the whole slice when the range
 included 0. A stored 0 still counts. With a source on another grid, one sample
 in range is enough by default, whatever is missing beside it. With
 `overlapType: 1` every overlapping sample has to be there and in range. With
-several source volumes, a voxel needs its samples in each of them. The call does
-not tell you that slices were missing. When you need all of them, threshold after
+several sources, each value threshold needs its own samples.
+
+When one source has a value threshold, you can use a second source just to
+limit the result to its grid. For example, pass `lower: -Infinity` and
+`upper: Infinity` for CT alongside a PET threshold. The mask stays within
+the CT extent even if the CT images have yet to load. If every range is
+unbounded, missing samples still prevent a match.
+
+The call does not report missing slices. When you need all of them, threshold after
 [a load without missing images](./2-rendering-changes.md#a-load-can-end-without-all-images).
 
 The limits are compared at the precision of the source pixels. In a

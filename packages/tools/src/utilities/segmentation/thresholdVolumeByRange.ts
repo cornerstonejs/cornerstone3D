@@ -19,12 +19,17 @@ export type ThresholdRangeOptions = {
 
 const AXIAL = [1, 0, 0, 0, 1, 0, 0, 0, 1] as Types.Mat3;
 
+function isUnbounded({ lower, upper }: ThresholdInformation) {
+  return lower === -Infinity && upper === Infinity;
+}
+
 /** Both limits are inclusive. On a different grid, test the overlapping
  * source voxels in world space with the requested any/all rule. */
 function rangeTest(
   destination: Types.IImageVolume,
   range: ThresholdInformation,
-  options: ThresholdRangeOptions
+  options: ThresholdRangeOptions,
+  allowMissing: boolean
 ) {
   const volume = utilities.getViewportVolume(options.viewport, range.volume);
   const pixels = volume.voxelManager as Types.IVoxelManager<number>;
@@ -33,9 +38,9 @@ function rangeTest(
   const float32 = pixels.getConstructor?.() === Float32Array;
   const lower = float32 ? Math.fround(range.lower) : range.lower;
   const upper = float32 ? Math.fround(range.upper) : range.upper;
-  // A slice that has not arrived has no samples, and `null` would count as 0.
+  // Do not let a missing slice compare equal to a stored zero.
   const isInRange = (sample: number | null) =>
-    sample !== null && sample >= lower && sample <= upper;
+    sample === null ? allowMissing : sample >= lower && sample <= upper;
   if (
     utilities.isEqual(destination.dimensions, volume.dimensions) &&
     utilities.isEqual(destination.spacing, volume.spacing) &&
@@ -71,8 +76,9 @@ function rangeTest(
 
 /** Threshold the selected layer and group as one undo step. Refused and empty
  * edits return false. A successful call returns the volume containing the result.
- * A slice of a source that has not arrived marks nothing, and the answer does not
- * tell that it was missing. */
+ * A value threshold requires a sample. Alongside a value threshold, a source
+ * with both limits open (-Infinity, Infinity) can clip the result to its grid
+ * even before its images load. */
 export default function thresholdVolumeByRange(
   segmentationVolume: Types.IImageVolume,
   ranges: ThresholdInformation[],
@@ -100,7 +106,12 @@ export default function thresholdVolumeByRange(
     return rejectChange('noTarget', target, viewport);
   }
 
-  const tests = ranges.map((range) => rangeTest(volume, range, options));
+  // A PET threshold can use the CT extent without requiring CT intensities.
+  // If every range is open, still require samples to avoid painting empty data.
+  const hasValueFilter = ranges.some((range) => !isUnbounded(range));
+  const tests = ranges.map((range) =>
+    rangeTest(volume, range, options, hasValueFilter && isUnbounded(range))
+  );
   const size = volume.dimensions;
   const bounds = options.boundsIJK ?? edit.pixels.getDefaultBounds();
   if (
