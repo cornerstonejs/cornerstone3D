@@ -2,6 +2,12 @@ import type { Types } from '@cornerstonejs/core';
 import { getToolGroup } from '../../store/ToolGroupManager';
 import triggerAnnotationRenderForViewportIds from '../triggerAnnotationRenderForViewportIds';
 import { getBrushToolInstances } from './getBrushToolInstances';
+import type BrushTool from '../../tools/segmentation/BrushTool';
+
+/** Whether the active strategy of a brush tool uses the threshold. */
+function usesThreshold(tool: BrushTool): boolean {
+  return tool.configuration.activeStrategy.toLowerCase().includes('threshold');
+}
 
 export function setBrushThresholdForToolGroup(
   toolGroupId: string,
@@ -20,9 +26,7 @@ export function setBrushThresholdForToolGroup(
   const brushBasedToolInstances = getBrushToolInstances(toolGroupId);
 
   brushBasedToolInstances.forEach((tool) => {
-    const activeStrategy = tool.configuration.activeStrategy;
-
-    if (!activeStrategy.toLowerCase().includes('threshold')) {
+    if (!usesThreshold(tool)) {
       return;
     }
 
@@ -62,12 +66,14 @@ export function getBrushThresholdForToolGroup(toolGroupId: string) {
     return;
   }
 
-  const brushBasedToolInstances = getBrushToolInstances(toolGroupId);
-  const brushToolInstance = brushBasedToolInstances[0];
+  // setBrushThresholdForToolGroup sets the threshold only on the brushes whose
+  // strategy uses one, so read it from such a brush.
+  const brushToolInstance =
+    getBrushToolInstances(toolGroupId).find(usesThreshold);
 
   if (!brushToolInstance) {
     return;
   }
 
-  return brushToolInstance.configuration.threshold.range;
+  return brushToolInstance.configuration.threshold?.range;
 }
