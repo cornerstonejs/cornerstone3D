@@ -4,7 +4,9 @@ import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import CORNERSTONE_4_TAG from './cornerstone4Tag';
 
-const { Angle: TID300Angle } = utilities.TID300;
+// dcmjs has no TID 300 Angle: the angle is written as a cobb angle whose two
+// lines share the middle point, as the Cornerstone3D Angle adapter does.
+const { CobbAngle: TID300CobbAngle } = utilities.TID300;
 
 const ANGLE = 'Angle';
 
@@ -75,7 +77,7 @@ class Angle {
 
 Angle.toolType = ANGLE;
 Angle.utilityToolType = ANGLE;
-Angle.TID300Representation = TID300Angle;
+Angle.TID300Representation = TID300CobbAngle;
 Angle.isValidCornerstoneTrackingIdentifier = (TrackingIdentifier) => {
   if (!TrackingIdentifier.includes(':')) {
     return false;
