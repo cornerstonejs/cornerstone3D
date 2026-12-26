@@ -15,7 +15,7 @@ Cornerstone3D runs in any framework. Two things need your attention:
 
 | You use                                 | What you need                                                                      |
 | --------------------------------------- | ---------------------------------------------------------------------------------- |
-| Vite: React, Vue, Svelte, plain scripts | [One setting](#vite) for the development server. A build needs none                |
+| Vite: React, Vue, Svelte, plain scripts | [Dependency optimization](#vite) in development and ES module workers on Vite 5    |
 | Next.js                                 | [A client component](#nextjs)                                                      |
 | Angular                                 | [Worker entries and copied codec files](#angular)                                  |
 | webpack 5, Rspack                       | [No special settings](#webpack-and-rspack)                                         |
@@ -61,11 +61,14 @@ It is for the development server only. What goes wrong without a part of it:
 | Without                            | You see                                                                       |
 | ---------------------------------- | ----------------------------------------------------------------------------- |
 | `exclude` of the image loader      | `Worker failed`, and no image                                                 |
+| `@cornerstonejs/metadata`          | On a cold start, Vite may report a missing default export from `loglevel`     |
 | The decoders and `dicom-parser`    | `does not provide an export named 'default'`, and no image                    |
 | `fast-deep-equal` and `seedrandom` | The images show, but [segment statistics](#workers) fail with `Worker failed` |
 
-A production build finds all workers and WebAssembly files by itself, also those of
-the [add-ons](#add-ons). It needs no plugin and no `worker.format`.
+Vite 8 finds the workers and WebAssembly files in production, including those
+of the [add-ons](#add-ons). On Vite 5, add `worker: { format: 'es' }` next to
+`optimizeDeps`. The default IIFE format cannot split the decoder worker into
+chunks.
 
 To serve the application under a sub path, use Vite's `base`, for example
 `vite build --base /viewer/`. The workers and the WebAssembly files follow it.

@@ -722,6 +722,10 @@ operation.
   `ViewportType`, else the pane's type does. Where neither tells, the line
   begins "If this is a 3D viewport". A call it cannot rewrite stays and is
   reported: delete it if it restates the type given to `addSegmentations`.
+- **Review** surface requests. For labelmap conversion, import
+  `* as polySeg` from `@cornerstonejs/polymorphic-segmentation` and call
+  `cornerstoneTools.init({ addons: { polySeg } })`. A stored surface can
+  be displayed without conversion.
 - **Manual** entries include unresolved viewport IDs, computed segment
   maps, ambiguous active rows, custom managers, mutable internal state,
   and previews without an origin. Use `segmentation.getPreview(viewport)`

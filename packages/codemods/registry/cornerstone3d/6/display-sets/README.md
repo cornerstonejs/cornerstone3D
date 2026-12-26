@@ -126,11 +126,24 @@ as `viewport` alone, a `let`, a `var` and a container type such as
 - `setVideo(imageId, frameNumber)` becomes
   `setDisplaySets({ displaySetId: imageId, options: { frameNumber } })`, and
   `setEcg(imageId)` `setDisplaySets({ displaySetId: imageId })`.
-- Each of these calls is rewritten only where the code waits for it, and the
-  new mount is waited for in the same way: `setStack`, `setVolumes` and
-  `setVolumesForViewports` as an `await` statement; `setVideo` and `setEcg`
-  under `await`, as the value of a `return` or as the body of an arrow
-  function (the caller gets the promise).
+- The step preserves existing waits. It rewrites awaited `setStack`,
+  `setVolumes` and `setVolumesForViewports` statements. For `setVideo` and
+  `setEcg` it also accepts a returned promise or an arrow expression body.
+- The step also recognizes a final render in a single-volume setup. This
+  example shows the last two statements of an async function, arrow or method.
+
+  ```ts
+  viewport.setVolumes([{ volumeId }]);
+  viewport.render();
+  ```
+
+  When the volume and image IDs meet the requirements above, the step
+  registers the display set and waits for the mount before rendering.
+  Both statements must be directly in the function body and use the same
+  stable viewport binding. The final render must take no arguments.
+  **Review the new wait.** Setup now finishes after the mount and rejects
+  if the mount fails. Check how callers handle a view closing during setup.
+
 - Statements that replace the single-statement body of an `if`, an `else`, a
   loop or a `case` go in a block.
 - `displaySetRegistry` and `Enums` come from the existing core import, or
@@ -139,9 +152,9 @@ as `viewport` alone, a `let`, a `var` and a container type such as
 
 ## Reported
 
-- Manual, with the reason `not awaited`: a `setStack`, `setVolumes`,
-  `setVideo` or `setEcg` that the code does not wait for, in any function,
-  `async` or not; for `setVideo` and `setEcg` also a call under `void`, with
+- Except for the final render above, the step reports `not awaited` for a
+  `setStack`, `setVolumes`, `setVideo` or `setEcg` that the code does not
+  wait for. For `setVideo` and `setEcg` this also covers calls under `void`, with
   `.then(...)`, held in a variable or passed as an argument (also to
   `Promise.all`). The 5.x call set part of the view before its
   promise (the image ids and the index of a stack, the image id, frame count
