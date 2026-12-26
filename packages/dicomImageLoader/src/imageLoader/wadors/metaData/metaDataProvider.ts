@@ -141,7 +141,12 @@ function metaDataProvider(type, imageId) {
   if (type === MetadataModules.IMAGE_PLANE) {
     //metaData = fixNMMetadata(metaData);
     let imageOrientationPatient = extractOrientationFromMetadata(metaData);
-    let imagePositionPatient = extractPositionFromMetadata(metaData);
+    // The position of this frame: an NM tomo stores only the position of its
+    // first frame.
+    let imagePositionPatient = extractPositionFromMetadata(
+      metaData,
+      retrieveMultiframeMetadataImageId(imageId).frame
+    );
     const pixelSpacing = getNumberValues(metaData['00280030'], 2);
 
     let columnPixelSpacing = null;
