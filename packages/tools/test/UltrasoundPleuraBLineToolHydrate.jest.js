@@ -166,6 +166,12 @@ describe('UltrasoundPleuraBLineTool.hydrate', () => {
     expect(annotation).toBe(mockAnnotations[0]);
   });
 
+  it('gives a hydrated line no active handle, like a drawn line', () => {
+    const annotation = hydrate([60, 120], { annotationType: PLEURA });
+
+    expect(annotation.data.handles.activeHandleIndex).toBeNull();
+  });
+
   it('keeps the other options in the metadata (guard)', () => {
     hydrate([60, 120], {
       annotationType: PLEURA,

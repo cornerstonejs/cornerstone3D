@@ -426,6 +426,8 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       data: {
         handles: {
           points,
+          // No handle is active, as for a drawn line
+          activeHandleIndex: null,
         },
         // Only pleura and B-line annotations are drawn and counted
         annotationType: annotationType ?? instance.getActiveAnnotationType(),
