@@ -237,6 +237,53 @@ describe('the values of a point over time', () => {
       /Dimension group 2 has no image of slice 1/
     );
   });
+
+  // Each voxel has its own value: its index in the slice, plus 100 per slice and
+  // 1000 per phase.
+  it.each([
+    ['the center of a voxel', [2, 1, 1], [2, 1, 1]],
+    [
+      'a center that is rounded down',
+      [2 - 1e-9, 1 - 1e-9, 1 - 1e-9],
+      [2, 1, 1],
+    ],
+    ['a point before the center', [1.6, 0.7, 0.8], [2, 1, 1]],
+    ['a point after the center', [2.4, 1.3, 1.2], [2, 1, 1]],
+    ['the outer half of the first voxel', [-0.4, -0.3, -0.2], [0, 0, 0]],
+    ['the outer half of the last voxel', [3.4, 3.3, 2.2], [3, 3, 2]],
+  ])(
+    'come from the voxel that holds %s',
+    (_name, worldCoordinate, [i, j, k]) => {
+      const volume = createVolume();
+
+      for (const phase of [1, 2, 3]) {
+        for (const slice of [0, 1, 2]) {
+          const pixels = cache
+            .getImage(imageIdOf(phase, slice))
+            .voxelManager.getScalarData();
+          pixels.forEach(
+            (_, n) => (pixels[n] = 1000 * phase + 100 * slice + n)
+          );
+        }
+      }
+
+      const value = 100 * k + WIDTH * j + i;
+      expect(getDataInTime(volume, { worldCoordinate })).toEqual([
+        1000 + value,
+        2000 + value,
+        3000 + value,
+      ]);
+    }
+  );
+
+  it.each([[[-0.6, 1, 1]], [[1, 3.6, 1]], [[1, 1, 2.6]]])(
+    'are refused at %j, outside the volume',
+    (worldCoordinate) => {
+      expect(() => getDataInTime(createVolume(), { worldCoordinate })).toThrow(
+        'outside bounds'
+      );
+    }
+  );
 });
 
 describe.each([
