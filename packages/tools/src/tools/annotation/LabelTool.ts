@@ -345,8 +345,9 @@ class LabelTool extends AnnotationTool {
   };
 
   /**
-   * Returns true if one of the handles is outside the image that the tool
-   * targets on the viewport for this annotation data.
+   * Returns true if the label is outside the image that the tool targets on
+   * the viewport for this annotation data. Only the first point is checked: it
+   * anchors the label, and dragging does not update the second one.
    */
   _isHandleOutsideImage(
     viewport: Types.IViewport,
@@ -358,10 +359,9 @@ class LabelTool extends AnnotationTool {
       return false;
     }
     const { imageData, dimensions } = image;
-    return !LabelTool.isInsideVolume(
-      dimensions,
-      data.handles.points.map((point) => imageData.worldToIndex(point))
-    );
+    return !LabelTool.isInsideVolume(dimensions, [
+      imageData.worldToIndex(data.handles.points[0]),
+    ]);
   }
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {

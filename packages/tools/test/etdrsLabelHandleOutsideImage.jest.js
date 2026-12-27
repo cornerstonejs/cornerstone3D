@@ -230,6 +230,53 @@ describe('ETDRSGridTool and LabelTool preventHandleOutsideImage', () => {
     });
   });
 
+  it('keeps a label created outside the image and dragged inside', () => {
+    const tool = createTool(LabelTool);
+    const annotation = createAnnotation(
+      LabelTool.toolName,
+      outside,
+      'label-dragged-inside'
+    );
+    addAnnotation(annotation, frameOfReferenceUID);
+    const element = document.createElement('div');
+    tool.editData = {
+      annotation,
+      viewportIdsToRender: [],
+      offset: [0, 0, 0],
+    };
+
+    tool._dragCallback({
+      detail: { element, currentPoints: { world: [...inside] } },
+    });
+    tool._endCallback({ detail: { element } });
+
+    expect(annotation.data.handles.points[0]).toEqual(inside);
+    expect(getAnnotation(annotation.annotationUID)).toBe(annotation);
+  });
+
+  it('removes a label created inside the image and dragged outside', () => {
+    const tool = createTool(LabelTool);
+    const annotation = createAnnotation(
+      LabelTool.toolName,
+      inside,
+      'label-dragged-outside'
+    );
+    addAnnotation(annotation, frameOfReferenceUID);
+    const element = document.createElement('div');
+    tool.editData = {
+      annotation,
+      viewportIdsToRender: [],
+      offset: [0, 0, 0],
+    };
+
+    tool._dragCallback({
+      detail: { element, currentPoints: { world: [...outside] } },
+    });
+    tool._endCallback({ detail: { element } });
+
+    expect(getAnnotation(annotation.annotationUID)).toBeUndefined();
+  });
+
   it('removes a new ETDRS grid drawn outside the image', () => {
     const tool = createTool(ETDRSGridTool);
     const annotation = createAnnotation(
