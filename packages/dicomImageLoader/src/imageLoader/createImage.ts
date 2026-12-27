@@ -191,19 +191,19 @@ async function createImage(
           // TypedArray.Set is api level and ~50x faster than copying elements even for
           // Arrays of different types, which aren't simply memcpy ops.
           let typedArray;
-          if (arrayBuffer) {
+          if (!fitsTargetType) {
+            // Converting would wrap or truncate the values, so keep the type
+            // the worker chose and leave a supplied buffer untouched.
+            typedArray = decodedPixelData;
+          } else if (arrayBuffer) {
             typedArray = new TypedArrayConstructor(arrayBuffer, offset, length);
             // The worker did not write into this buffer when it returned
             // another array, so copy the values in.
             if (decodedPixelData.buffer !== arrayBuffer) {
               typedArray.set(decodedPixelData);
             }
-          } else if (fitsTargetType) {
-            typedArray = new TypedArrayConstructor(decodedPixelData);
           } else {
-            // Converting would wrap or truncate the values, so keep the type
-            // the worker chose.
-            typedArray = decodedPixelData;
+            typedArray = new TypedArrayConstructor(decodedPixelData);
           }
 
           if (length !== imageFrame.pixelDataLength) {
