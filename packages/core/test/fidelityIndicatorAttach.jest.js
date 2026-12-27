@@ -374,6 +374,33 @@ describe('fidelityIndicator attach gates', () => {
       expect(label.textContent).toBe('Geringe Bildtreue');
     });
 
+    it('translates the open details again on the next render', () => {
+      const viewport = attach([lossyLine]);
+      const root = viewport.element.querySelector('.fi-root');
+      const details = viewport.element.querySelector('.fi-details');
+      const render = () =>
+        viewport.element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
+      root.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(details.textContent).toContain('Image uses reduced decode');
+
+      // Only the details have a translation, so the label stays as it is.
+      texts['fidelity.details.lossyDecode'] = 'Reduzierte Dekodierung';
+      viewport.getFidelityLines.mockClear();
+      render();
+      expect(details.textContent).toContain('Reduzierte Dekodierung');
+      expect(viewport.getFidelityLines).not.toHaveBeenCalled();
+
+      // Closed details stay as they are, and translate when they open.
+      root.dispatchEvent(new MouseEvent('mouseleave'));
+      texts['fidelity.details.lossyDecode'] = 'Décodage réduit';
+      render();
+      expect(details.textContent).toContain('Reduzierte Dekodierung');
+      root.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(details.textContent).toContain('Décodage réduit');
+
+      detachFidelityIndicator(viewport);
+    });
+
     it('never hides the label because of an empty translation', () => {
       texts['fidelity.label.low'] = '';
       const viewport = attach([lossyLine]);

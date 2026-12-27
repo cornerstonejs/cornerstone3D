@@ -73,6 +73,81 @@ describe('WSIViewport loading text', () => {
   });
 });
 
+describe('WSIViewport status text', () => {
+  const original = getConfiguration();
+  let language;
+
+  beforeEach(() => {
+    language = 'en';
+    setConfiguration({
+      ...original,
+      translate: (key) =>
+        language === 'en' ? undefined : `${language} ${key}`,
+    });
+  });
+
+  afterEach(() => {
+    setConfiguration(original);
+  });
+
+  function createViewport() {
+    const element = document.createElement('div');
+    element.appendChild(document.createElement('div'));
+    const canvas = document.createElement('canvas');
+    element.firstElementChild.appendChild(canvas);
+    const viewport = new WSIViewport({
+      id: 'wsi',
+      element,
+      canvas,
+      renderingEngineId: 'engine',
+      type: 'wholeSlide',
+      defaultOptions: {},
+    });
+    const textOf = () =>
+      element.querySelector('.DicomMicroscopyViewer').innerText;
+
+    return { viewport, textOf };
+  }
+
+  it('follows a change of the language on the next render', async () => {
+    const { viewport, textOf } = createViewport();
+    expect(textOf()).toBe('Initial');
+    language = 'de';
+    viewport.customRenderViewportToCanvas();
+    expect(textOf()).toBe('de wsi.initial');
+
+    // A failed load leaves the loading text.
+    WSIUtilities.getDicomMicroscopyViewer.mockRejectedValue(new Error('load'));
+    await expect(viewport.setWSI(['wsi:1'], {})).rejects.toThrow('load');
+    expect(textOf()).toBe('de wsi.loading');
+    language = 'fr';
+    viewport.customRenderViewportToCanvas();
+    expect(textOf()).toBe('fr wsi.loading');
+  });
+
+  it('writes no text over a slide', async () => {
+    class VolumeImageViewer {
+      render() {}
+      deactivateDragPanInteraction() {}
+      getMap() {
+        return { on: () => {}, updateSize: () => {} };
+      }
+    }
+    WSIUtilities.getDicomMicroscopyViewer.mockResolvedValue({
+      viewer: { VolumeImageViewer },
+    });
+    WSIUtilities.loadWSIData.mockResolvedValue({ metadata: {} });
+    const { viewport, textOf } = createViewport();
+    viewport.resize = () => {};
+    await viewport.setWSI(['wsi:1'], {});
+    expect(textOf()).toBe('');
+
+    language = 'de';
+    viewport.customRenderViewportToCanvas();
+    expect(textOf()).toBe('');
+  });
+});
+
 describe('WSIViewport coordinates', () => {
   it('converts world to index for a slide with a depth of 0', () => {
     const { getWSIImageDataMetadata } = jest.requireActual(

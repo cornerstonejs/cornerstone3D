@@ -463,8 +463,9 @@ states map to the states of this specification: transiently lossy is
   It reads the fidelity lines when it attaches, on the event, and when the
   volume data changes without a render. Only the debug badge also reads the
   lines after each render. For any other render the indicator only translates
-  the label again, and reads no lines. The label writes to the DOM only when its
-  text or its state changes. A hover reads the lines when the details open.
+  the label and the open details again, and reads no lines. The label writes to
+  the DOM only when its text or its state changes. A hover reads the lines when
+  the details open.
 - **FIDELITY-UI-10** The built-in indicator is a backup. It prevents a case
   where an application turns on multi-resolution and gives no indicator of its
   own. An application that needs accessibility or touch support disables the

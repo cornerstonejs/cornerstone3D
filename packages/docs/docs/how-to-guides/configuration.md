@@ -48,8 +48,9 @@ shows the English text. Cornerstone writes the result as plain text, not as HTML
 
 Cornerstone calls the function each time that it draws a text, so the function
 must be fast. After a change of the language, render the viewports, for example
-with `renderingEngine.render()`. The measurements and the fidelity label then
-show the new language, and you do not create the annotations again.
+with `renderingEngine.render()`. The measurements, the fidelity indicator and the
+status text of a WSI viewport then show the new language, and you do not create
+the annotations again.
 
 The function does not get the numbers and the units of a measurement. They keep
 the English format. This includes unit words such as `voxels`, `seconds`,

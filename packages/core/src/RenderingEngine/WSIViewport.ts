@@ -35,6 +35,12 @@ import {
 
 let WSIUtilFunctions: WSITransformUtilitiesLike | null = null;
 const EVENT_POSTRENDER = 'postrender';
+
+/** The texts that show while the viewport has no slide, by their key. */
+const STATUS_TEXTS = {
+  'wsi.initial': 'Initial',
+  'wsi.loading': 'Loading',
+};
 const ANNOTATION_REMOVED = 'CORNERSTONE_TOOLS_ANNOTATION_REMOVED';
 /**
  * A viewport which shows a microscopy view using the dicom-microscopy-viewer
@@ -58,6 +64,8 @@ class WSIViewport extends Viewport {
   // First is some specific metadata on the current image
   protected metadata: WSIImageDataMetadata;
   private microscopyElement: HTMLDivElement;
+  /** The key of the text in `microscopyElement`, while no slide shows. */
+  private statusKey: keyof typeof STATUS_TEXTS | undefined;
 
   protected map: WSIMapLike;
   private imageURISet: Set<string> = new Set();
@@ -149,7 +157,8 @@ class WSIViewport extends Viewport {
     this.microscopyElement = document.createElement('div');
     this.microscopyElement.setAttribute('class', 'DicomMicroscopyViewer');
     this.microscopyElement.id = uuidv4();
-    this.microscopyElement.innerText = translate('wsi.initial', 'Initial');
+    this.statusKey = 'wsi.initial';
+    this.showStatusText();
     this.microscopyElement.style.background = 'grey';
     this.microscopyElement.style.width = '100%';
     this.microscopyElement.style.height = '100%';
@@ -589,7 +598,8 @@ class WSIViewport extends Viewport {
     // setDisplaySets override re-records after calling this.
     this.clearDisplaySets();
     this.microscopyElement.style.background = 'black';
-    this.microscopyElement.innerText = translate('wsi.loading', 'Loading');
+    this.statusKey = 'wsi.loading';
+    this.showStatusText();
     this.imageIds = imageIds;
     const DicomMicroscopyViewer = await getDicomMicroscopyViewer();
     WSIUtilFunctions ||= DicomMicroscopyViewer.utils;
@@ -615,6 +625,7 @@ class WSIViewport extends Viewport {
 
     // Clear "Loading" first: render() can attach the map synchronously, and
     // setting innerText afterwards would remove it.
+    this.statusKey = undefined;
     this.microscopyElement.innerText = '';
     // Render viewer instance in the "viewport" HTML element
     viewer.render({ container: this.microscopyElement });
@@ -773,7 +784,24 @@ class WSIViewport extends Viewport {
     });
   }
 
-  public customRenderViewportToCanvas = () => {};
+  /**
+   * The viewer draws the slide itself. A render only translates the status text
+   * again, so that it follows a change of the language.
+   */
+  public customRenderViewportToCanvas = () => {
+    this.showStatusText();
+  };
+
+  private showStatusText() {
+    if (!this.statusKey || !this.microscopyElement) {
+      return;
+    }
+
+    this.microscopyElement.innerText = translate(
+      this.statusKey,
+      STATUS_TEXTS[this.statusKey]
+    );
+  }
 
   public getZoom() {
     return this.getView()?.getZoom();

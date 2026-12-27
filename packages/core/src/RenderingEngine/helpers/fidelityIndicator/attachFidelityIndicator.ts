@@ -155,9 +155,9 @@ function linesOf(viewport: FidelityViewport): FidelityLine[] {
  * on attach, on `VIEWPORT_FIDELITY_CHANGED`, and when volume data changes
  * without a render. The product label depends only on the shown state, which
  * the event reports, so only the debug badge (`verbose`) also reads the
- * lines after each render. Otherwise a render only translates the label again,
- * so that it follows a change of the language. The indicator never fires the
- * event (FIDELITY-UI-8).
+ * lines after each render. Otherwise a render only translates the label and the
+ * open details again, so that they follow a change of the language. The
+ * indicator never fires the event (FIDELITY-UI-8).
  */
 function subscribeToFidelity(
   viewport: FidelityViewport,
@@ -307,6 +307,18 @@ function createProductIndicator(
   let hovered = false;
   let lastText: string | null = null;
   let lastState: FidelityLineState | 'hidden' = 'hidden';
+  /** The lines in the details, for a translation without a read of the lines. */
+  let detailLines: FidelityLine[] = [];
+
+  const showDetails = (lines: FidelityLine[]) => {
+    const text = clinicianHoverTextOf(lines);
+
+    detailLines = lines;
+
+    if (text !== details.textContent) {
+      details.textContent = text;
+    }
+  };
 
   const showLabel = (state: FidelityLineState | 'hidden') => {
     const text = fidelityLabelToShow(state);
@@ -338,7 +350,7 @@ function createProductIndicator(
   root.addEventListener('mouseenter', () => {
     hovered = true;
     root.dataset.hover = 'true';
-    details.textContent = clinicianHoverTextOf(readLines());
+    showDetails(readLines());
   });
   root.addEventListener('mouseleave', () => {
     hovered = false;
@@ -350,10 +362,16 @@ function createProductIndicator(
       showLabel(shownStateOf(lines));
 
       if (lastText && hovered) {
-        details.textContent = clinicianHoverTextOf(lines);
+        showDetails(lines);
       }
     },
-    retranslate: () => showLabel(lastState),
+    retranslate: () => {
+      showLabel(lastState);
+
+      if (lastText && hovered) {
+        showDetails(detailLines);
+      }
+    },
     remove: () => root.remove(),
   };
 }
