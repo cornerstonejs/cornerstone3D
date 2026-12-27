@@ -41,7 +41,8 @@ function roundNumber(
               : absValue >= 0.001
                 ? precision + 3
                 : precision + 4;
-  return value.toFixed(fixedPrecision);
+  // Integer digits can already meet the requested precision.
+  return value.toFixed(Math.max(0, fixedPrecision));
 }
 
 /**

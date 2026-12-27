@@ -2,6 +2,12 @@ import { roundNumber, roundNumberTrim } from '../../src/utilities';
 import { describe, it, expect } from '@jest/globals';
 
 describe('roundNumber', function () {
+  it('rounds to whole numbers when the integer digits use up the precision', () => {
+    expect(roundNumber(12.6, 0)).toBe('13');
+    expect(roundNumber(-123.6, 1)).toBe('-124');
+    expect(roundNumberTrim([1.25, 12.25, 123.25], 1)).toBe('1.3, 12, 123');
+  });
+
   it('Should correctly round negative values', () => {
     expect(roundNumber(-1)).toBe('-1.00');
     expect(roundNumber(-1.23456789)).toBe('-1.23');
