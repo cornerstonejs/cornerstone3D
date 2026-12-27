@@ -26,6 +26,7 @@ const LAYOUTS = {
     sform: [254, 'setInt16'],
     quatern: 256,
     srow: 280,
+    units: [123, 'setUint8'],
     real: ['setFloat32', 4],
   },
   2: {
@@ -42,6 +43,7 @@ const LAYOUTS = {
     sform: [348, 'setInt32'],
     quatern: 352,
     srow: 400,
+    units: [500, 'setInt32'],
     real: ['setFloat64', 8],
   },
 };
@@ -56,6 +58,8 @@ const LAYOUTS = {
  * @param options.raw - the stored value of a voxel, from its index in the file
  * @param options.affine - the three rows of the sform, in RAS
  * @param options.quaternion - [b, c, d]: the file has a qform and no sform
+ * @param options.units - `xyzt_units`: the unit of the lengths in bits 0 to 2 (1
+ * meter, 2 millimeter, 3 micrometer), that of the time in bits 3 to 5
  * @param options.extensions - the sizes of the header extensions
  */
 export function niftiFile({
@@ -69,6 +73,7 @@ export function niftiFile({
   spacing = [1, 1, 1],
   affine,
   quaternion,
+  units = 0,
   extensions = [],
   littleEndian = true,
 }) {
@@ -100,6 +105,7 @@ export function niftiFile({
   );
   setReals(layout.pixdim[0], [1, ...spacing, 1, 1, 1, 1]);
   set(layout.voxOffset[1], layout.voxOffset[0], start);
+  set(layout.units[1], layout.units[0], units);
   setReals(layout.slope, [slope]);
   setReals(layout.inter, [inter]);
 

@@ -5,11 +5,24 @@ type NiftiHeader = ReturnType<typeof NiftiReader.readHeader>;
 export const NIFTI1_HEADER_SIZE = 348;
 export const NIFTI2_HEADER_SIZE = 540;
 
+/** The bits of `xyzt_units` that hold the unit of the lengths. */
+const SPATIAL_UNITS_MASK = 0x07;
+
+/**
+ * The millimeters in one unit of the lengths of a file, by its code. The codes
+ * that are not here are 0, for a file that states no unit, and 2, millimeters.
+ */
+const MM_PER_UNIT: Record<number, number> = {
+  1: 1000, // NIFTI_UNITS_METER
+  3: 0.001, // NIFTI_UNITS_MICRON
+};
+
 /**
  * Reads the header of a NIfTI-1 or NIfTI-2 file, and repairs what the reader
  * leaves unusable: the dimensions that the file does not have, and an affine
  * that places no voxel. `dims[4]` is the number of volumes of the file, 1 for a
- * file of three dimensions.
+ * file of three dimensions. The affine is in millimeters, whatever unit the file
+ * states. The other fields, such as `pixDims`, keep the unit of the file.
  *
  * @param data - the file, or as much of it as holds the header
  * @throws when the data is not a NIfTI file, or when the file has a fifth, sixth
@@ -43,6 +56,13 @@ export function readNiftiHeader(data: ArrayBuffer): NiftiHeader {
   if (!hasThreeAxes(header.affine)) {
     header.affine = getAffineWithoutSform(header);
   }
+
+  const mmPerUnit = MM_PER_UNIT[header.xyzt_units & SPATIAL_UNITS_MASK] ?? 1;
+
+  // The last row of an affine is [0, 0, 0, 1] and has no unit.
+  header.affine = header.affine.map((row, i) =>
+    i < 3 ? row.map((value) => value * mmPerUnit) : row
+  );
 
   return header;
 }
