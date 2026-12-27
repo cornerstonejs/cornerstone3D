@@ -75,6 +75,7 @@ jest.mock(
 
 import {
   getEnabledElementByViewportId,
+  getRenderingEngines,
   triggerEvent,
 } from '@cornerstonejs/core';
 import { annotationRenderingEngine } from '../annotation/AnnotationRenderingEngine';
@@ -336,6 +337,45 @@ describe('SegmentationRenderingEngine', () => {
       expect(viewport.render).toHaveBeenCalledTimes(1);
       expect(announced()).toEqual(['mask', 'other']);
     });
+
+    function drawDraft(id = 'mask') {
+      (getRenderingEngines as jest.Mock).mockReturnValueOnce([
+        { getViewports: () => [viewport] },
+      ]);
+      triggerSegmentationRenderForModified(id, new Map([[viewport, 'draw']]));
+    }
+
+    it('draws live cuts once without mounting every layer again', async () => {
+      mount.current = [mask, { segmentationId: 'other', type: 'Labelmap' }];
+      await request();
+      for (let i = 0; i < 40; i++) drawDraft();
+      await nextFrame();
+      expect(viewport.render).toHaveBeenCalledTimes(2);
+      expect(renders).toEqual(['mask', 'other']);
+      expect(announced()).toEqual(['mask', 'other', 'mask']);
+
+      // Two simultaneous drafts share a frame, each with its own event.
+      drawDraft();
+      drawDraft('other');
+      await nextFrame();
+      expect(viewport.render).toHaveBeenCalledTimes(3);
+      expect(announced().slice(-2)).toEqual(['mask', 'other']);
+    });
+
+    it.each([true, false])(
+      'keeps a pending full update when a draft arrives (draft first %s)',
+      async (draftFirst) => {
+        mount.current = [mask, { segmentationId: 'other', type: 'Labelmap' }];
+        await request();
+        if (draftFirst) drawDraft();
+        segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
+        if (!draftFirst) drawDraft();
+        await nextFrame();
+        expect(viewport.render).toHaveBeenCalledTimes(2);
+        expect(renders).toEqual(['mask', 'other', 'mask', 'other']);
+        expect(announced()).toEqual(renders);
+      }
+    );
 
     it('locks one representation, not the segmentation', async () => {
       mount.current = [slow];

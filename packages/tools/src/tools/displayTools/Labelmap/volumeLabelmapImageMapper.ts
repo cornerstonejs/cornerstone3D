@@ -2,12 +2,16 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { Enums, type Types } from '@cornerstonejs/core';
+import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import {
   canRenderVolumeViewportLabelmapAsImage,
   getVolumeViewportLabelmapImageMapperState,
 } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
-import { getLabelmapCutRevision } from '../../../stateManagement/segmentation/helpers/labelmapCutRevision';
+import {
+  getLabelmapCutRevision,
+  recordLabelmapCut,
+} from '../../../stateManagement/segmentation/helpers/labelmapCutRevision';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import { getSegmentationRepresentations } from '../../../stateManagement/segmentation/getSegmentationRepresentation';
 import { SegmentationRepresentations } from '../../../enums';
@@ -134,10 +138,11 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
 function getCutKey(
   viewport: Types.IViewport,
   segmentation: Segmentation,
+  layer: LabelmapLayer,
   { volume, dimensionGroupNumber }: LabelmapToCut
 ): string {
   return [
-    getLabelmapCutRevision(viewport),
+    getLabelmapCutRevision(viewport, layer),
     volume?.volumeId ?? 'empty',
     dimensionGroupNumber ?? '',
     getVolumeViewportLabelmapImageMapperState(viewport, segmentation).key,
@@ -231,10 +236,17 @@ export function updateVolumeLabelmapImageMapperActors(args: {
 
     const actor = actorEntry.actor as vtkImageSlice;
     const mapper = actor.getMapper() as vtkImageMapper;
-    const cutKey = getCutKey(viewport, segmentation, labelmap);
+    const cutKey = getCutKey(viewport, segmentation, layer, labelmap);
 
     if (cutKeys.get(actor) !== cutKey) {
-      mapper.setInputData(cutLabelmap(labelmap, viewport, camera).imageData);
+      const sliceData = cutLabelmap(labelmap, viewport, camera);
+      mapper.setInputData(sliceData.imageData);
+      recordLabelmapCut(
+        viewport,
+        layer,
+        labelmap.volume?.voxelManager,
+        sliceData
+      );
       mapper.modified();
       setLabelOutlineAtImageEdges(mapper, !!outlineAtImageEdges);
       actor.modified();
@@ -286,7 +298,7 @@ async function addPlanarLabelmapImageMapperActors(args: {
       continue;
     }
 
-    const cutKey = getCutKey(viewport, segmentation, labelmap);
+    const cutKey = getCutKey(viewport, segmentation, layer, labelmap);
     const sliceData = cutLabelmap(labelmap, viewport, camera);
 
     // A pane that is turned against its images has no current one, and an empty
@@ -337,6 +349,12 @@ async function addPlanarLabelmapImageMapperActors(args: {
             sliceData.imageData,
             camera,
             getPlanarOverlayOrder(viewport, imageActor)
+          );
+          recordLabelmapCut(
+            viewport,
+            layer,
+            labelmap.volume?.voxelManager,
+            sliceData
           );
           cutKeys.set(imageActor, cutKey);
           keepCutsWithView(viewport);

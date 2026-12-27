@@ -16,6 +16,8 @@ import {
   SOURCE_SLICE_INDEX_TOLERANCE,
 } from '../RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
 import type { IImageVolume, PixelDataTypedArray, Point3 } from '../types';
+import type { SliceReader as FrameReader } from './VoxelManager';
+import type { RLERun } from './RLEVoxelMap';
 
 const SPAN_MARGIN = 1e-7;
 const MINIMUM_SPAN_STEP = 1e-12;
@@ -25,7 +27,7 @@ type SampledVolume = Pick<IImageVolume, 'dimensions' | 'voxelManager'>;
 type SliceArray = PixelDataTypedArray | null;
 
 /** Reads the voxel (i, j) of one slice of a volume. */
-type SliceReader = (i: number, j: number) => unknown;
+type SliceReader = FrameReader<unknown>;
 
 /** The members of a voxel manager that give a slice at once. */
 type SliceAccess = SampledVolume['voxelManager'] & {
@@ -542,6 +544,48 @@ function fillOutside(
   }
 }
 
+/** A plane across the images takes a single row or column per frame. Keep
+ * only a line of samples, even when every frame has a brush overlay. */
+function readRunLine(
+  read: SliceReader,
+  [i, j]: number[],
+  [di, dj]: Point3,
+  values: Float64Array
+): boolean {
+  const runs = read.getRuns?.();
+  if (!runs) {
+    // A frame with marks needs the composed values on this line only.
+    if (!read.copySlice) return false;
+    for (let n = 0; n < values.length; n++)
+      values[n] = Number(read(i + n * di, j + n * dj));
+    return true;
+  }
+  values.fill(0);
+  if (di) {
+    const row = runs.getRun(j, 0);
+    if (!row) return true;
+    for (const run of row) {
+      const first = di > 0 ? run.start - i : i - run.end + 1;
+      const end = di > 0 ? run.end - i : i - run.start + 1;
+      if (first < values.length && end > 0)
+        values.fill(Number(run.value), Math.max(0, first), end);
+    }
+  } else {
+    runs.forEachRow((start: number, row: RLERun<number>[]) => {
+      const n = (start / read.rowLength - j) * dj;
+      if (n < 0 || n >= values.length) return;
+      for (const run of row) {
+        if (run.start > i) break;
+        if (run.end > i) {
+          values[n] = run.value;
+          break;
+        }
+      }
+    });
+  }
+  return true;
+}
+
 /**
  * The short path of sampleVolumeGrid for a straight cut: the column step and
  * the row step each move along one index axis by a whole number of voxels,
@@ -559,7 +603,7 @@ function fillOutside(
  * volume of finite values, integer or float. Where it cannot promise that it
  * returns undefined, and the general loop then samples the whole grid: a
  * coordinate outside the volume on the third axis, and a slice without a
- * typed array.
+ * typed array or a direct reader of runs.
  *
  * A voxel that is not finite (NaN, Infinity or -Infinity) affects only the
  * samples that really use it: the copy of that voxel, and a mix of two planes
@@ -642,6 +686,7 @@ function sampleStraightCut(
   );
   const runLength = columnSpan.last - columnSpan.first + 1;
   const coordinates = [0, 0, 0];
+  let runLine: Float64Array | undefined;
   let gridMin = Infinity;
   let gridMax = -Infinity;
 
@@ -713,7 +758,25 @@ function sampleStraightCut(
         : lowerSlice;
 
       if (!lowerSlice || !upperSlice) {
-        return;
+        if (mix || columnSliceStep || Math.abs(columnStep[columnAxis]) !== 1)
+          return;
+        const read = getSliceReader(context, sliceIndex);
+        if (fixedAxis === 2 && read.copySlice) {
+          // This plane reads a whole frame. Compose it just once.
+          const values = read.copySlice();
+          if (values.length !== columns * context.rows) return;
+          sliceArrays[sliceIndex] = values;
+          continue;
+        }
+        runLine ??= new Float64Array(runLength);
+        if (!readRunLine(read, coordinates, columnStep, runLine)) return;
+        for (let n = 0; n < runLength; n++) {
+          const value = finishSample(context, runLine[n]);
+          pixelData[pixelIndex++] = value;
+          if (value < min) min = value;
+          if (value > max) max = value;
+        }
+        break;
       }
 
       const floatValues = isFloatArray(lowerSlice) || isFloatArray(upperSlice);

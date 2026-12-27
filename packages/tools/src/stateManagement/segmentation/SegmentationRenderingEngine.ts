@@ -57,7 +57,11 @@ type Turn = {
  *
  */
 class SegmentationRenderingEngine {
-  private _needsRender = new Set<string | Types.IViewport>();
+  // A full render (undefined) takes precedence over a set of live drafts.
+  private _needsRender = new Map<
+    string | Types.IViewport,
+    Set<string> | undefined
+  >();
   /** The turns of each viewport by segmentation and representation. */
   private _turns = new WeakMap<Types.IViewport, Map<string, Turn>>();
   private _animationFrameSet = false;
@@ -81,6 +85,15 @@ class SegmentationRenderingEngine {
         ]
       : this._getViewportsForSegmentation();
     this._setViewportsToBeRenderedNextFrame(viewportIds);
+  }
+
+  /** A draft invalidated the affected cuts already. Keep any full redraw
+   * that was queued for the same frame. */
+  renderDraft(viewport: Types.IViewport, segmentationId: string) {
+    if (!this._needsRender.has(viewport))
+      this._needsRender.set(viewport, new Set());
+    this._needsRender.get(viewport)?.add(segmentationId);
+    this._render();
   }
 
   /**
@@ -121,18 +134,16 @@ class SegmentationRenderingEngine {
 
   /**
    * Flags the viewports for the next animation frame, and lets their next draw
-   * cut the labelmaps again, as the voxels can be what changed. The flags are a set, so
-   * many requests for one viewport before a frame cause one render of that
-   * viewport. A request made while a frame renders goes into the set for the
-   * frame after it, because `_renderFlaggedSegmentations` takes and clears the
-   * set before it renders.
+   * cut the labelmaps again, as the voxels can be what changed. All requests
+   * for one viewport share one entry until `_renderFlaggedSegmentations`
+   * takes and clears the queue. A request made while a frame renders then
+   * goes into the queue for the next frame.
    */
   private _setViewportsToBeRenderedNextFrame(
     viewportIds: Array<string | Types.IViewport>
   ) {
-    // Add the viewports to the set of flagged viewports
     viewportIds.forEach((viewportId) => {
-      this._needsRender.add(viewportId);
+      this._needsRender.set(viewportId, undefined);
       const viewport =
         typeof viewportId === 'string'
           ? getEnabledElementByViewportId(viewportId)?.viewport
@@ -171,16 +182,38 @@ class SegmentationRenderingEngine {
     this._animationFrameSet = false;
     this._animationFrameHandle = null;
 
-    viewportIds.forEach((viewportId) => {
+    viewportIds.forEach(([viewportId, drafts]) => {
       // A viewport that throws must not skip the other viewports of the frame,
       // because the set is already cleared and they would not render again.
       try {
+        if (
+          drafts &&
+          typeof viewportId !== 'string' &&
+          this._drawDrafts(viewportId, drafts)
+        )
+          return;
         this._triggerRender(viewportId);
       } catch (error) {
         cs3dLogger.error(error);
       }
     });
   };
+
+  /** The slice actors already cut the new pixels just before the picture
+   * draws. Avoid mounting and styling all representations on every move.
+   * A pending mount, representation change or full render still reconciles. */
+  private _drawDrafts(viewport: Types.IViewport, drafts: Set<string>) {
+    if (viewport.isDestroyed || this._turns.get(viewport)?.size !== 0)
+      return false;
+    const ready = mountOf(viewport)?.current.filter(
+      (item) =>
+        item.type === SegmentationRepresentations.Labelmap &&
+        drafts.has(item.segmentationId)
+    );
+    if (ready?.length !== drafts.size) return false;
+    this._drawAndAnnounce(viewport, ready);
+    return true;
+  }
 
   /**
    * Renders the segmentations of a viewport at once, and not in the next
@@ -476,7 +509,10 @@ function isProjectionHeavySegmentationViewport(
  * while projection-heavy viewports (labelmap over MIP) are re-rendered once
  * the modification stream goes quiet.
  */
-function triggerSegmentationRenderForModified(segmentationId?: string): void {
+function triggerSegmentationRenderForModified(
+  segmentationId?: string,
+  draftCuts?: ReadonlyMap<Types.IViewport, 'draw' | 'skip'>
+): void {
   const viewports =
     segmentationRenderingEngine._getViewportsForSegmentation(segmentationId);
   viewports.forEach((viewport) => {
@@ -486,7 +522,11 @@ function triggerSegmentationRenderForModified(segmentationId?: string): void {
         (!segmentationId || item.segmentationId === segmentationId)
     );
     if (!surface && !isProjectionHeavySegmentationViewport(viewport)) {
-      segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
+      const draft = draftCuts?.get(viewport);
+      if (draft === undefined)
+        segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
+      else if (draft === 'draw')
+        segmentationRenderingEngine.renderDraft(viewport, segmentationId);
       return;
     }
 

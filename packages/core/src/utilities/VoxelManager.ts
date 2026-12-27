@@ -58,16 +58,25 @@ type SampleableVoxelVolume = VoxelVolumeGeometry & {
   voxelManager?: IVoxelManager<number> | IVoxelManager<RGB>;
 };
 
+type SliceRuns<T> = Pick<
+  RLEVoxelMap<T>,
+  'getRun' | 'forEachRow' | 'updateScalarData'
+>;
+
 /**
  * Reads the voxel (i, j) of one slice. When every read only takes the value at
  * `j * rowLength + i` of one array, `getArray` gives the array of this moment, and
  * a caller that copies rows or columns takes them from it without a call for each
  * voxel.
  */
-type SliceReader<T> = {
+export type SliceReader<T> = {
   (i: number, j: number): T;
   getArray?: () => PixelDataTypedArray | undefined;
   rowLength?: number;
+  /** Only for a one-to-one slice with zero outside its stored runs. */
+  getRuns?: () => SliceRuns<T> | undefined;
+  /** A composed copy for a consumer of a whole image. Never a frame view. */
+  copySlice?: () => PixelDataTypedArray;
 };
 
 /**
@@ -77,6 +86,19 @@ type SliceReader<T> = {
  * reads do not use.
  */
 const arraysBehindGet = new WeakMap<object, () => PixelDataTypedArray>();
+// A history can also have a map. Only the getter that reads runs directly
+// may expose them to a caller that copies whole rows.
+const runsBehindGet = new WeakMap<
+  object,
+  SliceRuns<unknown> &
+    Pick<RLEVoxelMap<unknown>, 'width' | 'depth' | 'defaultValue'>
+>();
+
+function imageRuns(get: object, width: number): SliceRuns<number> | undefined {
+  const runs = runsBehindGet.get(get);
+  if (runs?.defaultValue === 0 && runs.width === width && runs.depth === 1)
+    return runs as SliceRuns<number>;
+}
 
 /**
  * The lookup that takes a column and a row of a slice of a volume to an index
@@ -120,6 +142,20 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         VoxelManager.renderOverlays.delete(source);
       }
     };
+  }
+
+  /** @internal Expand only a slice that reads its values directly from runs.
+   * A cached scalar array need not reflect those reads. An edit can need
+   * labels wider than the array used to display the slice. */
+  static expandRLESlice(pixels: IVoxelManager<number>, k: number) {
+    const [width, height] = pixels.dimensions;
+    const runs =
+      (k === 0 && imageRuns(pixels._get, width)) ||
+      (pixels as VoxelManager<number>)._getSliceReader?.(k)?.getRuns?.();
+    if (!runs) return;
+    const values = new Int32Array(width * height);
+    runs.updateScalarData(values);
+    return values;
   }
 
   /** @internal Only for consumers that draw pixels. */
@@ -334,14 +370,17 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    */
   public setAtIndex = (index, v) => {
     const changed = this._set(index, v);
-    if (changed !== false) {
-      const pointIJK = this.toIJK(index);
-      this.modifiedSlices.add(pointIJK[2]);
-      VoxelManager.addBounds(this.boundsIJK, pointIJK);
-      this.invalidateCachedScalarExpansion();
-    }
+    if (changed !== false) this._markModified(index);
     return changed;
   };
+
+  /** @internal Also used for the endpoints of a row written in one pass. */
+  public _markModified(index: number) {
+    const pointIJK = this.toIJK(index);
+    this.modifiedSlices.add(pointIJK[2]);
+    VoxelManager.addBounds(this.boundsIJK, pointIJK);
+    this.invalidateCachedScalarExpansion();
+  }
 
   /**
    * Drops a cached scalar-data expansion (see `getScalarData(true)`) after a
@@ -1657,7 +1696,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     voxelManager._getWritableSlice = (k) => {
       if (numberOfComponents !== 1) return;
       const slice = resolveSliceVoxelManager(k);
-      if (!slice || sliceScalings[k]) return;
+      if (!slice || sliceScalings[k] || imageRuns(slice._get, width)) return;
       const pixels = slice.getWritableScalarData?.();
       // A caller writes any value of the volume into the array, so a narrower
       // one needs a write per voxel, which widens it.
@@ -1676,10 +1715,12 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         return undefined;
       }
 
-      const scalarData = resolveSliceVoxelManager(sliceIndex)?.scalarData as
-        | PixelDataTypedArray
-        | undefined;
+      const image = resolveSliceVoxelManager(sliceIndex);
       const scaling = sliceScalings[sliceIndex];
+      // A caller may have attached a scalar copy to an RLE image. Its
+      // reader still uses the runs, including edits made since that copy.
+      if (image && !scaling && imageRuns(image._get, width)) return;
+      const scalarData = image?.scalarData as PixelDataTypedArray | undefined;
 
       if (!scaling || !scalarData) {
         return scalarData;
@@ -1713,6 +1754,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
         read.getArray = () => arraysBehindGet.get(imageVoxelManager._get)?.();
         read.rowLength = width;
+        read.getRuns = () => imageRuns(imageVoxelManager._get, width);
 
         return read;
       }
@@ -2487,6 +2529,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       _id: id || 'createRLEVolumeVoxelManager',
     });
     voxelManager.map = map;
+    runsBehindGet.set(voxelManager._get, map);
     // @ts-ignore
     voxelManager.getPixelData = map.getPixelData.bind(map);
     // @ts-ignore

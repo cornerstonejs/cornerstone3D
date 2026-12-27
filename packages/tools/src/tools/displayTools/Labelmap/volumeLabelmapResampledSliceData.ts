@@ -22,6 +22,7 @@ type ResampledSliceGeometry = {
 };
 
 type PlanarSliceImageData = {
+  sliceAxis?: number;
   imageData: vtkImageData;
   sliceIndex: number;
 };
@@ -151,6 +152,7 @@ function createPlanarSliceImageData(
     ? {
         imageData: alignedSlice.imageData,
         sliceIndex: alignedSlice.state.sliceIndex,
+        sliceAxis: alignedSlice.state.sliceAxis,
       }
     : createResampledSliceImageData(volume, viewport, camera);
 

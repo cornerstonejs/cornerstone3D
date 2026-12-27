@@ -7,6 +7,7 @@ import {
   volumeLoader,
 } from '@cornerstonejs/core';
 import { DraftProjection } from '../src/display/draftProjection';
+import { storedSlice } from '../src/stateManagement/segmentation/labelmapModel/layerSlices';
 import { createSliceImageData } from '../src/tools/displayTools/Labelmap/volumeLabelmapSliceData';
 import { MaskDelta } from '../src/utilities/segmentation/maskDelta';
 
@@ -585,3 +586,232 @@ it('a cut across the images asks for no single voxel of an array', () => {
   }
   expect({ readers, voxels }).toEqual({ readers: 4 * SLICES, voxels: 0 });
 });
+
+it('cuts runs without reading individual voxels, including a draft along the images', () => {
+  const { volume, imageIds, labelOf } = openMask({
+    image: () => ({ voxelRepresentation: Enums.VoxelManagerEnum.RLE }),
+  });
+  const reads = imageIds.map((id) =>
+    jest.spyOn(cache.getImage(id).voxelManager.map, 'get')
+  );
+  const count = () => reads.map((read) => read.mock.calls.length);
+  expectLabels(volume, labelOf);
+  expect(count()).toEqual([0, 0, 0]);
+
+  const marks = new MaskDelta(COLUMNS, ROWS, 188);
+  marks.appendSlice(SIZE, Uint8Array.of(2));
+  const draft = new DraftProjection(
+    { pixels: volume.voxelManager, volume },
+    marks
+  );
+  const marked = (point) => (place(point) === SIZE ? 188 : labelOf(point));
+  draft.open();
+  try {
+    expect(shownBy(volume, lookAt(2, 1))).toEqual(labelsOf(2, 1, marked));
+    expect(count()).toEqual([0, 0, 0]);
+    expectLabels(volume, marked);
+    // A cut across the images can consult a slice with marks individually.
+    expect([count()[0], count()[2]]).toEqual([0, 0]);
+  } finally {
+    draft.close();
+  }
+  expectLabels(volume, labelOf);
+});
+
+it('samples CPU side views of a draft without expanding the compressed volume', () => {
+  const { volume, imageIds, labelOf } = openMask({
+    first: 310,
+    Labels: Uint16Array,
+    image: () => ({ voxelRepresentation: Enums.VoxelManagerEnum.RLE }),
+  });
+  const maps = imageIds.map((id) => cache.getImage(id).voxelManager.map);
+  const expansions = maps.map((map) => jest.spyOn(map, 'updateScalarData'));
+  const reads = maps.map((map) => jest.spyOn(map, 'get'));
+  const delta = new MaskDelta(COLUMNS, ROWS, 951);
+  delta.appendSlice(SIZE, Uint8Array.of(2));
+  const draft = new DraftProjection(
+    { pixels: volume.voxelManager, volume },
+    delta
+  );
+  draft.open();
+  try {
+    const sample = (startIndex, columnStep, rowStep, width, height) => {
+      const pixelData = new Uint16Array(width * height).fill(499);
+      const range = utilities.sampleVolumeGrid({
+        volume: {
+          dimensions: DIMENSIONS,
+          voxelManager: VoxelManager.forRender(volume.voxelManager),
+        },
+        pixelData,
+        startIndex,
+        columnStep,
+        rowStep,
+        width,
+        height,
+      });
+      const expected = Array.from(pixelData, (_, n) => {
+        const point = startIndex.map(
+          (start, axis) =>
+            start +
+            (n % width) * columnStep[axis] +
+            Math.floor(n / width) * rowStep[axis]
+        );
+        return place(point) === SIZE ? 951 : labelOf(point);
+      });
+      expect(Array.from(pixelData)).toEqual(expected);
+      expect(range).toEqual({
+        min: Math.min(...expected),
+        max: Math.max(...expected),
+      });
+    };
+    // The two views have opposite row and column directions.
+    sample([0, 0, 2], [1, 0, 0], [0, 0, -1], COLUMNS, SLICES);
+    sample([0, 4, 0], [0, -1, 0], [0, 0, 1], ROWS, SLICES);
+    expect(expansions.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
+    for (const k of [0, 2]) expect(reads[k]).not.toHaveBeenCalled();
+    // A view along the images can compose just the one requested frame.
+    reads[1].mockClear();
+    sample([0, 0, 1], [1, 0, 0], [0, 1, 0], COLUMNS, ROWS);
+    expect(expansions.map((spy) => spy.mock.calls.length)).toEqual([0, 1, 0]);
+    expect(reads[1]).not.toHaveBeenCalled();
+  } finally {
+    draft.close();
+  }
+});
+
+it('uses the current runs for an axial draft even when a previous expansion is still attached', () => {
+  const { volume, imageIds, labelOf } = openMask({
+    image: () => ({ voxelRepresentation: Enums.VoxelManagerEnum.RLE }),
+  });
+  const pixels = cache.getImage(imageIds[1]).voxelManager;
+  pixels.setScalarData(pixels.getScalarData());
+  pixels.setAtIndex(3, 222);
+  const current = (voxel) => (place(voxel) === SIZE + 3 ? 222 : labelOf(voxel));
+  const changes = new MaskDelta(COLUMNS, ROWS, 191);
+  changes.appendSlice(SIZE, Uint8Array.of(2));
+  const draft = new DraftProjection(
+    { pixels: volume.voxelManager, volume },
+    changes
+  );
+  draft.open();
+  try {
+    expectLabels(volume, (point) =>
+      place(point) === SIZE ? 191 : current(point)
+    );
+  } finally {
+    draft.close();
+  }
+  expectLabels(volume, current);
+});
+
+it('reads a sparse slice for the edit from runs, including labels above 255', () => {
+  const pixels = VoxelManager.createRLEImageVoxelManager({
+    dimensions: [COLUMNS, ROWS],
+    defaultValue: 0,
+    pixelDataConstructor: Uint16Array,
+  });
+  pixels.setAtIndex(0, 510);
+  pixels.setAtIndex(SIZE - 1, 1700);
+  const read = jest.spyOn(pixels.map, 'get');
+  const values = storedSlice({ pixels, offset: 0 }, SIZE);
+  expect(values[0]).toBe(510);
+  expect(values[SIZE - 1]).toBe(1700);
+  expect(values.slice(1, -1).some(Boolean)).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('takes one row per image for a 512 × 512 × 239 coronal cut without expanding frames', () => {
+  const width = 512;
+  const depth = 239;
+  const row = 257;
+  const name = 'sparse-' + ++serial;
+  const work = { rows: 0, voxels: 0, frames: 0 };
+  const imageIds = Array.from({ length: depth }, (_, k) => {
+    const id = name + ':' + k;
+    const { voxelManager: pixels } = addImage(id, k, {
+      dimensions: [width, width],
+      targetBuffer: { type: 'Uint16Array' },
+      skipCreateBuffer: true,
+      voxelRepresentation: Enums.VoxelManagerEnum.RLE,
+    });
+    pixels.setAtIJK(width - 1, row, 0, 300 + k);
+    pixels.setAtIJK(0, row - 1, 0, 99);
+    const runs = pixels.map;
+    // Counters take constant space even if a regression asks for every voxel.
+    for (const [method, unit] of [
+      ['get', 'voxels'],
+      ['getRun', 'rows'],
+      ['forEachRow', 'frames'],
+      ['updateScalarData', 'frames'],
+    ]) {
+      const fn = runs[method].bind(runs);
+      runs[method] = (...args) => {
+        work[unit]++;
+        return fn(...args);
+      };
+    }
+    return id;
+  });
+  const volume = volumeLoader.createAndCacheVolumeFromImagesSync(
+    name,
+    imageIds
+  );
+  const { imageData } = createSliceImageData(
+    volume,
+    {},
+    lookAt(1, row, { upAxis: 2 })
+  );
+  const data = imageData.getPointData().getScalars().getData();
+  expect(data.length).toBe(width * depth);
+  expect(data.filter(Boolean)).toEqual(
+    Uint16Array.from({ length: depth }, (_, k) => 300 + k)
+  );
+  expect(work).toEqual({ rows: depth, voxels: 0, frames: 0 });
+});
+
+it.each([Uint8Array, Uint16Array])(
+  'agrees with dense %p slices through sparse paints, holes, erases and draft removal',
+  (Labels) => {
+    const { volume } = openMask({
+      Labels,
+      image: () => ({ voxelRepresentation: Enums.VoxelManagerEnum.RLE }),
+    });
+    const dense = new Labels(SIZE * SLICES);
+    const paint = Labels === Uint8Array ? 221 : 1700;
+    let seed = 414;
+    const random = () => (seed = (seed * 48271) % 2147483647);
+    const update = (i, label) => {
+      dense[i] = label;
+      volume.voxelManager.setAtIndex(i, label);
+    };
+    for (let i = 0; i < dense.length; i++)
+      update(i, random() % 4 === 0 ? paint : 0);
+    for (let round = 0; round < 8; round++) {
+      for (let n = 0; n < 12; n++)
+        update(random() % dense.length, random() % 2 ? paint : 0);
+      const stored = (voxel) => dense[place(voxel)];
+      const slice = round % SLICES;
+      const delta = new MaskDelta(COLUMNS, ROWS, paint);
+      const codes = Uint8Array.from({ length: SIZE }, () => random() % 3);
+      delta.appendSlice(slice * SIZE, codes);
+      const projected = dense.slice();
+      codes.forEach((code, i) => {
+        if (code) projected[slice * SIZE + i] = code === 1 ? 0 : paint;
+      });
+      const draft = new DraftProjection(
+        { pixels: volume.voxelManager, volume },
+        delta
+      );
+      draft.open();
+      try {
+        expectLabels(volume, (voxel) => projected[place(voxel)], {
+          up: round % 2 ? 1 : -1,
+          from: round % 4 < 2 ? 1 : -1,
+        });
+      } finally {
+        draft.close();
+      }
+      expectLabels(volume, stored);
+    }
+  }
+);

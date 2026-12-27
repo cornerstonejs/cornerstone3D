@@ -4,6 +4,8 @@ import type { SegmentationDataModifiedEventType } from '../../../types/EventType
 import { SegmentationRepresentations } from '../../../enums';
 import { performVolumeLabelmapUpdate } from './performVolumeLabelmapUpdate';
 import { performStackLabelmapUpdate } from './performStackLabelmapUpdate';
+import type { DraftRegion } from '../../../display/draft';
+import { invalidateDraftCut } from '../../../stateManagement/segmentation/helpers/labelmapCutRevision';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import { getViewportsWithSegmentation } from '../../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
@@ -26,7 +28,8 @@ const segmentationsWithStaleVolume = new Set<string>();
 const onLabelmapSegmentationDataModified = function (
   evt: SegmentationDataModifiedEventType
 ): void {
-  refreshLabelmapViewports(evt.detail);
+  for (const viewport of refreshLabelmapViewports(evt.detail))
+    triggerSegmentationRender(viewport);
 };
 
 /**
@@ -34,10 +37,38 @@ const onLabelmapSegmentationDataModified = function (
  * shows the segmentation. They lie over the stored voxels, so this sends no
  * data event. A projection waits until the pointer rests, as after an edit.
  */
-export function repaintLabelmap(segmentationId: string): void {
-  if (!getSegmentation(segmentationId)?.representationData.Labelmap) return;
-  refreshLabelmapViewports({ segmentationId, voxelsUnchanged: true });
-  triggerSegmentationRenderForModified(segmentationId);
+export function repaintLabelmap(
+  segmentationId: string,
+  changedLayers?: ReadonlySet<string>,
+  region?: DraftRegion
+): void {
+  const segmentation = getSegmentation(segmentationId);
+  if (!segmentation?.representationData.Labelmap) return;
+  const cuts = refreshLabelmapViewports({
+    segmentationId,
+    voxelsUnchanged: true,
+  });
+  const { labelmaps } = segmentation.representationData.Labelmap;
+  const layers = changedLayers
+    ? Array.from(changedLayers, (id) => labelmaps?.[id])
+    : Object.values(labelmaps ?? {});
+  // A layer may have moved or been removed since the pointer event.
+  if (!layers.length || layers.some((layer) => !layer)) {
+    triggerSegmentationRenderForModified(segmentationId);
+    return;
+  }
+  const drafts = new Map<Types.IViewport, 'draw' | 'skip'>();
+  for (const viewport of cuts) {
+    let action: ReturnType<typeof invalidateDraftCut> = 'skip';
+    for (const layer of layers) {
+      const next = invalidateDraftCut(viewport, layer, region);
+      if (next !== 'skip') action = next;
+      if (next === 'mount') break;
+    }
+    // Missing actors take the ordinary render path.
+    if (action !== 'mount') drafts.set(viewport, action);
+  }
+  triggerSegmentationRenderForModified(segmentationId, drafts);
 }
 
 function refreshLabelmapViewports({
@@ -45,7 +76,7 @@ function refreshLabelmapViewports({
   modifiedSlicesToUse,
   voxelsUnchanged,
 }: Pick<SegmentationDataModifiedEventType['detail'], 'segmentationId'> &
-  Partial<SegmentationDataModifiedEventType['detail']>): void {
+  Partial<SegmentationDataModifiedEventType['detail']>): Types.IViewport[] {
   const segmentation = getSegmentation(segmentationId);
   const { representationData } = segmentation;
 
@@ -101,9 +132,7 @@ function refreshLabelmapViewports({
     });
   }
 
-  imageMapperViewports.forEach((viewport) => {
-    triggerSegmentationRender(viewport);
-  });
+  return imageMapperViewports;
 }
 
 export default onLabelmapSegmentationDataModified;

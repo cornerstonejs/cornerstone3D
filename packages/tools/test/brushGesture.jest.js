@@ -866,3 +866,38 @@ describe('the first stroke of a number without a segment', () => {
     }
   );
 });
+
+it('batches a sphere stroke by rows and keeps the live draft, bounds and history correct', async () => {
+  await open({ slices: 7 });
+  scene.select(1);
+  const before = scene.state();
+  const drag = scene.press('sphere', [3, 8]);
+  drag.move([5, 8]);
+  const { view } = openStroke(scene.viewport);
+  const markedVoxels = () =>
+    Array.from({ length: view.getScalarDataLength() }, (_, i) => i)
+      .filter((i) => view.getAtIndex(i))
+      .map((i) => view.toIJK(i));
+  const first = markedVoxels();
+  const write = jest.spyOn(view, 'setAtIndex');
+  drag.move([12, 8]);
+  const calls = write.mock.calls.length;
+  write.mockRestore();
+  const marked = markedVoxels();
+  const bounds = [0, 1, 2].map((axis) => {
+    const coords = marked.map((point) => point[axis]);
+    return [Math.min(...coords), Math.max(...coords)];
+  });
+  const slices = new Set(marked.map((point) => point[2]));
+  const { shown, stored } = scene.state();
+  drag.release();
+  expect(slices.size).toBeGreaterThan(1);
+  expect(first.length).toBeLessThan(marked.length);
+  expect(view.getBoundsIJK()).toEqual(bounds);
+  expect(view.modifiedSlices).toEqual(slices);
+  expect(stored).toEqual(before.stored);
+  expect(scene.state().stored).toEqual(shown);
+  replays(before);
+  // A slow path for an individual mark must not be called once per voxel.
+  expect(calls).toBeLessThanOrEqual(view.dimensions[1] * slices.size);
+});

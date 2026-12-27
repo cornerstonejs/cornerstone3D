@@ -121,8 +121,14 @@ const log = utilities.logger.toolsLog.getLogger('display.draft');
 type Held = Pick<SliceStore, 'pixels' | 'offset'> &
   Partial<Pick<SliceStore, 'current'>> & { roles: Uint8Array };
 
-let repaint = (segmentationId: string) =>
-  displayChanged(undefined, { segmentationId });
+/** The bounds of the marks since the previous repaint, on their own grid. */
+export type DraftRegion = { pixels: Pixels; bounds: Types.BoundsIJK };
+
+let repaint: (
+  segmentationId: string,
+  layers?: ReadonlySet<string>,
+  region?: DraftRegion
+) => void = (segmentationId) => displayChanged(undefined, { segmentationId });
 /** The panes draw the marks of a stroke in progress without an event. */
 export function drawStrokesWith(callback: typeof repaint) {
   repaint = callback;
@@ -239,7 +245,7 @@ export function capturePreviewSession(owner: Entry, group?: number) {
  */
 export class LabelmapDraft {
   readonly entry: Entry;
-  readonly view: Pixels;
+  readonly view: utilities.VoxelManager<number>;
   readonly options: Omit<DraftOptions, 'entry'>;
   readonly memo: ReturnType<typeof createDraftMemo>;
   readonly group?: number;
@@ -273,6 +279,9 @@ export class LabelmapDraft {
   reopened = false;
   private gone = false;
   private updateQueued = false;
+  /** Includes any layers changed on opening, before the first microtask. */
+  private readonly changedLayers = new Set<string>();
+  private region?: DraftRegion;
   /** Voxels that the application changed after Accept. */
   private readonly omitted = new Set<number>();
   private readonly projection: DraftProjection;
@@ -380,26 +389,67 @@ export class LabelmapDraft {
       : this.projection.beneath(index);
   }
 
-  /** The label of the segment paints, 0 erases and null puts the voxel back.
-   * A stroke never paints another label. The result tells whether the voxel
-   * belongs to the region of the stroke, also when nothing had to change. */
-  private write(index: number, value: number | null) {
+  private writable() {
     if (
       this.changes instanceof MaskDelta ||
       this.closed ||
       this.sealed ||
       released(this.options.viewport) ||
-      !isCurrent(this.entry) ||
+      !isCurrent(this.entry)
+    )
+      return;
+    return this.changes;
+  }
+
+  /** The label of the segment paints, 0 erases and null puts the voxel back.
+   * A stroke never paints another label. The result tells whether the voxel
+   * belongs to the region of the stroke, also when nothing had to change. */
+  private write(index: number, value: number | null) {
+    const changes = this.writable();
+    if (
+      !changes ||
       !Number.isSafeInteger(index) ||
       index < 0 ||
       index >= this.pixels.getScalarDataLength()
     )
       return false;
-    if (value === this.home.label) return this.paint(index, this.changes);
-    if (value === 0) return this.erase(index, this.changes);
+    if (value === this.home.label) return this.paint(index, changes);
+    if (value === 0) return this.erase(index, changes);
     return (
       (value == null || value === this.replaced(index)) && this.putBack(index)
     );
+  }
+
+  /** A clipped row or column of the brush in one slice. Check the open
+   * stroke once, but apply the same lock and overwrite rules at each voxel.
+   * Opening can change the layer, so the first row uses ordinary writes. */
+  writeRun(first: number, last: number, step: number, value: number) {
+    if (
+      !this.shown ||
+      (value !== 0 && value !== this.home.label) ||
+      step <= 0 ||
+      !Number.isSafeInteger(first) ||
+      !Number.isSafeInteger(last) ||
+      first < 0 ||
+      last >= this.pixels.getScalarDataLength()
+    )
+      return false;
+    const changes = this.writable();
+    if (!changes) return true;
+
+    let from: number;
+    let to: number;
+    for (let i = first; i <= last; i += step) {
+      if (value ? this.paint(i, changes) : this.erase(i, changes)) {
+        from ??= i;
+        to = i;
+      }
+    }
+    if (from !== undefined) {
+      this.view._markModified(from);
+      if (from !== to) this.view._markModified(to);
+    }
+    return true;
   }
 
   private paint(index: number, changes: StrokeMarks) {
@@ -477,7 +527,7 @@ export class LabelmapDraft {
       this.claim(Math.floor(index / frameSizeOf(this.pixels)));
       this.projection.changed(index);
     }
-    this.invalidate();
+    this.invalidate(index);
   }
 
   /** Nothing of the stroke stays at this voxel: it shows, and Accept stores,
@@ -486,7 +536,7 @@ export class LabelmapDraft {
     if (this.changes instanceof MaskDelta || !this.changes.delete(index))
       return false;
     this.projection.dropped(index);
-    this.invalidate();
+    this.invalidate(index);
     return true;
   }
 
@@ -609,17 +659,51 @@ export class LabelmapDraft {
     }
   }
 
-  private invalidate() {
+  private invalidate(index?: number) {
+    // A change of placement or an edit of another draft can affect older
+    // marks too. Only narrow the repaint for known marks on the same grid.
+    if (index === undefined || !this.volume || this.home.imageId) {
+      this.region = undefined;
+    } else if (!this.updateQueued) {
+      const [x, y, z] = this.pixels.toIJK(index);
+      this.region = {
+        pixels: this.pixels,
+        bounds: [
+          [x, x],
+          [y, y],
+          [z, z],
+        ],
+      };
+    } else if (this.region) {
+      utilities.VoxelManager.addBounds(
+        this.region.bounds,
+        this.pixels.toIJK(index)
+      );
+    }
     if (this.updateQueued) return;
     this.updateQueued = true;
     queueMicrotask(() => {
       this.updateQueued = false;
-      this.projection.flush();
-      if (!this.shown) return;
+      const { region } = this;
+      this.region = undefined;
+      this.projection.flush(this.changedLayers);
+      if (!this.shown) {
+        this.changedLayers.clear();
+        return;
+      }
       const { target } = this.entry;
       // The pointer only adds marks, so draw them and tell nobody.
       if (this.sealed) displayChanged(undefined, target);
-      else repaint(target.segmentationId);
+      else {
+        const { labelmapId } = this.home;
+        if (labelmapId) this.changedLayers.add(labelmapId);
+        repaint(
+          target.segmentationId,
+          labelmapId ? this.changedLayers : undefined,
+          region
+        );
+      }
+      this.changedLayers.clear();
     });
   }
 
@@ -795,6 +879,7 @@ export class LabelmapDraft {
       writing.delete(home.pixels);
       writing.set(next.pixels, this);
     }
+    this.region = undefined;
     this.home = next;
     this.placed = undefined;
     this.layout = layout;
@@ -835,7 +920,7 @@ export class LabelmapDraft {
       : undefined;
     for (const slice of this.changes.slices) this.claim(slice);
     this.projection.open();
-    this.projection.flush();
+    this.projection.flush(this.changedLayers);
   }
 
   private undraw() {

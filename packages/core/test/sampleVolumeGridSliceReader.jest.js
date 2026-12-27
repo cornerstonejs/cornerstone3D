@@ -209,6 +209,59 @@ const volumes = [
 ];
 
 describe('sampleVolumeGrid reads each frame through one lookup', () => {
+  it.each([0, 1])(
+    'takes sparse lines along axis %i in either direction, clipped and beside missing and dense frames',
+    (axis) => {
+      const volume = createImageVolume('runs', streamingFrames, 1, Int16Array);
+      const reads = [];
+      for (const k of [0, 2, 5]) {
+        const image = cache.getImage(`slice-reader-runs:${k}`);
+        const pixels = VoxelManager.createRLEImageVoxelManager({
+          dimensions: [width, height],
+          pixelDataConstructor: Int16Array,
+          defaultValue: 0,
+        });
+        // Leave one frame blank. The others have holes and adjacent runs.
+        if (k !== 2) {
+          for (let j = 0; j < height; j += 2) {
+            for (let i = k % 3; i < width; i++) {
+              if (i !== 7)
+                pixels.setAtIndex(j * width + i, i < 5 ? 320 + k : -40 - j);
+            }
+          }
+        }
+        image.voxelManager = pixels;
+        volume.voxelManager.invalidateSlice(k);
+        reads.push(
+          jest.spyOn(pixels.map, 'get'),
+          jest.spyOn(pixels.map, 'updateScalarData')
+        );
+      }
+      const reference = readThroughGetAtIJK(volume);
+      for (const step of [-1, 1]) {
+        for (const padding of [-2, 0, 2]) {
+          const n = axis ? height : width;
+          const first = step > 0 ? -padding : n - 1 + padding;
+          const grid = {
+            startIndex: axis ? [3, first, depth - 1] : [first, 2, depth - 1],
+            columnStep: axis ? [0, step, 0] : [step, 0, 0],
+            rowStep: [0, 0, -1],
+            width: n + padding * 2,
+            height: depth,
+            valueRange: { min: -45.2, max: 323.7 },
+            round: true,
+          };
+          const expected = sample(reference, grid, InterpolationType.NEAREST);
+          for (const spy of reads) spy.mockClear();
+          expect(sample(volume, grid, InterpolationType.NEAREST)).toEqual(
+            expected
+          );
+          for (const spy of reads) expect(spy).not.toHaveBeenCalled();
+        }
+      }
+    }
+  );
+
   describe.each(volumes)('%s', (_, createVolume) => {
     describe.each(Object.entries(grids))('the %s grid', (_, grid) => {
       it.each(interpolations)(

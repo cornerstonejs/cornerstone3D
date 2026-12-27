@@ -1,6 +1,11 @@
 import type { InitializedOperationData } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
-import { forEachBrushFillVoxel } from '../utils/brushVoxelSlab';
+import {
+  debugBrushFill,
+  forEachBrushFillVoxel,
+  writeBrushRuns,
+} from '../utils/brushVoxelSlab';
+import writer, { brushValue } from './setValue';
 
 /**
  * Creates a fill strategy that uses the isWithinThreshold created by the
@@ -37,7 +42,19 @@ export default {
         }
       : (data) => setValue(operationData, data);
 
-    if (brushVoxelSlabFill) {
+    if (
+      brushVoxelSlabFill &&
+      !isWithinThreshold &&
+      setValue === writer[StrategyCallbacks.INTERNAL_setValue] &&
+      !debugBrushFill()
+    ) {
+      writeBrushRuns(
+        brushVoxelSlabFill,
+        segmentationVoxelManager,
+        brushValue(operationData),
+        operationData.draft
+      );
+    } else if (brushVoxelSlabFill) {
       forEachBrushFillVoxel(
         brushVoxelSlabFill,
         segmentationVoxelManager,

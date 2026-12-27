@@ -1,5 +1,6 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import type { SliceReader } from '@cornerstonejs/core/utilities/VoxelManager';
 import { announceSliceEdit } from '@cornerstonejs/core/utilities/sliceEditBridge';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
 import type { VoxelChanges } from '../utilities/segmentation/strokeMarks';
@@ -29,9 +30,7 @@ export type LockTest = {
 
 type Source = { draft: DraftProjection; offset: number };
 type SliceReads = Pixels & {
-  _getSliceReader?: (
-    slice: number
-  ) => ((i: number, j: number) => number) | null;
+  _getSliceReader?: (slice: number) => SliceReader<number> | null;
 };
 const layers = new WeakMap<Pixels, Layer>();
 let nextOrder = 0;
@@ -101,9 +100,9 @@ class Layer {
     const [width, height] = pixels.dimensions;
     const size = width * height;
     view._getSliceView = (slice) => {
+      const first = slice * size;
       const data = pixels._getWritableSlice?.(slice);
       if (data?.length !== size) return;
-      const first = slice * size;
       return this.hasMarks(first, size) ||
         data.constructor !== this.scalarType(render)
         ? this.compose(data, first, render)
@@ -113,9 +112,20 @@ class Layer {
     view._getSliceReader = (slice) => {
       const first = slice * size;
       const stored = (pixels as SliceReads)._getSliceReader?.(slice);
-      return stored === undefined || this.hasMarks(first, size)
-        ? (i, j) => this.valueAt(first + j * width + i, render)
-        : stored;
+      if (stored !== undefined && !this.hasMarks(first, size)) return stored;
+      const read: SliceReader<number> = (i, j) =>
+        this.valueAt(first + j * width + i, render);
+      const runs = stored?.getRuns?.();
+      if (runs) {
+        // A CPU side view asks for a view of every frame. Only an explicit
+        // request for the whole image should ever expand one of them.
+        read.copySlice = () => {
+          const values = new (this.scalarType(render))(size);
+          runs.updateScalarData(values);
+          return this.applyMarks(values, first, render);
+        };
+      }
+      return read;
     };
     return view;
   }
@@ -157,6 +167,14 @@ class Layer {
     const Scalar = this.scalarType(render);
     const values = new Scalar(stored.length);
     values.set(stored);
+    return this.applyMarks(values, first, render);
+  }
+
+  private applyMarks(
+    values: Types.PixelDataTypedArray,
+    first: number,
+    render: boolean
+  ) {
     /** The labels behind the preview colors so far. */
     const labels = new Map<number, number>();
     for (const { draft, offset } of this.sources) {
@@ -589,9 +607,14 @@ export class DraftProjection {
     }
   }
 
-  flush() {
+  flush(changedLayers?: Set<string>) {
     this.recent = undefined;
-    for (const { part } of this.claimed.values()) part.flush();
+    for (const { part, store } of this.claimed.values()) {
+      // A stroke crossing a layer can take voxels from it. A layer made
+      // of unplaced images has no volume edits to narrow that decision.
+      if (!part.volume || part.dirty.size) changedLayers?.add(store.labelmapId);
+      part.flush();
+    }
     if (!this.dirty.size) return;
     // The volume can be evicted before the segmentation releases its draft.
     const imageData = this.volume?.imageData;

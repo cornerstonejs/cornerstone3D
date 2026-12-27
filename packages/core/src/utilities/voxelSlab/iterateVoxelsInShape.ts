@@ -90,16 +90,13 @@ export interface VoxelsInShapeOptions {
 }
 
 /**
- * Iterates the voxels of an area annotation according to Rule M of
- * https://github.com/cornerstonejs/cornerstone3D/issues/2889
- *
- * Every qualifying voxel is visited once, and iteration is independent of zoom,
- * canvas size and every other display property. See
- * `docs/docs/concepts/cornerstone-tools/annotation/voxel-statistics.md`.
+ * @internal Candidate runs clipped to the volume, bounds and slab. Only an
+ * exact shape (such as a brush) can use a whole run directly. Measurements
+ * may still need to test each centre with `isInShape`.
  */
-export function* iterateVoxelsInShape(
-  options: VoxelsInShapeOptions
-): Generator<VoxelInShape, void, undefined> {
+export function* iterateShapeRuns(
+  options: Omit<VoxelsInShapeOptions, 'isInShape'>
+) {
   const {
     volume,
     planePoint,
@@ -107,11 +104,10 @@ export function* iterateVoxelsInShape(
     referencePlaneThickness,
     depthCoverage,
     getShapeRuns,
-    isInShape,
     columnAxis: forcedColumnAxis,
   } = options;
 
-  const { dimensions, direction, spacing, origin } = volume;
+  const { dimensions } = volume;
 
   const slab = buildIndexSpaceSlab(
     volume,
@@ -142,26 +138,10 @@ export function* iterateVoxelsInShape(
     return;
   }
 
-  // World displacement per unit step of each index.
-  const axisStep: Point3[] = [0, 1, 2].map((axis) => {
-    const unit = direction.slice(axis * 3, axis * 3 + 3);
-    return [
-      unit[0] * spacing[axis],
-      unit[1] * spacing[axis],
-      unit[2] * spacing[axis],
-    ] as Point3;
-  });
-
   const outerRange = getSlabAxisBound(slab, outerAxis, bounds);
   if (!outerRange) {
     return;
   }
-
-  const ijk: Point3 = [0, 0, 0];
-  const center: Point3 = [0, 0, 0];
-  const visit: VoxelInShape = { ijk, center, depth: 0 };
-
-  const columnStep = axisStep[columnAxis];
 
   for (let outer = outerRange[0]; outer <= outerRange[1]; outer++) {
     const rowRange = getSlabAxisBound(slab, rowAxis, bounds, {
@@ -171,9 +151,6 @@ export function* iterateVoxelsInShape(
     if (!rowRange) {
       continue;
     }
-
-    const outerStep = axisStep[outerAxis];
-    const rowStep = axisStep[rowAxis];
 
     for (let row = rowRange[0]; row <= rowRange[1]; row++) {
       const depthRun = getDepthRun(slab, outer, row, bounds[columnAxis]);
@@ -185,9 +162,6 @@ export function* iterateVoxelsInShape(
         ? getShapeRuns(outer, row, depthRun, slab)
         : [depthRun];
 
-      ijk[outerAxis] = outer;
-      ijk[rowAxis] = row;
-
       for (const shapeRun of shapeRuns) {
         const runMin = Math.max(shapeRun[0], depthRun[0]);
         const runMax = Math.min(shapeRun[1], depthRun[1]);
@@ -195,30 +169,70 @@ export function* iterateVoxelsInShape(
           continue;
         }
 
-        // Start-plus-delta: a run is a straight line in world space, so the
-        // centre advances by one vector add per step rather than a matrix
-        // multiply per voxel.
-        for (let axis = 0; axis < 3; axis++) {
-          center[axis] =
-            origin[axis] +
-            outer * outerStep[axis] +
-            row * rowStep[axis] +
-            runMin * columnStep[axis];
-        }
-
-        for (let column = runMin; column <= runMax; column++) {
-          ijk[columnAxis] = column;
-
-          if (!isInShape || isInShape(center, ijk)) {
-            visit.depth = signedDistanceToPlane(center, planePoint, normal);
-            yield visit;
-          }
-
-          center[0] += columnStep[0];
-          center[1] += columnStep[1];
-          center[2] += columnStep[2];
-        }
+        yield { slab, outer, row, runMin, runMax };
       }
+    }
+  }
+}
+
+/**
+ * Iterates the voxels of an area annotation according to Rule M of
+ * https://github.com/cornerstonejs/cornerstone3D/issues/2889
+ *
+ * Every qualifying voxel is visited once, and iteration is independent of zoom,
+ * canvas size and every other display property. See
+ * `docs/docs/concepts/cornerstone-tools/annotation/voxel-statistics.md`.
+ */
+export function* iterateVoxelsInShape(
+  options: VoxelsInShapeOptions
+): Generator<VoxelInShape, void, undefined> {
+  const { volume, planePoint, viewPlaneNormal: normal, isInShape } = options;
+  const { direction, spacing, origin } = volume;
+  // World displacement per unit step of each index.
+  const axisStep: Point3[] = [0, 1, 2].map((axis) => {
+    const unit = direction.slice(axis * 3, axis * 3 + 3);
+    return [
+      unit[0] * spacing[axis],
+      unit[1] * spacing[axis],
+      unit[2] * spacing[axis],
+    ] as Point3;
+  });
+
+  const ijk: Point3 = [0, 0, 0];
+  const center: Point3 = [0, 0, 0];
+  const visit: VoxelInShape = { ijk, center, depth: 0 };
+
+  for (const { slab, outer, row, runMin, runMax } of iterateShapeRuns(
+    options
+  )) {
+    const { outerAxis, rowAxis, columnAxis } = slab;
+    const outerStep = axisStep[outerAxis];
+    const rowStep = axisStep[rowAxis];
+    const columnStep = axisStep[columnAxis];
+    ijk[outerAxis] = outer;
+    ijk[rowAxis] = row;
+    // Start-plus-delta: a run is a straight line in world space, so the
+    // centre advances by one vector add per step rather than a matrix
+    // multiply per voxel.
+    for (let axis = 0; axis < 3; axis++) {
+      center[axis] =
+        origin[axis] +
+        outer * outerStep[axis] +
+        row * rowStep[axis] +
+        runMin * columnStep[axis];
+    }
+
+    for (let column = runMin; column <= runMax; column++) {
+      ijk[columnAxis] = column;
+
+      if (!isInShape || isInShape(center, ijk)) {
+        visit.depth = signedDistanceToPlane(center, planePoint, normal);
+        yield visit;
+      }
+
+      center[0] += columnStep[0];
+      center[1] += columnStep[1];
+      center[2] += columnStep[2];
     }
   }
 }

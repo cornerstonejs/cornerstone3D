@@ -1466,6 +1466,62 @@ function blendSlice(
   const below = context.getImageData(0, 0, canvas.width, canvas.height);
   const blended = below.data;
   const crop = getPlanarCrop(canvas);
+  const blend = (index: number, out: number) => {
+    const from = 4 * index;
+    if (!colours[from + 3]) return;
+    const alpha = alphas?.[index] ?? 1;
+    if (alpha === 1) {
+      blended[out] = colours[from];
+      blended[out + 1] = colours[from + 1];
+      blended[out + 2] = colours[from + 2];
+      return;
+    }
+    for (let channel = 0; channel < 3; channel++) {
+      blended[out + channel] = Math.round(
+        colours[from + channel] * alpha + blended[out + channel] * (1 - alpha)
+      );
+    }
+  };
+
+  // A brush move redraws the source beneath the mask. The settled image
+  // already has one sample per canvas pixel, including translucent edges.
+  if (
+    !crop &&
+    width === canvas.width &&
+    height === canvas.height &&
+    isIdentityTransform(transform)
+  ) {
+    for (let index = 0; index < width * height; index++)
+      blend(index, 4 * index);
+    context.putImageData(below, 0, 0);
+    return;
+  }
+
+  // In an axis-aligned image find each nearest column and row just once.
+  // Keep the order of the inverse transform below, including at texel ties.
+  if (b === 0 && c === 0 && !crop) {
+    const { width: columns, height: rows } = canvas;
+    const sourceX = new Int32Array(columns);
+    for (let x = 0; x < columns; x++) {
+      const i = Math.floor(
+        (d * (x + 0.5 - e)) / determinant + NEAREST_VOXEL_TIE_EPSILON
+      );
+      sourceX[x] = i >= 0 && i < width ? i : -1;
+    }
+    for (let y = 0; y < rows; y++) {
+      const j = Math.floor(
+        (a * (y + 0.5 - f)) / determinant + NEAREST_VOXEL_TIE_EPSILON
+      );
+      if (j < 0 || j >= height) continue;
+      const start = j * width;
+      for (let x = 0, out = 4 * y * columns; x < columns; x++, out += 4) {
+        const i = sourceX[x];
+        if (i >= 0) blend(start + i, out);
+      }
+    }
+    context.putImageData(below, 0, 0);
+    return;
+  }
 
   for (let y = 0; y < canvas.height; y++) {
     for (let x = 0; x < canvas.width; x++) {
@@ -1491,21 +1547,7 @@ function blendSlice(
         continue;
       }
 
-      const index = row * width + column;
-
-      if (!colours[index * 4 + 3]) {
-        continue;
-      }
-
-      const alpha = alphas?.[index] ?? 1;
-      const out = (y * canvas.width + x) * 4;
-
-      for (let channel = 0; channel < 3; channel++) {
-        blended[out + channel] = Math.round(
-          colours[index * 4 + channel] * alpha +
-            blended[out + channel] * (1 - alpha)
-        );
-      }
+      blend(row * width + column, (y * canvas.width + x) * 4);
     }
   }
 

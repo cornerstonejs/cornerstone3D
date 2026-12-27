@@ -2,6 +2,7 @@ import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { type Types, utilities } from '@cornerstonejs/core';
+import type { SliceReader } from '@cornerstonejs/core/utilities/VoxelManager';
 import { vec3 } from 'gl-matrix';
 import { DIRECTION_ALIGNMENT_TOLERANCE } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { getSliceAlongPlane } from '../../../stateManagement/segmentation/labelmapModel/seriesGrid';
@@ -213,15 +214,7 @@ function getSliceState(
 /** The members of a voxel manager that find what holds a slice only once. */
 type SliceAccess = Types.IVoxelManager<number> & {
   _getSliceView?: (k: number) => Types.PixelDataTypedArray | undefined;
-  _getSliceReader?: (k: number) => SliceReader | null;
-};
-
-/** Reads a voxel of a slice. When the reads do nothing else than take it from an
- * array, `getArray` gives the voxels of the whole slice in rows of `rowLength`. */
-type SliceReader = {
-  (i: number, j: number): number;
-  getArray?: () => Types.PixelDataTypedArray | undefined;
-  rowLength?: number;
+  _getSliceReader?: (k: number) => SliceReader<number> | null;
 };
 
 /**
@@ -240,7 +233,6 @@ function copySlice(
   const [columns, rows] = dimensions;
   const width = dimensions[xAxis];
   const SliceDataConstructor = voxelManager.getConstructor();
-  const pixelData = new SliceDataConstructor(width * dimensions[yAxis]);
   const first: Types.Point3 = [0, 0, 0];
   const end: Types.Point3 = [...dimensions];
   const step: Types.Point3 = [0, 0, 0];
@@ -253,20 +245,56 @@ function copySlice(
   // Only a slice along the images reads all of one, so only it takes a view.
   const view =
     sliceAxis === 2 ? voxelManager._getSliceView?.(sliceIndex) : undefined;
-  const image = view?.length === columns * rows ? view : undefined;
+  const axialReader =
+    sliceAxis === 2 && !view
+      ? voxelManager._getSliceReader?.(sliceIndex)
+      : undefined;
+  const frame = view ?? axialReader?.copySlice?.();
+  const image = frame?.length === columns * rows ? frame : undefined;
 
+  // A composed slice is already a fresh array. A view belongs to the image.
+  if (image && !view && xAxis === 0) return image;
+  const pixelData = new SliceDataConstructor(width * dimensions[yAxis]);
   if (image && xAxis === 0) {
     pixelData.set(image);
     return pixelData;
   }
 
   for (let k = first[2]; k < end[2]; k++) {
-    let read = voxelManager._getSliceReader?.(k);
-
+    let read =
+      sliceAxis === 2 && !view
+        ? axialReader
+        : voxelManager._getSliceReader?.(k);
     if (image) {
       read = (i, j) => image[j * columns + i];
     } else if (read === null) {
       // The slice has no image.
+      continue;
+    }
+
+    const runs = read?.getRuns?.();
+    if (runs) {
+      // The destination starts at zero. A coronal cut needs just one
+      // row per image, a sagittal cut just one value per nonempty row.
+      const copyRow = (rowStart: number, row: Types.RLERun<number>[]) => {
+        const j = rowStart / read.rowLength;
+        if (j >= rows) return;
+        const offset = j * step[1] + k * step[2];
+        for (const run of row) {
+          if (run.start >= end[0]) break;
+          const start = Math.max(first[0], run.start);
+          const last = Math.min(end[0], run.end);
+          for (let i = start; i < last; i++) {
+            pixelData[offset + i * step[0]] = run.value;
+          }
+        }
+      };
+      if (sliceAxis === 1) {
+        const row = runs.getRun(sliceIndex, 0);
+        if (row) copyRow(sliceIndex * read.rowLength, row);
+      } else {
+        runs.forEachRow(copyRow);
+      }
       continue;
     }
 

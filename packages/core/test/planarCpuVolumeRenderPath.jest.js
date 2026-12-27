@@ -1033,6 +1033,166 @@ describe('PlanarCpuSliceCanvas', () => {
     expect(pixel(2)).toEqual([128, 128, 128, 255]);
   });
 
+  function nearestLookups(draw) {
+    const floor = jest.spyOn(Math, 'floor');
+    try {
+      draw();
+      return floor.mock.calls.length;
+    } finally {
+      floor.mockRestore();
+    }
+  }
+
+  it('redraws a translucent CT at screen resolution with no coordinate lookup and one alpha rounding', () => {
+    const width = 24;
+    const height = 16;
+    const camera = axialCamera(1);
+    const geometry = getScreenSliceGeometry({
+      camera,
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+    const values = new Float32Array(width * height).fill(255);
+    values[0] = 1;
+    values[1] = 0;
+    const canvas = new PlanarCpuSliceCanvas(createTestVolume());
+    canvas.setSlice(slice(values, { ...geometry, zDirection: [0, 0, 1] }));
+    const target = createCanvas(width, height);
+    const context = target.getContext('2d');
+    const below = context.createImageData(width, height);
+    const get = jest.spyOn(context, 'getImageData').mockReturnValue(below);
+    const draw = () =>
+      canvas.draw({
+        target: {
+          canvas: target,
+          context,
+          composition: { clearedRenderPassId: -1, renderPassId: 1 },
+        },
+        camera,
+        appearance: {
+          voiRange: { lower: 0, upper: 255 },
+          colormap: {
+            name: 'hsv',
+            opacityMapping: [
+              { value: 0, opacity: 0 },
+              { value: 255, opacity: 0.6 },
+            ],
+          },
+        },
+        invalidated: false,
+      });
+    try {
+      draw();
+      below.data.fill(128);
+      const lookups = nearestLookups(draw);
+      // A value of 1 has opacity 0.6/255. Rounding its opacity to 1/255
+      // before the blend would change a channel.
+      expect(Array.from(below.data.slice(0, 8))).toEqual(Array(8).fill(128));
+      expect(Array.from(below.data.slice(8, 12))).toEqual([204, 51, 51, 128]);
+      expect(lookups).toBe(0);
+    } finally {
+      get.mockRestore();
+      canvas.release();
+    }
+  });
+
+  it.each([
+    ['exact 2:1 ties', -1, 0, 0, false],
+    ['a flipped image panned past the canvas', 1, 4.25, -3.5, false],
+    ['a transparent background', -1, -2, 1.25, true],
+  ])(
+    'redraws an unchanged CT under a brush by row and column with %s',
+    (_, flip, dx, dy, transparent) => {
+      const width = 48,
+        height = 32;
+      const screen = createCanvas(width / 2, height / 2);
+      const context = screen.getContext('2d');
+      const below = context.createImageData(screen.width, screen.height);
+      const background = Uint8ClampedArray.from(below.data, (_, i) => i % 199);
+      const camera = {
+        ...axialCamera(0, height / 2),
+        focalPoint: [(width - 1) / 2 + dx, (height - 1) / 2 + dy, 0],
+        viewPlaneNormal: [0, 0, flip],
+      };
+      const image = slice(
+        Uint8Array.from({ length: width * height }, (_, i) =>
+          transparent ? (i % 5 ? 255 : 0) : i % 251
+        ),
+        { width, height }
+      );
+      const canvas = new PlanarCpuSliceCanvas(createTestVolume());
+      canvas.setSlice(image);
+      const args = {
+        target: {
+          canvas: screen,
+          context,
+          composition: { clearedRenderPassId: -1, renderPassId: 1 },
+        },
+        camera,
+        invalidated: false,
+        appearance: {
+          interpolationType: InterpolationType.NEAREST,
+          voiRange: { lower: 0, upper: 255 },
+          ...(transparent
+            ? {
+                colormap: {
+                  name: 'hsv',
+                  opacityMapping: [
+                    { value: 0, opacity: 0 },
+                    { value: 255, opacity: 1 },
+                  ],
+                },
+              }
+            : {}),
+        },
+      };
+      const get = jest.spyOn(context, 'getImageData').mockReturnValue(below);
+      const put = jest.spyOn(context.constructor.prototype, 'putImageData');
+      try {
+        canvas.draw(args);
+        const source = put.mock.calls.find(([pixels]) => pixels !== below)[0]
+          .data;
+        expect(source[3]).toBe(transparent ? 0 : 255);
+        expect(source[7]).toBe(255);
+        const [a, b, c, d, e, f] = getSliceCanvasTransform(
+          image,
+          camera,
+          screen
+        );
+        expect([b, c]).toEqual([0, 0]);
+        const expected = background.slice();
+        for (let y = 0; y < screen.height; y++) {
+          for (let x = 0; x < screen.width; x++) {
+            const i = Math.floor((x + 0.5 - e) / a + 1e-6);
+            const j = Math.floor((y + 0.5 - f) / d + 1e-6);
+            const offset = 4 * (j * width + i);
+            if (
+              i >= 0 &&
+              j >= 0 &&
+              i < width &&
+              j < height &&
+              source[offset + 3]
+            )
+              expected.set(
+                source.subarray(offset, offset + 3),
+                4 * (y * screen.width + x)
+              );
+          }
+        }
+        // The LUT and slice are already ready when the next mark is drawn.
+        below.data.set(background);
+        const lookups = nearestLookups(() => canvas.draw(args));
+        expect(below.data).toEqual(expected);
+        // Nearest sampling on either axis is independent of the other one.
+        expect(lookups).toBeLessThanOrEqual(screen.width + screen.height);
+      } finally {
+        put.mockRestore();
+        get.mockRestore();
+        canvas.release();
+      }
+    }
+  );
+
   it('makes the image again only for another slice', () => {
     const canvas = new PlanarCpuSliceCanvas(createTestVolume());
     const first = slice(new Int16Array([1, 2]));

@@ -1,6 +1,9 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
+import type { InitializedOperationData } from '../BrushStrategy';
+import regionFill from '../compositions/regionFill';
+import setValue from '../compositions/setValue';
 
 import {
   createBrushFillPredicate,
@@ -13,7 +16,7 @@ import {
 const { VoxelManager } = csUtils;
 const { isVoxelCenterInSlab, getVoxelThicknessAlongNormal } = csUtils.voxelSlab;
 
-const IDENTITY_DIRECTION = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const IDENTITY_DIRECTION: Types.Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /**
  * Just enough of a labelmap's vtkImageData for the fill builders, which read
@@ -106,7 +109,7 @@ function collect(
   const voxelManager = VoxelManager.createScalarVolumeVoxelManager({
     dimensions,
     scalarData: new Uint8Array(dimensions[0] * dimensions[1] * dimensions[2]),
-  });
+  }) as Types.IVoxelManager<number>;
 
   const visited: Visited[] = [];
 
@@ -822,6 +825,86 @@ describe('brushVoxelSlab', () => {
       expect(
         selectByPredicate(fill, imageData, { useWorld: false }).sort()
       ).toEqual(painted);
+    });
+  });
+});
+
+describe('the built-in brush writer', () => {
+  const dimensions: Types.Point3 = [96, 80, 29];
+  const centerIJK: Types.Point3 = [45, 39, 14];
+  const centerWorld: Types.Point3 = [45, 39, 35];
+  function sphere(normal: Types.Point3) {
+    const image = makeImageData(dimensions, { spacing: [1, 1, 2.5] });
+    const fill = createSphereBrushFill({
+      segmentationImageData: image,
+      viewUp: [0, 1, 0],
+      viewPlaneNormal: normal,
+      centerWorld,
+      xRadius: 25,
+      yRadius: 25,
+      strokeCentersWorld: [[9, 31, 32.5], centerWorld],
+    });
+    const pixels = VoxelManager.createScalarVolumeVoxelManager({
+      dimensions,
+      scalarData: new Uint16Array(
+        dimensions[0] * dimensions[1] * dimensions[2]
+      ),
+    }) as Types.IVoxelManager<number>;
+    const data = {
+      brushVoxelSlabFill: fill,
+      centerIJK,
+      segmentationVoxelManager: pixels,
+      segmentIndex: 7,
+      labelValue: 600,
+      brushStrategy: { setValue: setValue.setValue },
+    } as unknown as InitializedOperationData;
+    return { data, pixels, fill };
+  }
+
+  it.each([
+    ['axial', [0, 0, 1]],
+    ['sagittal', [1, 0, 0]],
+    ['oblique', [0.6, 0, 0.8]],
+  ] as [string, Types.Point3][])(
+    'fills a clipped 50 mm sphere in the %s view without fetching unused values',
+    (_, normal) => {
+      const { data, pixels, fill } = sphere(normal);
+      const expected = new Uint16Array(pixels.getScalarDataLength());
+      const slices = new Set<number>();
+      forEachBrushFillVoxel(fill, pixels, ({ index, pointIJK }) => {
+        expected[index] = 600;
+        slices.add(pointIJK[2]);
+      });
+      expect(slices.size).toBeGreaterThanOrEqual(20);
+      let reads = 0;
+      const read = pixels.getAtIndex;
+      pixels.getAtIndex = (index) => {
+        reads++;
+        return read(index);
+      };
+      regionFill.fill(data);
+      const actual = pixels.getScalarData();
+      expect(actual.every((v, i) => v === expected[i])).toBe(true);
+      expect(new Set(pixels.modifiedSlices)).toEqual(slices);
+      expect(pixels.getPoints()).toEqual([centerIJK]);
+      expect(reads).toBe(0);
+    }
+  );
+
+  it('keeps callback inputs and threshold filtering for a custom writer', () => {
+    const { data, pixels } = sphere([0, 0, 1]);
+    const i = pixels.toIndex(centerIJK);
+    pixels.setAtIndex(i, 650);
+    const write = jest.fn();
+    data.brushStrategy.setValue = write;
+    data.brushStrategy.createIsInThreshold = () => (index) => index === i;
+    regionFill.fill(data);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith(data, {
+      index: i,
+      value: 650,
+      pointIJK: centerIJK,
+      pointLPS: centerWorld,
     });
   });
 });

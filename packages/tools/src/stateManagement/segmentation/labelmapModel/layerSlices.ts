@@ -1,4 +1,4 @@
-import { cache, type Types } from '@cornerstonejs/core';
+import { cache, utilities, type Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import {
   getDynamicLabelmapGroups,
@@ -153,6 +153,8 @@ export function storedSlice(
   { pixels, offset }: Pick<SliceStore, 'pixels' | 'offset'>,
   size: number
 ): SliceValues {
+  const runs = utilities.VoxelManager.expandRLESlice(pixels, offset / size);
+  if (runs?.length === size) return runs;
   const all = pixels.getWritableScalarData?.();
   if (all && all.length >= offset + size)
     return all.subarray(offset, offset + size) as SliceValues;
