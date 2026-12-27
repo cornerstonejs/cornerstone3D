@@ -284,6 +284,17 @@ function _getDefaultPixelDataArray(min, max, imageFrame) {
 }
 
 function _calculateScaledMinMax(minValue, maxValue, scalingParameters) {
+  // A negative scale factor (e.g. a negative Rescale Slope) maps the stored
+  // minimum to the scaled maximum, so order the scaled bounds again.
+  const scaled = _scaleMinMax(minValue, maxValue, scalingParameters);
+
+  return {
+    min: Math.min(scaled.min, scaled.max),
+    max: Math.max(scaled.min, scaled.max),
+  };
+}
+
+function _scaleMinMax(minValue, maxValue, scalingParameters) {
   const { rescaleSlope, rescaleIntercept, doseGridScaling, suvbw } =
     scalingParameters;
 
