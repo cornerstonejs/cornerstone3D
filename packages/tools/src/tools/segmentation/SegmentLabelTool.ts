@@ -1,4 +1,4 @@
-import { getEnabledElement } from '@cornerstonejs/core';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { config as segmentationConfig } from '../../stateManagement/segmentation';
@@ -204,7 +204,10 @@ class SegmentLabelTool extends BaseTool {
       svgDrawingHelper,
       'segmentSelectLabelAnnotation',
       'segmentSelectLabelTextBox',
-      [hoveredSegmentLabel ?? '(unnamed segment)'],
+      [
+        hoveredSegmentLabel ??
+          csUtils.translate('segmentation.unnamedSegment', '(unnamed segment)'),
+      ],
       textBoxPosition,
       {
         color: `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${color[3]})`,

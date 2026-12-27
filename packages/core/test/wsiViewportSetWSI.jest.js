@@ -1,4 +1,5 @@
 import WSIViewport from '../src/RenderingEngine/WSIViewport';
+import { getConfiguration, setConfiguration } from '../src/init';
 import * as WSIUtilities from '../src/utilities/WSIUtilities';
 
 jest.mock('../src/utilities/WSIUtilities', () => ({
@@ -41,6 +42,34 @@ describe('WSIViewport.setWSI', () => {
 
     expect(mapElement.parentElement).toBe(microscopyElement);
     expect(microscopyElement.textContent).toBe('');
+  });
+});
+
+describe('WSIViewport loading text', () => {
+  const original = getConfiguration();
+
+  afterEach(() => {
+    setConfiguration(original);
+  });
+
+  it('goes through the translate hook', () => {
+    setConfiguration({
+      ...original,
+      translate: (key) => (key === 'wsi.loading' ? 'Wird geladen' : undefined),
+    });
+    // Never resolves, so the loading text stays.
+    WSIUtilities.getDicomMicroscopyViewer.mockReturnValue(
+      new Promise(() => {})
+    );
+    const microscopyElement = document.createElement('div');
+    const viewport = Object.assign(Object.create(WSIViewport.prototype), {
+      microscopyElement,
+      clearDisplaySets: () => {},
+    });
+
+    viewport.setWSI(['wsi:1'], {});
+
+    expect(microscopyElement.innerText).toBe('Wird geladen');
   });
 });
 

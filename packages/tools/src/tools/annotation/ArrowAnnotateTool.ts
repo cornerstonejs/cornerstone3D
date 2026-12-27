@@ -45,6 +45,7 @@ import type { ArrowAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import { setAnnotationLabel } from '../../utilities';
+import { promptForAnnotationText } from '../../utilities/builtInText';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -838,11 +839,11 @@ class ArrowAnnotateTool extends AnnotationTool {
 }
 
 function getTextCallback(doneChangingTextCallback) {
-  return doneChangingTextCallback(prompt('Enter your annotation:'));
+  return doneChangingTextCallback(promptForAnnotationText());
 }
 
 function changeTextCallback(data, eventData, doneChangingTextCallback) {
-  return doneChangingTextCallback(prompt('Enter your annotation:'));
+  return doneChangingTextCallback(promptForAnnotationText());
 }
 
 export default ArrowAnnotateTool;

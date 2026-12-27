@@ -323,6 +323,81 @@ describe('fidelityIndicator attach gates', () => {
     });
   });
 
+  describe('translation (FIDELITY-UI-11)', () => {
+    const lossyLine = {
+      label: 'Image',
+      imageQualityStatus: ImageQualityStatus.LOSSY,
+      reductionFactors: [1, 1, 1],
+      fullResolution: false,
+      sampleDistanceLod: 1,
+    };
+    let texts;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      texts = {};
+      setConfiguration({
+        ...original,
+        dangerouslyDisableFidelityIndicator: false,
+        translate: (key) => texts[key],
+      });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    function attach(lines) {
+      const viewport = viewportStub({ type: ViewportType.STACK, lines });
+      viewport.getFidelityLines = jest.fn(() => lines);
+      attachFidelityIndicator(viewport);
+      jest.advanceTimersByTime(20);
+      return viewport;
+    }
+
+    it('follows a change of the language on the next render', () => {
+      const viewport = attach([lossyLine]);
+      const label = viewport.element.querySelector('.fi-label');
+      expect(label.textContent).toBe('Low Fidelity');
+
+      texts['fidelity.label.low'] = 'Geringe Bildtreue';
+      viewport.getFidelityLines.mockClear();
+      viewport.element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
+
+      expect(label.textContent).toBe('Geringe Bildtreue');
+      // A render must not read the lines for the label (FIDELITY-UI-8).
+      expect(viewport.getFidelityLines).not.toHaveBeenCalled();
+
+      detachFidelityIndicator(viewport);
+      texts['fidelity.label.low'] = 'after detach';
+      viewport.element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
+      expect(label.textContent).toBe('Geringe Bildtreue');
+    });
+
+    it('never hides the label because of an empty translation', () => {
+      texts['fidelity.label.low'] = '';
+      const viewport = attach([lossyLine]);
+
+      expect(viewport.element.querySelector('.fi-label').textContent).toBe(
+        'Low Fidelity'
+      );
+      expect(viewport.element.querySelector('.fi-root').dataset.state).toBe(
+        'lossy'
+      );
+
+      detachFidelityIndicator(viewport);
+    });
+
+    it('shows no label on a render of a lossless view', () => {
+      const viewport = attach([]);
+      viewport.element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
+
+      expect(viewport.element.querySelector('.fi-label').textContent).toBe('');
+
+      detachFidelityIndicator(viewport);
+    });
+  });
+
   describe('recovery', () => {
     const voxelGrid = {
       dimensions: [8, 8, 8],

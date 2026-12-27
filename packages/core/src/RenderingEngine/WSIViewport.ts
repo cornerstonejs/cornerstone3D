@@ -15,6 +15,7 @@ import { Transform } from './helpers/cpuFallback/rendering/transform';
 import Viewport from './Viewport';
 import { getOrCreateCanvas } from './helpers';
 import { EPSILON } from '../constants';
+import translate from '../utilities/translate';
 import triggerEvent from '../utilities/triggerEvent';
 import type { DataSetOptions } from '../types/IViewport';
 import eventTarget from '../eventTarget';
@@ -148,7 +149,7 @@ class WSIViewport extends Viewport {
     this.microscopyElement = document.createElement('div');
     this.microscopyElement.setAttribute('class', 'DicomMicroscopyViewer');
     this.microscopyElement.id = uuidv4();
-    this.microscopyElement.innerText = 'Initial';
+    this.microscopyElement.innerText = translate('wsi.initial', 'Initial');
     this.microscopyElement.style.background = 'grey';
     this.microscopyElement.style.width = '100%';
     this.microscopyElement.style.height = '100%';
@@ -588,7 +589,7 @@ class WSIViewport extends Viewport {
     // setDisplaySets override re-records after calling this.
     this.clearDisplaySets();
     this.microscopyElement.style.background = 'black';
-    this.microscopyElement.innerText = 'Loading';
+    this.microscopyElement.innerText = translate('wsi.loading', 'Loading');
     this.imageIds = imageIds;
     const DicomMicroscopyViewer = await getDicomMicroscopyViewer();
     WSIUtilFunctions ||= DicomMicroscopyViewer.utils;

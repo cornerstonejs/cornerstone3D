@@ -1,7 +1,6 @@
 import { vec2, vec3 } from 'gl-matrix';
 import {
   getEnabledElement,
-  utilities as csUtils,
   getEnabledElementByViewportId,
   utilities,
 } from '@cornerstonejs/core';
@@ -45,6 +44,7 @@ import type {
 import type { BidirectionalAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 
 import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getMeasurementLine } from '../../utilities/builtInText';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -1365,8 +1365,8 @@ function defaultGetTextLines(data, targetId): string[] {
   // spaceBetweenSlices & pixelSpacing &
   // magnitude in each direction? Otherwise, this is "px"?
   textLines.push(
-    `L: ${csUtils.roundNumber(length)} ${unit || unit}`,
-    `W: ${csUtils.roundNumber(width)} ${unit}`
+    getMeasurementLine('length', length, unit),
+    getMeasurementLine('width', width, unit)
   );
 
   return textLines;

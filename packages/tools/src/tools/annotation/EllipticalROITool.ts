@@ -58,6 +58,10 @@ import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
 import { viewportSupportsImageSlices } from '../../utilities/viewportCapabilities';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import { BasicStatsCalculator } from '../../utilities/math/basic';
+import {
+  getMeasurementLine,
+  getObliqueNotSupportedLine,
+} from '../../utilities/builtInText';
 import { vec2, vec3 } from 'gl-matrix';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -1217,24 +1221,24 @@ function defaultGetTextLines(data, targetId): string[] {
 
   if (csUtils.isNumber(area)) {
     const areaLine = isEmptyArea
-      ? `Area: Oblique not supported`
-      : `Area: ${csUtils.roundNumber(area)} ${areaUnit}`;
+      ? getObliqueNotSupportedLine('area')
+      : getMeasurementLine('area', area, areaUnit);
     textLines.push(areaLine);
   }
 
   if (csUtils.isNumber(mean)) {
-    textLines.push(`Mean: ${csUtils.roundNumber(mean)} ${modalityUnit}`);
+    textLines.push(getMeasurementLine('mean', mean, modalityUnit));
   }
 
   if (csUtils.isNumber(max)) {
-    textLines.push(`Max: ${csUtils.roundNumber(max)} ${modalityUnit}`);
+    textLines.push(getMeasurementLine('max', max, modalityUnit));
   }
   if (csUtils.isNumber(min)) {
-    textLines.push(`Min: ${csUtils.roundNumber(min)} ${modalityUnit}`);
+    textLines.push(getMeasurementLine('min', min, modalityUnit));
   }
 
   if (csUtils.isNumber(stdDev)) {
-    textLines.push(`Std Dev: ${csUtils.roundNumber(stdDev)} ${modalityUnit}`);
+    textLines.push(getMeasurementLine('stdDev', stdDev, modalityUnit));
   }
 
   return textLines;

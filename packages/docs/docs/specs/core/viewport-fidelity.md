@@ -304,7 +304,8 @@ states map to the states of this specification: transiently lossy is
   samples no ray, so a slice line has ratios of 1 on the legacy and the
   generic paths.
 - **FIDELITY-RECORD-8** A display issue (FIDELITY-STATE-13) is a
-  `FidelityIssue`, with a `code` and a clinician-facing `message`. A fidelity
+  `FidelityIssue`, with a `code` and a clinician-facing `message` in English.
+  `values` holds the variable parts of the message, for a translation. A fidelity
   line holds the issues of its data in `issues`, and any issue makes the line
   `lossy` (`dataKindOf()` gives `reduced`). The sources of the issues:
   - A stack image: `fidelityIssuesOfImage()` gives the issues that the loader
@@ -433,7 +434,8 @@ states map to the states of this specification: transiently lossy is
   The indicator then stays `hidden` until the viewport draws such data.
 - **FIDELITY-UI-9** The indicator of FIDELITY-UI-2 is a DOM element in the
   top-right corner of the viewport element. `fidelityLabelOf()` takes the
-  label from the shown state alone. The label uses a bright red foreground on
+  label from the shown state alone, and `fidelityLabelToShow()` translates it
+  (FIDELITY-UI-11). The label uses a bright red foreground on
   a black background. The indicator is text only, with no icon. `.fi-root`
   has `data-state` (`loading`, `lod` or `lossy`) only while the label shows,
   and `data-hover` while the hover details show. When the label goes, the
@@ -460,14 +462,21 @@ states map to the states of this specification: transiently lossy is
 - **FIDELITY-UI-8** The indicator does not fire `VIEWPORT_FIDELITY_CHANGED`.
   It reads the fidelity lines when it attaches, on the event, and when the
   volume data changes without a render. Only the debug badge also reads the
-  lines after each render. The label writes to the DOM only when its text or
-  its state changes. A hover reads the lines when the details open.
+  lines after each render. For any other render the indicator only translates
+  the label again, and reads no lines. The label writes to the DOM only when its
+  text or its state changes. A hover reads the lines when the details open.
 - **FIDELITY-UI-10** The built-in indicator is a backup. It prevents a case
   where an application turns on multi-resolution and gives no indicator of its
-  own. The indicator has English text only. An application that needs
-  localized text, accessibility or touch support disables the built-in
-  indicator (FIDELITY-CONF-1), and builds its own from
+  own. An application that needs accessibility or touch support disables the
+  built-in indicator (FIDELITY-CONF-1), and builds its own from
   `VIEWPORT_FIDELITY_CHANGED`.
+- **FIDELITY-UI-11** The label and the details go through the `translate` hook of
+  `init()`, with keys that start with `fidelity.`. The text is in English
+  without a hook, and also when the hook throws or gives a blank text. Thus a failed
+  translation never hides the indicator (FIDELITY-USER-1). The translation
+  applies only when the text shows: the decision of the state and the
+  `ViewportFidelityState` do not depend on the language. The debug badge has
+  English text only.
 
 ### The configuration (FIDELITY-CONF)
 

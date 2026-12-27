@@ -19,6 +19,7 @@ import { state } from '../../store/state';
 import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { promptForAnnotationText } from '../../utilities/builtInText';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -614,11 +615,11 @@ class LabelTool extends AnnotationTool {
 }
 
 function getTextCallback(doneChangingTextCallback) {
-  return doneChangingTextCallback(prompt('Enter your annotation:'));
+  return doneChangingTextCallback(promptForAnnotationText());
 }
 
 function changeTextCallback(data, eventData, doneChangingTextCallback) {
-  return doneChangingTextCallback(prompt('Enter your annotation:'));
+  return doneChangingTextCallback(promptForAnnotationText());
 }
 
 LabelTool.toolName = 'Label';

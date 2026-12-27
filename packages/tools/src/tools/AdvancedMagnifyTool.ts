@@ -895,7 +895,11 @@ class AdvancedMagnifyTool extends AnnotationTool {
       const option = document.createElement('option');
 
       option.label = zoomFactor;
-      option.title = `Zoom factor ${zoomFactor.toFixed(1)}`;
+      option.title = csUtils.translate(
+        'magnify.zoomFactor',
+        `Zoom factor ${zoomFactor.toFixed(1)}`,
+        { zoomFactor: zoomFactor.toFixed(1) }
+      );
       option.value = zoomFactor;
       option.defaultSelected = zoomFactor === currentZoomFactor;
 

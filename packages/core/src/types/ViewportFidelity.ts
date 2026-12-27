@@ -1,4 +1,5 @@
 import type ImageQualityStatus from '../enums/ImageQualityStatus';
+import type { TranslationValues } from './Cornerstone3DConfig';
 import type Point3 from './Point3';
 import type { VoxelDataSource, VoxelReduction } from './VoxelQualityRegistry';
 
@@ -18,11 +19,14 @@ export type ViewportFidelityCause =
 /**
  * An issue that stops the display of the data as its metadata specifies, for
  * example an unknown VOI LUT function (FIDELITY-STATE-13). `message` is
- * clinician-facing text for the hover details.
+ * clinician-facing text for the hover details, in English. The details show it
+ * through the `translate` hook, with the key `fidelity.issue.<code>` and with
+ * `values`, the variable parts of `message`.
  */
 export type FidelityIssue = {
   code: string;
   message: string;
+  values?: TranslationValues;
 };
 
 /** The derived state of a view; see `ViewportFidelityState.shownState`. */
