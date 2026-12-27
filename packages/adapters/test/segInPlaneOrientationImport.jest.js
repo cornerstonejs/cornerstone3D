@@ -1,33 +1,12 @@
-import { describe, it, expect, jest } from '@jest/globals';
-
-// Runs SEGs in every in-plane orientation through the production import path
-// (createFromDicomSegImageId -> createLabelmapsFromSegImageIds ->
-// insertPixelDataPlanar). Only the derived-labelmap image factory is stubbed,
-// as in the other SEG suites. The stub has 16 bits, where the mask images of
-// Core have 8. The source images are 2 x 3.
-jest.mock('@cornerstonejs/core', () => {
-  const actual = jest.requireActual('@cornerstonejs/core');
-  return {
-    ...actual,
-    imageLoader: {
-      ...actual.imageLoader,
-      createAndCacheDerivedLabelmapImage: (referencedImageId) => {
-        const pixelData = new Uint16Array(6);
-        return {
-          referencedImageId,
-          getPixelData: () => pixelData,
-          voxelManager: {
-            setAtIndex: (index, value) => (pixelData[index] = value),
-            getAtIndex: (index) => pixelData[index],
-            getWritableScalarData: () => pixelData,
-          },
-        };
-      },
-    },
-  };
-});
-
-const { imageLoader, eventTarget } = require('@cornerstonejs/core');
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  it,
+  expect,
+} from '@jest/globals';
+import { cache, eventTarget, imageLoader, metaData } from '@cornerstonejs/core';
 const { default: Events } = require('../src/adapters/enums/Events');
 const {
   createFromDicomSegImageId,
@@ -50,6 +29,14 @@ const ROWS = 2;
 const COLUMNS = 3;
 const SLICE_COUNT = 2;
 const TARGET_SLICE = 1;
+const stack = makeReferencedStack(SLICE_COUNT, {
+  rows: ROWS,
+  columns: COLUMNS,
+});
+
+beforeAll(() => metaData.addProvider(stack.metadataProvider.get, 1e5));
+afterAll(() => metaData.removeProvider(stack.metadataProvider.get));
+afterEach(() => cache.purgeCache());
 
 // The segmentation as it should appear on the source grid. No in-plane
 // rotation or flip maps it onto itself.
@@ -111,15 +98,14 @@ function buildSeg(
           },
         }
       : {};
+  const segmentNumbers = [...new Set(labels.filter((label) => label !== 0))];
   const framePixels = isLabelmap
     ? [frame.labels]
-    : [1, 2, 3].map((segmentNumber) =>
-        frame.labels.map((label) => (label === segmentNumber ? 1 : 0))
+    : segmentNumbers.map((segmentNumber) =>
+        Uint8Array.from(frame.labels, (label) =>
+          label === segmentNumber ? 1 : 0
+        )
       );
-  // The labels of a LABELMAP SEG are its segment numbers.
-  const segmentNumbers = isLabelmap
-    ? [...new Set(frame.labels.filter((label) => label !== 0))]
-    : [1, 2, 3];
 
   const multiframe = {
     SOPClassUID: isLabelmap
@@ -151,7 +137,7 @@ function buildSeg(
         ? {}
         : {
             SegmentIdentificationSequence: {
-              ReferencedSegmentNumber: frameIndex + 1,
+              ReferencedSegmentNumber: segmentNumbers[frameIndex],
             },
           }),
     })),
@@ -174,10 +160,6 @@ async function importSeg(
   referenceBy,
   { uid, labels = EXPECTED_LABELS, bitsAllocated = 8 } = {}
 ) {
-  const stack = makeReferencedStack(SLICE_COUNT, {
-    rows: ROWS,
-    columns: COLUMNS,
-  });
   const { multiframe, framePixels } = buildSeg(
     segmentationType,
     segRow,
@@ -223,7 +205,12 @@ async function importSeg(
     Array.from(
       labelmapImagesBySourceId.get(stack.imageIds[sliceIndex]).getPixelData()
     );
-  return Object.assign(pixelsForSlice, { centroids: result.centroids });
+  const mask = labelmapImagesBySourceId.get(stack.imageIds[TARGET_SLICE]);
+  return Object.assign(pixelsForSlice, {
+    centroids: result.centroids,
+    pixels: mask.getPixelData(),
+    segments: result.segmentsOnFrame[TARGET_SLICE],
+  });
 }
 
 it('reports the final progress of both concurrent reads with the right SOP', async () => {
@@ -285,6 +272,25 @@ describe.each([
   }
 );
 
+it.each([
+  [255, Uint8Array],
+  [256, Uint16Array],
+])(
+  'keeps BINARY segment %i distinct from background',
+  async (segment, ArrayType) => {
+    const [, row, column] = IN_PLANE_ORIENTATIONS[0];
+    const labels = [segment, 1, 0, 0, 0, 0];
+    const read = await importSeg('BINARY', row, column, 'sop', {
+      labels,
+      bitsAllocated: 16,
+    });
+    expect(read.pixels).toBeInstanceOf(ArrayType);
+    expect(read(TARGET_SLICE)).toEqual(labels);
+    expect(read.segments).toContain(segment);
+    expect(read.centroids.get(segment).count).toBe(1);
+  }
+);
+
 // Labels above 255 need 16 bits. The import must not narrow a frame when it
 // turns it into the orientation of the source.
 // prettier-ignore
@@ -293,7 +299,7 @@ const EXPECTED_LABELS_16_BIT = [
   0,   0,   777,
 ];
 
-describe('importing a 16-bit LABELMAP SEG into 16-bit (stubbed) mask images', () => {
+describe('importing a 16-bit LABELMAP SEG into cached mask images', () => {
   it.each(IN_PLANE_ORIENTATIONS)(
     '%s SEG keeps labels above 255',
     async (_, segRow, segColumn) => {

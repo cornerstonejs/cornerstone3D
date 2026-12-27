@@ -1,30 +1,5 @@
-import { describe, it, expect, jest } from '@jest/globals';
-
-// Same setup as segRealDerivationRoundTrip: only the derived-labelmap image
-// factory is stubbed; export (real dcmjs derive), encode, Part 10 write/read,
-// decode and the labelmap insert path all run for real.
-jest.mock('@cornerstonejs/core', () => {
-  const actual = jest.requireActual('@cornerstonejs/core');
-  return {
-    ...actual,
-    imageLoader: {
-      ...actual.imageLoader,
-      createAndCacheDerivedLabelmapImage: (referencedImageId) => {
-        // Uint16 so segment values > 255 survive readback.
-        const pixelData = new Uint16Array(16);
-        return {
-          referencedImageId,
-          getPixelData: () => pixelData,
-          voxelManager: {
-            setAtIndex: (index, value) => (pixelData[index] = value),
-            getAtIndex: (index) => pixelData[index],
-            getWritableScalarData: () => pixelData,
-          },
-        };
-      },
-    },
-  };
-});
+import { afterEach, beforeEach, describe, it, expect } from '@jest/globals';
+import { cache, metaData } from '@cornerstonejs/core';
 
 const {
   generateSegmentation,
@@ -44,6 +19,17 @@ const {
 } = require('./helpers/segRoundTrip');
 
 const SLICE_COUNT = 6;
+let stack;
+
+// Exercise the real destination buffer, not just the decoder's output type.
+beforeEach(() => {
+  stack = makeReferencedStack(SLICE_COUNT);
+  metaData.addProvider(stack.metadataProvider.get, 1e5);
+});
+afterEach(() => {
+  metaData.removeProvider(stack.metadataProvider.get);
+  cache.purgeCache();
+});
 
 // Labels 3 and 300 — 300 cannot be represented in 8 bits, so the export must
 // widen to 16-bit instead of wrapping mod 256 (300 % 256 = 44).
@@ -104,7 +90,6 @@ function pixelReaderFor(stack, result) {
 
 describe('16-bit LABELMAP SEG round trip (plan 6b)', () => {
   it('widens to 16-bit for labels > 255 and round-trips uncompressed (Explicit VR LE)', async () => {
-    const stack = makeReferencedStack(SLICE_COUNT);
     const { dataset } = exportSixteenBitLabelmap(stack);
 
     // 2f's deferred end-to-end assertion: real 16-bit dataset attributes.
@@ -129,7 +114,6 @@ describe('16-bit LABELMAP SEG round trip (plan 6b)', () => {
   });
 
   it('round-trips 16-bit RLE Lossless through the real encode/decode (1b)', async () => {
-    const stack = makeReferencedStack(SLICE_COUNT);
     const { dataset } = exportSixteenBitLabelmap(stack, {
       transferSyntaxUid: RLE_LOSSLESS_TRANSFER_SYNTAX_UID,
     });
@@ -154,7 +138,6 @@ describe('16-bit LABELMAP SEG round trip (plan 6b)', () => {
   });
 
   it("honors an explicit parserType: 'labelmap' through the chunked labelmap insert", async () => {
-    const stack = makeReferencedStack(SLICE_COUNT);
     const { dataset } = exportSixteenBitLabelmap(stack);
     const buffer = datasetToPart10Buffer(dataset);
 
