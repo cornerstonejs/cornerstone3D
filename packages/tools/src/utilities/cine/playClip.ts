@@ -195,23 +195,28 @@ function playClip(
     playClipTimeouts.length > 0 &&
     playClipIsTimeVarying
   ) {
-    playClipData.usingFrameTimeVector = true;
-    playClipData.intervalId = window.setTimeout(
-      function playClipTimeoutHandler() {
-        playClipData.intervalId = window.setTimeout(
-          playClipTimeoutHandler,
-          playClipTimeouts[playClipContext.currentStepIndex]
-        );
+    const clip = playing.get(playClipData);
+    const waitForNextFrame = () => {
+      playClipData.intervalId = window.setTimeout(() => {
         playClipAction();
-      },
-      0
-    );
+        // The action can end this clip, and its events can start another one.
+        if (playing.get(playClipData) === clip) {
+          waitForNextFrame();
+        }
+      }, playClipTimeouts[playClipContext.currentStepIndex]);
+    };
+
+    playClipData.usingFrameTimeVector = true;
+    waitForNextFrame();
   } else {
     // ... otherwise user setInterval implementation which is much more efficient.
     playClipData.usingFrameTimeVector = false;
     playClipData.intervalId = window.setInterval(
       playClipAction,
-      1000 / Math.abs(playClipData.framesPerSecond)
+      // The timeouts of a uniform vector are all the same
+      playClipTimeouts?.[0] > 0
+        ? playClipTimeouts[0]
+        : 1000 / Math.abs(playClipData.framesPerSecond)
     );
   }
 

@@ -269,6 +269,122 @@ describe('playClip on next viewports', () => {
       stopClip(element);
     });
 
+    describe('with a frame time vector', () => {
+      /** The images that a clip shows from image 5 on, with the time of each. */
+      function playTimed(options, ms: number) {
+        let index = 5;
+        const shown: [number, number][] = [];
+        const element = mountViewport({
+          ...makeViewport({ id: 'stack', mode: 'stack' }),
+          getNumberOfSlices: () => 10,
+          getSliceIndex: () => index,
+        });
+        const start = Date.now();
+
+        scrollMock.mockImplementation((_viewport, { delta }) => {
+          index += delta;
+          shown.push([index, Date.now() - start]);
+        });
+        playClip(element, options);
+        jest.advanceTimersByTime(ms);
+        stopClip(element);
+
+        return shown;
+      }
+
+      const uniform = [0, ...Array(9).fill(200)];
+      // Image 6 comes 100 ms after image 5, image 7 comes 300 ms after 6, ...
+      const varying = [0, 50, 50, 50, 50, 50, 100, 300, 200, 400];
+
+      it('plays a uniform vector at its own rate', () => {
+        expect(playTimed({ frameTimeVector: uniform }, 700)).toEqual([
+          [6, 200],
+          [7, 400],
+          [8, 600],
+        ]);
+      });
+
+      it('applies the speed to a uniform vector', () => {
+        expect(
+          playTimed(
+            { frameTimeVector: uniform, frameTimeVectorSpeedMultiplier: 2 },
+            350
+          )
+        ).toEqual([
+          [6, 100],
+          [7, 200],
+          [8, 300],
+        ]);
+      });
+
+      it('holds each image for the time until the next one', () => {
+        expect(playTimed({ frameTimeVector: varying }, 1000)).toEqual([
+          [6, 100],
+          [7, 400],
+          [8, 600],
+          [9, 1000],
+        ]);
+      });
+
+      it('holds each image for the same time in reverse', () => {
+        expect(
+          playTimed({ frameTimeVector: varying, reverse: true }, 200)
+        ).toEqual([
+          [4, 100],
+          [3, 150],
+          [2, 200],
+        ]);
+      });
+
+      it('stops after the last image without loop', () => {
+        expect(
+          playTimed({ frameTimeVector: varying, loop: false }, 5000).at(-1)
+        ).toEqual([9, 1000]);
+        expect(stopped()).toBe(1);
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('runs one timer after a restart during a scroll', () => {
+        let index = 5;
+        const shown: [number, number][] = [];
+        const element = mountViewport({
+          ...makeViewport({ id: 'stack', mode: 'stack' }),
+          getNumberOfSlices: () => 10,
+          getSliceIndex: () => index,
+        });
+        const start = Date.now();
+
+        scrollMock.mockImplementation((_viewport, { delta }) => {
+          index += delta;
+          shown.push([index, Date.now() - start]);
+          if (index === 6) {
+            playClip(element, { frameTimeVector: varying });
+          }
+        });
+        playClip(element, { frameTimeVector: varying });
+        jest.advanceTimersByTime(1000);
+
+        expect(shown).toEqual([
+          [6, 100],
+          [7, 400],
+          [8, 600],
+          [9, 1000],
+        ]);
+        expect(jest.getTimerCount()).toBe(1);
+        stopClip(element);
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('takes framesPerSecond in place of the vector', () => {
+        expect(
+          playTimed({ frameTimeVector: uniform, framesPerSecond: 20 }, 100)
+        ).toEqual([
+          [6, 50],
+          [7, 100],
+        ]);
+      });
+    });
+
     it('keeps dynamicCineEnabled and waitForRendered', () => {
       const volume = makeDynamicVolume('dynamic-volume');
       const viewport = makeViewport({
