@@ -696,6 +696,16 @@ describe('a compressed NIfTI file', () => {
       'connection lost'
     );
   });
+
+  it('rejects a small gzip file missing its trailer during header loading', async () => {
+    const file = gzip(
+      niftiFile({ type: 'UINT16', raw: (i) => i, dims: [4, 4, 2] })
+    );
+    const url = serve(file.slice(0, -8));
+    await expect(
+      createNiftiImageIdsAndCacheMetadata({ url })
+    ).rejects.toThrow();
+  });
 });
 
 describe('the event of a loaded file', () => {
@@ -764,6 +774,43 @@ describe('the event of a loaded file', () => {
     await imageLoader.loadImage(imageId);
     expect(events).toContain(`loaded ${url}`);
   });
+
+  it.each([
+    ['a changed voxel', -9],
+    ['a bad checksum', -8],
+    ['a bad size', -4],
+  ])(
+    'rejects all slices of a gzip file with %s and allows a retry',
+    async (_, offset) => {
+      // A stored block keeps the voxel bytes intact. Flipping the last one
+      // still gives a readable NIfTI header and the correct number of voxels.
+      const good = new Uint8Array(gzipSync(new Uint8Array(file), { level: 0 }));
+      const url = serve(good.buffer);
+      const ids = await createNiftiImageIdsAndCacheMetadata({ url });
+      const damaged = good.slice();
+      damaged[damaged.length + offset] ^= 1;
+      replaceFile(url, damaged.buffer);
+
+      const results = await Promise.allSettled(
+        ids.map((id) => imageLoader.loadAndCacheImage(id))
+      );
+      expect(results.map((result) => result.status)).toEqual(
+        ids.map(() => 'rejected')
+      );
+      expect(results[0].reason.message).toMatch(/gzip/i);
+      expect(events).not.toContain(`loaded ${url}`);
+      for (const id of ids) {
+        expect(cache.getImage(id)).toBeUndefined();
+      }
+
+      replaceFile(url, good.buffer);
+      const images = await loadImages(ids);
+      expect(images.at(-1).getPixelData().at(-1)).toBe(3 * SLICE - 1);
+      expect(events.filter((event) => event === `loaded ${url}`)).toHaveLength(
+        1
+      );
+    }
+  );
 });
 
 describe('a NIfTI request that fails', () => {

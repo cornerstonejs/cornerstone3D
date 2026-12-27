@@ -3,7 +3,6 @@ import { eventTarget, triggerEvent, utilities } from '@cornerstonejs/core';
 import type { mat3 } from 'gl-matrix';
 import { rasToLps } from './helpers/convert';
 import Events from './enums/Events';
-import { NIFTI_LOADER_SCHEME } from './constants';
 import makeVolumeMetadata from './helpers/makeVolumeMetadata';
 import {
   NIFTI1_HEADER_SIZE,
@@ -192,7 +191,7 @@ async function readStream(
     const { done, value } = next;
     if (done) {
       if (isCompressed) {
-        decompressionWriter.close();
+        await decompressionWriter.close();
       }
       break;
     }

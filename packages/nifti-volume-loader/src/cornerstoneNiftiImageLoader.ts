@@ -56,7 +56,7 @@ async function fetchArrayBuffer({
   });
 
   return new Promise((resolve, reject) => {
-    const onLoadHandler = function (e) {
+    const onLoadHandler = function () {
       if (onload && typeof onload === 'function') {
         onload();
       }
@@ -169,8 +169,9 @@ async function fetchScalarData(
 ): Promise<Types.PixelDataTypedArray> {
   let niftiBuffer = await fetchArrayBuffer({ url });
 
-  if (NiftiReader.isCompressed(niftiBuffer)) {
-    niftiBuffer = NiftiReader.decompress(niftiBuffer);
+  const bytes = new Uint8Array(niftiBuffer);
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    niftiBuffer = await decompressGzip(niftiBuffer);
   }
 
   if (!NiftiReader.isNIFTI(niftiBuffer)) {
@@ -188,6 +189,54 @@ async function fetchScalarData(
   triggerEvent(eventTarget, Events.NIFTI_VOLUME_LOADED, { data });
 
   return scalarData;
+}
+
+/**
+ * The header request can stop early, but the voxel request must validate
+ * the gzip checksum and size before any slice can enter the image cache.
+ * Allocate from the bytes actually produced, never the unverified trailer.
+ */
+async function decompressGzip(packed: ArrayBuffer): Promise<ArrayBuffer> {
+  const { readable, writable } = new DecompressionStream('gzip');
+  const writer = writable.getWriter();
+  const reader = readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  async function write() {
+    const bytes = new Uint8Array(packed);
+    const chunkSize = 1024 * 1024;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      await writer.write(bytes.subarray(i, i + chunkSize));
+    }
+    await writer.close();
+  }
+
+  async function read() {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return;
+      }
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  }
+
+  // Drain the output while writing so backpressure cannot stall the stream.
+  try {
+    await Promise.all([write(), read()]);
+  } catch (cause) {
+    throw new Error('Damaged or incomplete gzip data in NIfTI file', { cause });
+  }
+
+  const unpacked = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    unpacked.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return unpacked.buffer;
 }
 
 function createImage(
