@@ -1076,6 +1076,7 @@ abstract class BaseVolumeViewport extends Viewport {
         invert,
         colormap,
         preset,
+        interpolationType,
         slabThickness,
         sampleDistanceMultiplier,
       });

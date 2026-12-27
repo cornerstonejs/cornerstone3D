@@ -99,4 +99,28 @@ describe('volume viewport preset and interpolation type', () => {
     );
     expect(viewport.viewportProperties.preset).toBe(PRESET);
   });
+
+  it('resets to the interpolation type of the first setProperties call', () => {
+    const { viewport, volumeActor } = createViewport();
+
+    // The first call also sets the default properties.
+    viewport.setProperties(
+      { interpolationType: InterpolationType.NEAREST, preset: PRESET },
+      'volume',
+      true
+    );
+    viewport.setProperties(
+      { interpolationType: InterpolationType.LINEAR },
+      'volume',
+      true
+    );
+    expect(interpolationOf(volumeActor)).toBe(InterpolationType.LINEAR);
+
+    viewport.resetToDefaultProperties('volume');
+
+    expect(interpolationOf(volumeActor)).toBe(InterpolationType.NEAREST);
+    expect(viewport.viewportProperties.interpolationType).toBe(
+      InterpolationType.NEAREST
+    );
+  });
 });
