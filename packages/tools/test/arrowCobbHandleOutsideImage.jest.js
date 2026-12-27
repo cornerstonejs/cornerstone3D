@@ -206,6 +206,51 @@ describe('ArrowAnnotateTool and CobbAngleTool preventHandleOutsideImage', () => 
       expect(getTargetId).toHaveBeenCalledWith(viewport, annotation.data);
     });
 
+    it('keeps an annotation inside the preferred target of a fusion viewport', () => {
+      const ctTargetId = 'volumeId:ct';
+      const ptTargetId = 'volumeId:pt';
+      // The PT volume, the view reference of the viewport, covers only the
+      // first 4x4 voxels of the CT volume.
+      const images = {
+        [ctTargetId]: createImage(),
+        [ptTargetId]: { ...createImage(), dimensions: [4, 4, 1] },
+      };
+      const fusionViewport = {
+        ...viewport,
+        getViewReferenceId: () => ptTargetId,
+      };
+      getEnabledElement.mockReturnValue({
+        viewport: fusionViewport,
+        renderingEngine: { getViewport: () => fusionViewport },
+      });
+      const tool = new ToolClass({
+        configuration: {
+          preventHandleOutsideImage: true,
+          getTextCallback: (done) => done('label'),
+          isPreferredTargetId: (_viewport, { targetId: id }) =>
+            id === ctTargetId,
+        },
+      });
+      tool.getTargetImageData = (id) => images[id];
+      const annotation = createAnnotation(
+        ToolClass.toolName,
+        insidePoints,
+        `${name}-fusion`
+      );
+      annotation.data.cachedStats = { [ctTargetId]: {} };
+      addAnnotation(annotation, frameOfReferenceUID);
+
+      endEdit(tool, annotation, false);
+
+      expect(getAnnotation(annotation.annotationUID)).toBe(annotation);
+
+      // Without stats for the CT volume, the view reference is the target.
+      annotation.data.cachedStats = {};
+      endEdit(tool, annotation, false);
+
+      expect(getAnnotation(annotation.annotationUID)).toBeUndefined();
+    });
+
     // Guards: these pass before and after the fix.
 
     it('keeps an annotation when the target has no image data', () => {
