@@ -678,6 +678,9 @@ importers:
 
   packages/codemods:
     dependencies:
+      '@babel/traverse':
+        specifier: 7.29.7
+        version: 7.29.7(supports-color@8.1.1)
       '@vue/compiler-sfc':
         specifier: 3.5.48
         version: 3.5.48

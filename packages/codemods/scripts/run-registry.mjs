@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createTwoFilesPatch, diffLines } from 'diff';
 import { parse as parseComponent } from '@vue/compiler-sfc';
+import { exampleProject, upgradeExample } from './examples/project.mjs';
 import { runCodemod } from './codemod-cli.mjs';
 import {
   cpSync,
@@ -342,7 +343,7 @@ export function keepLineEndings(before, after) {
  * the last, and the texts that each step read (`inputs`, in the order of the
  * steps): the line of a metric entry of a step is a line of its input.
  */
-export function runSteps(registry, steps, folder, log = () => {}) {
+export function runSteps(registry, steps, folder, log = () => {}, project) {
   const before = snapshot(folder);
   let current = before;
   const results = [];
@@ -352,7 +353,21 @@ export function runSteps(registry, steps, folder, log = () => {}) {
     inputs.push(current);
 
     if (!current.size) throw new Error('No source files to migrate');
-    const result = runStep(registry, step, folder, current);
+    let result;
+    if (step === 'example-project' && project) {
+      const start = Date.now();
+      const { changes, metrics } = upgradeExample(project, current, METRICS);
+      for (const [path, text] of changes)
+        writeFileSync(join(folder, path), text);
+      result = {
+        step,
+        status: 0,
+        metrics,
+        seconds: (Date.now() - start) / 1000,
+      };
+    } else {
+      result = runStep(registry, step, folder, current);
+    }
     const after = snapshot(folder);
     if (
       after.size !== current.size ||
@@ -386,6 +401,24 @@ export function runSteps(registry, steps, folder, log = () => {}) {
     );
   }
 
+  // package.json is part of the same preview and write-back, but never a
+  // script for the registry steps (which require one receipt per script).
+  if (project) {
+    const index = steps.indexOf('example-project');
+    const path = 'package.json';
+    const text = keepLineEndings(
+      project.original,
+      readFileSync(join(folder, path), 'utf8')
+    );
+    before.set(path, project.original);
+    inputs[index].set(path, project.original);
+    current.set(path, text);
+    if (text !== project.original) {
+      results[index].files[path] = {
+        changedLines: changedLines(project.original, text).length,
+      };
+    }
+  }
   return { results, before, after: current, inputs };
 }
 
@@ -898,6 +931,8 @@ Options:
   --registry <dir>  the registry folder of the steps (default: this package's
                     registry/cornerstone3d/6)
   --dry-run         leave the targets as they are
+  --example-project upgrade one private React/Vite or Next.js example root,
+                    including package.json and public demo data URLs
   --markdown        also run the steps on the ts, tsx, js and jsx code
                     blocks of the .md and .mdx files of the targets (each
                     block as a file of its own, path.md.snippet-<n>.<ext>),
@@ -1006,7 +1041,18 @@ export function migrate(targets, options = {}) {
         throw new Error('Choose an empty work folder');
       mkdirSync(work, { recursive: true });
     }
-    const copy = copyTargets(resolved, work, { markdown: options.markdown });
+    const project = options['example-project']
+      ? exampleProject(resolved, options)
+      : undefined;
+    const copy = copyTargets(project?.sources ?? resolved, work, {
+      markdown: options.markdown,
+    });
+    if (project) {
+      copy.files.push({ work: 'package.json', target: project.manifest });
+      // Use the resolved viewport ID, before the display-set step expands
+      // setVolumesForViewports and loses the original list of target IDs.
+      steps.splice(steps.indexOf('display-sets'), 0, 'example-project');
+    }
     const sources = new Set(
       [...copy.files, ...copy.documents].map((file) =>
         realpathSync(file.target)
@@ -1024,8 +1070,12 @@ export function migrate(targets, options = {}) {
     console.log(
       `Migrating ${copy.files.length} source files and ${copy.documents.length} documents in a working copy`
     );
-    const run = runSteps(registry, steps, work, (line) =>
-      console.log(`  ${line}`)
+    const run = runSteps(
+      registry,
+      steps,
+      work,
+      (line) => console.log(`  ${line}`),
+      project
     );
     const before = targetTexts(copy, run.before);
     const after = targetTexts(copy, run.after);
@@ -1076,6 +1126,7 @@ function main() {
       steps: { type: 'string' },
       registry: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
+      'example-project': { type: 'boolean', default: false },
       markdown: { type: 'boolean', default: false },
       work: { type: 'string' },
       diff: { type: 'string' },

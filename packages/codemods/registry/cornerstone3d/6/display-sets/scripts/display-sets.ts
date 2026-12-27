@@ -19,6 +19,7 @@ import {
   isCoreNamespace,
   isOptionalCall,
   isPlainValue,
+  isRenderingEngine,
   isRepeatable,
   memberRule,
   methodCall,
@@ -420,11 +421,8 @@ function withoutParentheses(node: Node): Node {
  * so is a name that a write can change (a `let`, a `var`, a written
  * parameter) when an argument can run code, such as a getter that assigns
  * it; an image list that is not a plain value is read once into a `const`,
- * as the old call read each once and in that order. A call that is not
- * awaited is reported: 5.x set the image ids and the index before its
- * promise, so the code after it saw them, where a 6.0 viewport shows nothing
- * before its mount ends, and only the reader knows which of the two the code
- * needs.
+ * as the old call read each once and in that order. Leave an unawaited
+ * mount manual unless the only remaining operation is its render.
  */
 function rewriteSetStack(
   run: Run,
@@ -441,7 +439,11 @@ function rewriteSetStack(
         ? 'a spread argument'
         : args.length < 1 || args.length > 2
           ? 'the arguments'
-          : !statementInfo?.awaited
+          : !statementInfo?.awaited &&
+              !(
+                statementInfo &&
+                endsWithRender(statementInfo.statement, object, true)
+              )
             ? 'not awaited'
             : undefined);
   const registry = reason
@@ -507,6 +509,15 @@ function rewriteSetStack(
     manual.increment(site(run.root, 'setStack', call));
     return;
   }
+  if (!statementInfo.awaited) {
+    review.increment(
+      site(
+        run.root,
+        'setStack: the final render now waits for setDisplaySets. Check setup timing and mount failures',
+        call
+      )
+    );
+  }
   manual.increment(
     site(
       run.root,
@@ -517,12 +528,16 @@ function rewriteSetStack(
 }
 
 /**
- * An async setup may end with setVolumes followed only by a render of the
- * same viewport. The render needs the mounted view in 6.0. Require both
+ * An async setup may end with setStack or setVolumes followed only by a
+ * render. The render needs the mounted view in 6.0. Require both
  * statements directly in the function body so no other work, including a
  * finally block or another loop iteration, is moved behind the mount.
  */
-function endsWithRender(statement: Node, object: Node): boolean {
+function endsWithRender(
+  statement: Node,
+  object: Node,
+  allowEngine = false
+): boolean {
   const fn = enclosingFunction(statement);
   const body = statement.parent();
 
@@ -554,13 +569,27 @@ function endsWithRender(statement: Node, object: Node): boolean {
   const render = expression && methodCall(expression);
   const binding = stableBinding(object);
 
-  return Boolean(
-    binding &&
-      render?.method === 'render' &&
-      !render.args.length &&
-      !isOptionalCall(expression) &&
-      isBoundTo(render.object, binding)
-  );
+  if (
+    !binding ||
+    render?.method !== 'render' ||
+    render.args.length ||
+    isOptionalCall(expression)
+  )
+    return false;
+  if (isBoundTo(render.object, binding)) return true;
+
+  // Older stack examples end with engine.render() after a getViewport lookup.
+  const value = binding.parent()?.field('value');
+  const lookup = value && methodCall(value);
+  if (
+    !allowEngine ||
+    lookup?.method !== 'getViewport' ||
+    lookup.object.kind() !== 'identifier' ||
+    !isRenderingEngine(lookup.object)
+  )
+    return false;
+  const engine = stableBinding(lookup.object);
+  return Boolean(engine && isBoundTo(render.object, engine));
 }
 
 /**

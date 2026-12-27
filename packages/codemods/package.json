@@ -16,6 +16,7 @@
     "cornerstone-migrate": "scripts/run-registry.mjs"
   },
   "dependencies": {
+    "@babel/traverse": "7.29.7",
     "@vue/compiler-sfc": "3.5.48",
     "codemod": "1.18.7",
     "diff": "8.0.4"
@@ -28,7 +29,7 @@
     "clean": "shx rm -rf dist",
     "clean:deep": "pnpm run clean && shx rm -rf node_modules",
     "dev": "pnpm run test",
-    "test": "node --test test/runner.test.mjs && node scripts/test-registry-packages.mjs",
+    "test": "node --test test/runner.test.mjs test/examples.test.mjs && node scripts/test-registry-packages.mjs",
     "validate": "pnpm run validate:registry && pnpm run validate:api-map && pnpm run test",
     "validate:registry": "node scripts/validate-registry-packages.mjs",
     "validate:api-map": "node scripts/check-api-map.mjs",
@@ -47,6 +48,7 @@
   },
   "files": [
     "scripts/run-registry.mjs",
+    "scripts/examples/*.mjs",
     "scripts/codemod-cli.mjs",
     "registry/cornerstone3d/6/workflow.yaml",
     "registry/cornerstone3d/6/*/workflow.yaml",

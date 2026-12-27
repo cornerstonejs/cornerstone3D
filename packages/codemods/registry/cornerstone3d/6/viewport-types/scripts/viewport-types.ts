@@ -23,6 +23,7 @@ import {
   viewportEvidence,
 } from './lib.ts';
 import type { Node, ViewportEvidence } from './lib.ts';
+import { rewriteStackLookup } from './stack-lookup.ts';
 
 /** Sites that the reader changes. */
 const manual = new HeldMetric(useMetricAtom('cornerstone3d-6-manual'));
@@ -851,6 +852,9 @@ const codemod: Codemod<TSX> = (root) => {
     reportInputOptions(run, pair);
   }
 
+  if (rootNode.text().includes('getStackViewports')) {
+    rewriteStackLookup(rootNode, run.edits);
+  }
   rewriteDestructured(run);
   reportBracketMembers(run);
   reportMergedOperands(run);

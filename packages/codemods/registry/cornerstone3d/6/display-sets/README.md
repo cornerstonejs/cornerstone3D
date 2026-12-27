@@ -144,6 +144,10 @@ as `viewport` alone, a `let`, a `var` and a container type such as
   **Review the new wait.** Setup now finishes after the mount and rejects
   if the mount fails. Check how callers handle a view closing during setup.
 
+- The same final-render rule applies to `viewport.setStack(imageIds)`.
+  After `const viewport = engine.getViewport(id)` a final `engine.render()`
+  also qualifies when the engine binding is stable. The regular workflow
+  still reports who owns the stack registration and when to release it.
 - Statements that replace the single-statement body of an `if`, an `else`, a
   loop or a `case` go in a block.
 - `displaySetRegistry` and `Enums` come from the existing core import, or
