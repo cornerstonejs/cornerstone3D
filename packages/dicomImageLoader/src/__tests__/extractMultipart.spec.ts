@@ -251,6 +251,7 @@ describe('extractMultipart', () => {
       const result = extractMultipart('multipart/related', buffer, options);
 
       expect(result.extractDone).toBe(false);
+      expect(new Uint8Array(result.pixelData)).toEqual(partialBody);
       expect(result.boundary).toBe(boundary);
       expect(result.tokenIndex).toBe(header.length - 4);
       // isPartial bookkeeping is written onto the options object, not the

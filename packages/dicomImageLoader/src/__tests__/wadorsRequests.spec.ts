@@ -34,6 +34,10 @@ const server = {
   content: frame,
   /** What separates the parts of a multipart answer. A server can change it. */
   boundary: 'part',
+  /** A response that loses its closing multipart delimiter. */
+  missingBoundary: false,
+  /** Returns a full response despite a Range header. */
+  ignoresRange: false,
   /** Lets a page of another origin read Content-Range. */
   exposesRange: true,
   /** The status of each answer, when it is an error. */
@@ -46,7 +50,10 @@ const server = {
 async function serveFrame(url: string, { headers }) {
   requests.push({ url, headers: { ...headers } });
 
-  const [, first, last] = /bytes=(\d+)-(\d*)/.exec(headers.Range ?? '') ?? [];
+  const [, first, last] =
+    /bytes=(\d+)-(\d*)/.exec(
+      server.ignoresRange ? '' : (headers.Range ?? '')
+    ) ?? [];
   const content = server.contentType.startsWith('multipart')
     ? multipart(server.content)
     : server.content;
@@ -119,7 +126,7 @@ function multipart(content: Uint8Array) {
       `--${server.boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`
     ),
     ...content,
-    ...bytes(`\r\n--${server.boundary}--`),
+    ...bytes(server.missingBoundary ? '' : `\r\n--${server.boundary}--`),
   ]);
 }
 
@@ -140,6 +147,8 @@ beforeEach(() => {
     startsEmpty: false,
     content: frame,
     boundary: 'part',
+    missingBoundary: false,
+    ignoresRange: false,
     exposesRange: true,
     errors: [],
     breaksAfter: Infinity,
@@ -430,6 +439,56 @@ describe('a frame that is asked for by byte range', () => {
 
   const first = { rangeIndex: 0, initialChunkSize: 400, chunkSize: 400 };
   const last = { rangeIndex: -1 };
+
+  it.each([
+    ['application/octet-stream', 1],
+    ['application/octet-stream', 5],
+    ['multipart/related; boundary=part', 1],
+    ['multipart/related; boundary=part', 5],
+  ])(
+    'starts a full stream after a range from byte zero (%s, %d pieces)',
+    async (contentType, pieces) => {
+      Object.assign(server, { contentType, pieces });
+      const [, image] = await loadStages(first, { streaming: true });
+
+      expect(requests.map(({ headers }) => headers.Range)).toEqual([
+        'bytes=0-399',
+        undefined,
+      ]);
+      expect(decoded()).toEqual([frame]);
+      expect(image.imageQualityStatus).toBe(ImageQualityStatus.FULL_RESOLUTION);
+    }
+  );
+
+  it('replaces earlier ranges if the server returns a full response to a range request', async () => {
+    const options = { retrieveOptions: first };
+    await loadImage(imageId, options as never).promise;
+    // The server ignores Range and sends HTTP 200 with the whole frame.
+    server.ignoresRange = true;
+    const image = await loadImage(imageId, {
+      ...options,
+      retrieveOptions: last,
+    } as never).promise;
+
+    expect(requests[1].headers.Range).toBe('bytes=400-');
+    expect(decoded()).toEqual([frame]);
+    expect(image.imageQualityStatus).toBe(ImageQualityStatus.FULL_RESOLUTION);
+  });
+
+  it.each([{ streaming: true }, last])(
+    'rejects a multipart response without its closing boundary even at the declared length (%j)',
+    async (retrieveOptions) => {
+      Object.assign(server, {
+        contentType: 'multipart/related; boundary=part',
+        missingBoundary: true,
+      });
+
+      await expect(load(retrieveOptions)).rejects.toThrow(
+        'terminating boundary not found'
+      );
+      expect(decoded()).toEqual([]);
+    }
+  );
 
   it.each([
     ['one part with a length', 'application/octet-stream', true],

@@ -11,10 +11,7 @@ import {
   DEFAULT_CHUNK_SIZE,
   DEFAULT_INITIAL_CHUNK_SIZE,
 } from './retrieveDefaults';
-import type {
-  CornerstoneWadoRsLoaderOptions,
-  StreamingData,
-} from '../wadors/loadImage';
+import type { CornerstoneWadoRsLoaderOptions } from '../wadors/loadImage';
 
 const log = logging.loaderLog.getLogger('streamRequest');
 
@@ -82,6 +79,7 @@ export function streamRequestForDecode(
     defaultHeaders,
     options,
     (frame) => ({
+      frameLength: frame.byteLength,
       readPixelData: () => frame.slice(),
     }),
     watch
@@ -102,10 +100,7 @@ function streamFrame(
   watch?: DownloadWatch
 ) {
   const globalOptions = getOptions();
-  const {
-    retrieveOptions = {} as Types.RangeRetrieveOptions,
-    streamingData = {} as StreamingData,
-  } = options;
+  const { retrieveOptions = {} as Types.RangeRetrieveOptions } = options;
 
   // How much new data to accumulate before decoding the partial codestream
   // again. `minChunkSize` is the former name for this and is still honoured.
@@ -177,18 +172,15 @@ function streamFrame(
 
       const totalBytes = Number(responseHeaders.get('Content-Length'));
 
-      let readDone = false;
-      let buffer = streamingData.encodedData ?? new Uint8Array(0);
-      let length = buffer.length;
-      // @ts-ignore
-      let lastSize = streamingData.lastSize || 0;
-      // What the parser learns, such as the boundary, holds for this response
-      // only. The streaming data live on for the next request of the frame.
+      // A 200 response contains its own frame, starting at byte zero.
+      let buffer = new Uint8Array(0);
+      let length = 0;
+      let lastSize = 0;
       const parsed = { isPartial: true };
       /** How far the search for the end of the frame has come. */
       let searchedLength = 0;
 
-      while (!readDone) {
+      for (;;) {
         const { done, value } = await responseReader.read();
         if (value?.length) {
           watch?.onData();
@@ -201,10 +193,13 @@ function streamFrame(
           }
           continue;
         }
-        readDone = done || length === totalBytes;
+        // Content-Length can describe the encoded response. Only the reader
+        // knows that the body ended. At the advertised size wait for its
+        // next read instead of publishing a potentially incomplete frame.
         if (
-          !readDone &&
-          length < nextDecodeAt(lastSize, initialChunkSize, minChunkSize)
+          !done &&
+          (length === totalBytes ||
+            length < nextDecodeAt(lastSize, initialChunkSize, minChunkSize))
         ) {
           continue;
         }
@@ -219,11 +214,11 @@ function streamFrame(
         );
         // An end that was found is found again, with the bytes after it.
         searchedLength = end >= 0 ? end : length;
-        const imageQualityStatus = getImageQualityStatus(
-          retrieveOptions,
-          readDone
-        );
+        const imageQualityStatus = getImageQualityStatus(retrieveOptions, done);
         const frame = received.subarray(start, end);
+        if (!done && !frame.length) {
+          continue;
+        }
         const detail = {
           url,
           imageId,
@@ -231,14 +226,15 @@ function streamFrame(
           ...giveBytes(frame),
           percentComplete: done ? 100 : (frame.length * 100) / totalBytes,
           imageQualityStatus,
-          // The body can be complete before the stream reports its end.
-          extractDone: readDone || extracted.extractDone,
-          done: readDone,
+          done,
         };
 
         // All of the image load events will be handled by the imageLoader
         // this simply delivers the raw data as it becomes available.
-        iterator.add(detail, readDone);
+        iterator.add(detail, done);
+        if (done) {
+          break;
+        }
       }
     } catch (err) {
       errorInterceptor(err);

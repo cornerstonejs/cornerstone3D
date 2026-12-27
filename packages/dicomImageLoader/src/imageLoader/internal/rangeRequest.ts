@@ -119,7 +119,7 @@ export default function rangeRequest(
       const { totalBytes } = streamingData;
       const doneAllBytes = totalBytes === encodedData.byteLength;
       const extract = extractMultipart(contentType, encodedData, {
-        isPartial: true,
+        isPartial: !doneAllBytes,
       });
       const extractDone = doneAllBytes || extract.extractDone;
 
@@ -186,6 +186,16 @@ async function fetchRangeAndAppend(
   watch?.onData();
   const responseTypedArray = new Uint8Array(responseArrayBuffer);
 
+  // A server can ignore Range and return the whole representation. Never
+  // prepend bytes from an earlier 206 to that response.
+  if (status === 200) {
+    streamingData.encodedData = responseTypedArray;
+    streamingData.responseHeaders = response.headers;
+    streamingData.totalBytes = responseTypedArray.byteLength;
+    streamingData.rangesFetched = 1;
+    return streamingData;
+  }
+
   // Append new data
   let newByteArray: Uint8Array;
   if (encodedData) {
@@ -208,8 +218,6 @@ async function fetchRangeAndAppend(
   const totalBytes = Number(contentRange?.split('/')[1]);
   if (totalBytes) {
     streamingData.totalBytes = totalBytes;
-  } else if (status !== 206 || !range) {
-    streamingData.totalBytes = encodedData?.byteLength;
   } else if (range[1] === '' || encodedData?.length < range[1]) {
     streamingData.totalBytes = encodedData.byteLength;
   } else {

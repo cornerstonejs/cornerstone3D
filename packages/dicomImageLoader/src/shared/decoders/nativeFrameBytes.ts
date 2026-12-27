@@ -62,16 +62,19 @@ export function trimToNativeFrame(
  * frame then has a length that is no multiple of its samples per pixel, and a
  * grayscale frame gets a minimum of 0.
  *
- * Unlike trimToNativeFrame, a shorter frame is left as it is: native
- * YBR_FULL_422 carries two samples per pixel although Samples per Pixel is 3.
- * One bit frames are left too, because the legacy WADO-URI loader has already
- * unpacked them to one byte per pixel.
+ * A single-channel frame must have at least its declared number of samples.
+ * Color can be subsampled, as in YBR_FULL_422. A one-bit frame can already
+ * be unpacked by the legacy WADO-URI loader.
  */
 export function dropNativePadding(
   imageFrame: Types.IImageFrame,
   pixelData: ByteArray
 ): ByteArray {
   const expected = nativeFrameLength(imageFrame);
+
+  if (imageFrame.samplesPerPixel === 1 && pixelData.length < expected) {
+    return trimToNativeFrame(imageFrame, pixelData, 'Native frame');
+  }
 
   return imageFrame.bitsAllocated !== 1 && pixelData.length > expected
     ? pixelData.subarray(0, expected)

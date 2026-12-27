@@ -164,6 +164,7 @@ describe.each(Object.keys(FORMATS))('A streamed frame in %s', (format) => {
     ['in large pieces without a length', 256, undefined],
     ['in small pieces without a length', 13, undefined],
     ['with a length that is too small', 64, 100],
+    ['with a length that matches an intermediate chunk', 128, 256],
     ['with a length that is far too large', 64, 1e15],
     ['with a length that is no number', 64, NaN],
   ])('gives the same bytes %s', async (_, size, length) => {
@@ -200,6 +201,18 @@ describe.each(Object.keys(FORMATS))('A streamed frame in %s', (format) => {
       ...steps.slice(0, -1).map(() => LOSSY),
       FULL_RESOLUTION,
     ]);
+  });
+
+  it('decodes the last bytes once when EOF arrives separately', async () => {
+    const image = await load('without-length', {
+      contentType,
+      pieces: [body],
+    });
+    expect(
+      decoded.filter(({ bytes }) => bytes.length === frame.length)
+    ).toHaveLength(1);
+    expect(decoded.at(-1).bytes).toEqual(Array.from(frame));
+    expect(image.imageQualityStatus).toBe(FULL_RESOLUTION);
   });
 
   it('gives every decode a buffer of its own that holds nothing else', async () => {
@@ -414,6 +427,40 @@ describe('The end of a multipart frame', () => {
     }
   });
 
+  it('waits for a split header before decoding any pixels', async () => {
+    await load(
+      'header',
+      { contentType, pieces: cut(body, 17) },
+      {
+        retrieveOptions: { initialChunkSize: 1 } as never,
+      }
+    );
+    expect(decoded[0].bytes.length).toBeGreaterThan(0);
+    expect(decoded.at(-1).bytes).toEqual(Array.from(frame));
+  });
+
+  it('keeps a boundary name or an unfinished delimiter inside the pixels', async () => {
+    const pixels = join(
+      frame,
+      bytesOf(`--${BOUNDARY}\r\n--${BOUNDARY}x`),
+      frame
+    );
+    const { body } = FORMATS.multipart(pixels);
+    await load('lookalike', { contentType, pieces: cut(body, 31) });
+    expect(decoded.at(-1).bytes).toEqual(Array.from(pixels));
+  });
+
+  it('rejects a response that stops inside the closing delimiter', async () => {
+    const bytes = body.slice(0, -3);
+    await expect(
+      load('half-delimiter', {
+        contentType,
+        pieces: [bytes],
+        length: bytes.length,
+      })
+    ).rejects.toThrow('terminating boundary not found');
+  });
+
   it('that never comes fails the load, and gives no whole image', async () => {
     const isShown = jest.fn();
 
@@ -431,6 +478,18 @@ describe('The end of a multipart frame', () => {
 });
 
 describe('Several streamed frames', () => {
+  it('retries a failed progressive decode at EOF even if no bytes follow', async () => {
+    const frame = makeFrame(600);
+    const { contentType, body } = FORMATS['one part'](frame);
+    (createImage as jest.Mock).mockRejectedValueOnce(
+      new Error('partial frame')
+    );
+    const image = await load('retry-decode', { contentType, pieces: [body] });
+    expect(createImage).toHaveBeenCalledTimes(2);
+    expect(decoded.at(-1).bytes).toEqual(Array.from(frame));
+    expect(image.imageQualityStatus).toBe(FULL_RESOLUTION);
+  });
+
   it('at the same time do not share their bytes', async () => {
     const frames = [makeFrame(500), makeFrame(501).reverse(), makeFrame(90)];
 

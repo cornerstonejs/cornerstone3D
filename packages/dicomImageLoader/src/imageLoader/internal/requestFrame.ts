@@ -20,8 +20,9 @@ export default function requestFrame(
   stream: typeof streamRequestForDecode,
   watch?: DownloadWatch
 ) {
+  options ??= {};
   const { streamingData, retrieveOptions = {} as Types.RetrieveOptions } =
-    options || {};
+    options;
   const headers = {
     Accept: mediaType,
   };
@@ -40,14 +41,15 @@ export default function requestFrame(
     url = url.replace('/frames/', retrieveOptions.framesPath);
   }
 
-  // Swap the streaming data out if a new instance starts.
-  if (streamingData?.url !== url) {
+  // Only consecutive ranges for the same resource share a prefix. A full
+  // request starts a new representation, even if the URL did not change.
+  const isRange =
+    (retrieveOptions as Types.RangeRetrieveOptions).rangeIndex !== undefined;
+  if (!isRange || streamingData?.url !== url) {
     options.streamingData = { url };
   }
 
-  if (
-    (retrieveOptions as Types.RangeRetrieveOptions).rangeIndex !== undefined
-  ) {
+  if (isRange) {
     return rangeRequest(url, imageId, headers, options, watch);
   }
 

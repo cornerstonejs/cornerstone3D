@@ -211,6 +211,7 @@ function loadImageFromNetwork(
     uncompressedIterator.generate(async (it) => {
       let lastDecodeLevel = 10;
       let lastDecodeTime = 0;
+      let lastFrameLength: number;
       for await (const result of compressedIt) {
         const {
           imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION,
@@ -259,12 +260,22 @@ function loadImageFromNetwork(
             // The request gives each decode bytes of its own.
             transferPixelData: true,
           };
-          const image = (await createImage(
-            imageId,
-            result.readPixelData?.() ?? result.pixelData,
-            transferSyntax,
-            useOptions
-          )) as DICOMLoaderIImage;
+          // An unknown-length stream can report EOF separately from its
+          // last bytes. Within this stream the frame only grows. Reuse a
+          // successful decode of the same bytes at the same level, keeping
+          // the earlier image's quality status intact.
+          const unchanged =
+            result.frameLength !== undefined &&
+            result.frameLength === lastFrameLength &&
+            decodeLevel === lastDecodeLevel;
+          const image = unchanged
+            ? { ...it.getRecent() }
+            : ((await createImage(
+                imageId,
+                result.readPixelData?.() ?? result.pixelData,
+                transferSyntax,
+                useOptions
+              )) as DICOMLoaderIImage);
 
           // add the loadTimeInMS property
           const end = new Date().getTime();
@@ -275,6 +286,7 @@ function loadImageFromNetwork(
           // The iteration is done even if the image itself isn't done yet
           it.add(image, done);
           lastDecodeLevel = decodeLevel;
+          lastFrameLength = result.frameLength;
           // Timed from the end of the decode, so a decode slower than the
           // interval does not immediately qualify the next chunk.
           lastDecodeTime = Date.now();

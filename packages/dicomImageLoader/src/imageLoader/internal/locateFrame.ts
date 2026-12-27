@@ -42,9 +42,18 @@ export default function locateFrame(
   let { tokenIndex, responseHeaders, boundary, multipartContentType } = options;
 
   // First look for the multipart mime header
-  tokenIndex ||= findIndexOfString(response, '\r\n\r\n');
+  tokenIndex ||= findIndexOfString(response, '\r\n\r\n', searchedLength - 3);
 
   if (tokenIndex === -1) {
+    if (isPartial) {
+      // The first chunk can end in the header, before any pixel bytes.
+      return {
+        contentType,
+        extractDone: false,
+        start: response.length,
+        end: response.length,
+      };
+    }
     throw new Error('invalid response - no multipart mime header');
   }
 
@@ -60,12 +69,19 @@ export default function locateFrame(
   }
   const offset = tokenIndex + 4; // skip over the \r\n\r\n
 
-  // find the terminal boundary marker
-  const endIndex = findIndexOfString(
-    response,
-    boundary,
-    Math.max(offset, searchedLength - boundary.length)
-  );
+  // A boundary name alone can occur in the pixel data. A delimiter starts
+  // on its own line and ends in "--" (last part) or CRLF (next part).
+  const marker = `\r\n${boundary}`;
+  let from = Math.max(offset, searchedLength - marker.length - 1);
+  let endIndex = findIndexOfString(response, marker, from);
+  while (endIndex !== -1) {
+    from = endIndex + marker.length;
+    const suffix = String.fromCharCode(response[from], response[from + 1]);
+    if (suffix === '--' || suffix === '\r\n') {
+      break;
+    }
+    endIndex = findIndexOfString(response, marker, from);
+  }
 
   if (endIndex === -1 && !isPartial) {
     throw new Error('invalid response - terminating boundary not found');
@@ -90,8 +106,7 @@ export default function locateFrame(
     boundary,
     multipartContentType,
     start: offset,
-    // Exclude the \r\n as well as the boundary
-    end: endIndex - 2,
+    end: endIndex === -1 ? response.length : endIndex,
   };
 }
 

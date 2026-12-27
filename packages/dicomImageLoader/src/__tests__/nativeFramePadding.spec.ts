@@ -56,6 +56,19 @@ describe.each([
     expect(pixelData.length).toBe(27);
   });
 
+  it.each([8, 16, 32])(
+    'rejects a truncated %d-bit grayscale frame',
+    async (bitsAllocated) => {
+      const expected = (9 * bitsAllocated) / 8;
+      await expect(
+        decode(
+          frame({ samplesPerPixel: 1, bitsAllocated }),
+          bytes(expected - 1, false)
+        )
+      ).rejects.toThrow(`expected ${expected}`);
+    }
+  );
+
   it('keeps a shorter YBR_FULL_422 frame, which has two samples per pixel', async () => {
     const { pixelData } = await decode(
       frame({ photometricInterpretation: 'YBR_FULL_422' }),
