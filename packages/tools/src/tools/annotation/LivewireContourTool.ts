@@ -38,6 +38,7 @@ import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
 import type { AnnotationStyle } from '../../types/AnnotationStyle';
 import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
 import { throttle } from '../../utilities';
+import { getMeasurementLine } from '../../utilities/builtInText';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -1218,7 +1219,7 @@ function defaultGetTextLines(data, targetId): string[] {
   const textLines: string[] = [];
 
   if (area) {
-    const areaLine = `Area: ${csUtils.roundNumber(area)} ${areaUnit}`;
+    const areaLine = getMeasurementLine('area', area, areaUnit);
 
     textLines.push(areaLine);
   }

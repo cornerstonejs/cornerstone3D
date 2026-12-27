@@ -20,6 +20,7 @@ import {
 import { state } from '../../store/state';
 import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
 import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { promptForAnnotationText } from '../../utilities/builtInText';
 
 import {
   resetElementCursor,
@@ -491,11 +492,11 @@ class KeyImageTool extends AnnotationTool {
 }
 
 function getTextCallback(doneChangingTextCallback) {
-  return doneChangingTextCallback(prompt('Enter your annotation:'));
+  return doneChangingTextCallback(promptForAnnotationText());
 }
 
 function changeTextCallback(data, eventData, doneChangingTextCallback) {
-  return doneChangingTextCallback(prompt('Enter your annotation:'));
+  return doneChangingTextCallback(promptForAnnotationText());
 }
 
 export default KeyImageTool;

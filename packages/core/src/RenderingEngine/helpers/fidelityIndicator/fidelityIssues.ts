@@ -24,6 +24,7 @@ export function voiLUTFunctionIssueOf(
   return {
     code: 'unknownVOILUTFunction',
     message: `The metadata gives an unknown VOI LUT function "${value}". The default display uses LINEAR.`,
+    values: { value: String(value) },
   };
 }
 

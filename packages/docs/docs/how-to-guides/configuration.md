@@ -10,6 +10,128 @@ Cornerstone Core accepts configuration through its `init` function. Pass the
 configuration on the first call to `init`; subsequent calls return immediately
 after Cornerstone has been initialized.
 
+## Translations
+
+Cornerstone shows some text to the user, for example the labels of the
+measurements and the fidelity indicator. This text is in English. To show it in
+a different language, give a `translate` function to the `init` function of
+`@cornerstonejs/core`. `@cornerstonejs/tools` uses the same function.
+
+```ts
+import { init } from '@cornerstonejs/core';
+import i18next from 'i18next';
+
+init({
+  translate: (key, defaultText, values) =>
+    i18next.t(key, {
+      defaultValue: defaultText,
+      interpolation: { escapeValue: false },
+      ...values,
+    }),
+});
+```
+
+The function gets these arguments, and returns the text to show:
+
+- `key` identifies the text, for example `measurement.area`.
+- `defaultText` is the complete English text.
+- `values` holds the variable parts of the text, if it has any. For example, the
+  text `42% of data arrived.` has the values `{ percent: 42 }`, so a translation
+  can be `{{percent}} % der Daten geladen.`
+
+`percent` is a number. The other values are text. `zoomFactor`, `x`, `y` and `z`
+are already rounded, for example `2.0`. Do not use a number formatter for `x`,
+`y` and `z`: a reduction factor can be `<1.01`, which gives `NaN`.
+
+When the function throws, or returns a blank text or `undefined`, Cornerstone
+shows the English text. Cornerstone writes the result as plain text, not as HTML.
+
+Cornerstone calls the function each time that it draws a text, so the function
+must be fast. After a change of the language, render the viewports, for example
+with `renderingEngine.render()`. The measurements, the fidelity indicator and the
+status text of a WSI viewport then show the new language, and you do not create
+the annotations again.
+
+The function does not get the numbers and the units of a measurement. They keep
+the English format. This includes unit words such as `voxels`, `seconds`,
+`percent`, `raw` and `unitless`, and the calibration note after a unit, for
+example `cm US Region`.
+
+### Keys
+
+| Key                                    | English text                                                                             | Values        |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- | ------------- |
+| `measurement.area`                     | Area                                                                                     |               |
+| `measurement.mean`                     | Mean                                                                                     |               |
+| `measurement.max`                      | Max                                                                                      |               |
+| `measurement.min`                      | Min                                                                                      |               |
+| `measurement.stdDev`                   | Std Dev                                                                                  |               |
+| `measurement.perimeter`                | Perimeter                                                                                |               |
+| `measurement.radius`                   | Radius                                                                                   |               |
+| `measurement.length`                   | L                                                                                        |               |
+| `measurement.width`                    | W                                                                                        |               |
+| `measurement.obliqueNotSupported`      | Oblique not supported                                                                    |               |
+| `measurement.incompleteAngle`          | Incomplete Angle                                                                         |               |
+| `annotation.enterText`                 | Enter your annotation:                                                                   |               |
+| `segmentation.unnamedSegment`          | (unnamed segment)                                                                        |               |
+| `magnify.zoomFactor`                   | Zoom factor 1.5                                                                          | `zoomFactor`  |
+| `wsi.initial`                          | Initial                                                                                  |               |
+| `wsi.loading`                          | Loading                                                                                  |               |
+| `fidelity.label.low`                   | Low Fidelity                                                                             |               |
+| `fidelity.label.transientLow`          | Transient Low Fidelity                                                                   |               |
+| `fidelity.data.image`                  | Image                                                                                    |               |
+| `fidelity.data.labelmap`               | Labelmap                                                                                 |               |
+| `fidelity.details.fullDetail`          | Image is at full available detail.                                                       |               |
+| `fidelity.details.noData`              | No image data in this viewport yet                                                       |               |
+| `fidelity.details.loading`             | Image is still loading.                                                                  |               |
+| `fidelity.details.otherDataLoading`    | Other data is still loading.                                                             |               |
+| `fidelity.details.progress`            | 42% of data arrived.                                                                     | `percent`     |
+| `fidelity.details.reduction`           | Reduction: x/2, y/2, z/4                                                                 | `x`, `y`, `z` |
+| `fidelity.details.waitingHelps`        | Waiting should improve the image.                                                        |               |
+| `fidelity.details.waitingDoesNotHelp`  | Waiting will not improve the image.                                                      |               |
+| `fidelity.details.missingFrames`       | Missing frame(s)                                                                         |               |
+| `fidelity.details.interaction`         | Detail is reduced while you interact.                                                    |               |
+| `fidelity.details.interactionEnds`     | Full detail returns when interaction stops.                                              |               |
+| `fidelity.details.displaySpeed`        | Detail is reduced to keep the display fast.                                              |               |
+| `fidelity.details.lossyDecode`         | Image uses reduced decode quality.                                                       |               |
+| `fidelity.details.deviceLimit`         | Image detail is reduced to fit the limits of this device.                                |               |
+| `fidelity.details.memoryLimit`         | Image detail is reduced to fit the available memory.                                     |               |
+| `fidelity.details.temporarilyReduced`  | Image detail is temporarily reduced.                                                     |               |
+| `fidelity.details.reduced`             | Image detail is reduced.                                                                 |               |
+| `fidelity.issue.unknownVOILUTFunction` | The metadata gives an unknown VOI LUT function "CUBIC". The default display uses LINEAR. | `value`       |
+
+An image loader can add its own display issues to `image.fidelityIssues`. The key
+of such an issue is `fidelity.issue.<code>`.
+
+### Labels of statistics
+
+The `label` of a statistic, for example `Max Pixel`, is always in English,
+because a web worker computes many of the statistics, and annotations store
+them. To show a statistic in your application, use `getStatisticLabel`. It gives
+the label through the `translate` function, with the key `statistics.<name>`:
+
+```ts
+import { utilities } from '@cornerstonejs/tools';
+
+const text = `${utilities.getStatisticLabel(stats.max)}: ${stats.max.value}`;
+```
+
+The names with a label are `min`, `max`, `mean`, `stdDev`, `median`, `skewness`,
+`kurtosis`, `count`, `maxLPS`, `minLPS`, `center`, `volume`, `peakValue`,
+`peakLPS` and `lesionGlycolysis`.
+
+### Text of your own tools
+
+A custom tool can use the same function:
+
+```ts
+import { utilities } from '@cornerstonejs/core';
+
+const label = utilities.translate('myTool.depth', 'Depth');
+```
+
+Call it when you draw the text, and do not store the result in the annotation.
+
 ## Logging
 
 Cornerstone writes its messages with [loglevel](https://github.com/pimterry/loglevel),

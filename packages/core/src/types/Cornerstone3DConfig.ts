@@ -8,6 +8,19 @@ interface LossyDownsampling {
   interleavedLoading?: boolean;
 }
 
+/** The variable parts of a built-in text, by name. */
+type TranslationValues = Record<string, string | number>;
+
+/**
+ * Gives the text to show for a built-in text. See `translate` of the
+ * configuration.
+ */
+type TranslateFunction = (
+  key: string,
+  defaultText: string,
+  values?: TranslationValues
+) => string | undefined;
+
 interface Cornerstone3DConfig {
   /**
    * Whether the device is mobile or not.
@@ -257,6 +270,27 @@ interface Cornerstone3DConfig {
    */
   // eslint-disable-next-line
   peerImport?: (moduleId: string) => Promise<any>;
+
+  /**
+   * Translates the texts that Cornerstone shows to the user, for example the
+   * labels of the measurements and the fidelity indicator. Cornerstone tools
+   * uses this hook too. Without it, every text is in English.
+   *
+   * - `key` identifies the text, for example `measurement.area`.
+   * - `defaultText` is the complete English text.
+   * - `values` holds the variable parts of the text, for example
+   *   `{ percent: 42 }` for `42% of data arrived.`
+   *
+   * An error or a blank result shows `defaultText`. Cornerstone calls the hook each time
+   * that it draws a text, so keep it fast, and render the viewports after a
+   * change of the language.
+   */
+  translate?: TranslateFunction;
 }
 
-export type { Cornerstone3DConfig as default, LossyDownsampling };
+export type {
+  Cornerstone3DConfig as default,
+  LossyDownsampling,
+  TranslateFunction,
+  TranslationValues,
+};

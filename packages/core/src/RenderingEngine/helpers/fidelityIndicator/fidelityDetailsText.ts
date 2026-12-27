@@ -1,4 +1,5 @@
 import type { Point3, ViewportFidelityState } from '../../../types';
+import translate from '../../../utilities/translate';
 import {
   type FidelityLine,
   formatReductionFactor,
@@ -6,6 +7,41 @@ import {
   lineHasData,
   lineKind,
 } from './fidelityIndicatorState';
+
+/** The fixed sentences of the details, by the last part of their key. */
+const TEXTS = {
+  fullDetail: 'Image is at full available detail.',
+  noData: 'No image data in this viewport yet',
+  loading: 'Image is still loading.',
+  otherDataLoading: 'Other data is still loading.',
+  waitingHelps: 'Waiting should improve the image.',
+  waitingDoesNotHelp: 'Waiting will not improve the image.',
+  missingFrames: 'Missing frame(s)',
+  interaction: 'Detail is reduced while you interact.',
+  interactionEnds: 'Full detail returns when interaction stops.',
+  displaySpeed: 'Detail is reduced to keep the display fast.',
+  lossyDecode: 'Image uses reduced decode quality.',
+  deviceLimit: 'Image detail is reduced to fit the limits of this device.',
+  memoryLimit: 'Image detail is reduced to fit the available memory.',
+  temporarilyReduced: 'Image detail is temporarily reduced.',
+  reduced: 'Image detail is reduced.',
+};
+
+function textOf(name: keyof typeof TEXTS): string {
+  return translate(`fidelity.details.${name}`, TEXTS[name]);
+}
+
+/** The keys of the line labels that core gives. */
+const DATA_LABEL_KEYS: Record<string, string> = {
+  Image: 'fidelity.data.image',
+  Labelmap: 'fidelity.data.labelmap',
+};
+
+function dataLabelOf({ label }: FidelityLine): string {
+  const key = DATA_LABEL_KEYS[label];
+
+  return key ? translate(key, label) : label;
+}
 
 /**
  * Clinician-facing hover details from the absolute fidelity record
@@ -17,83 +53,85 @@ export function fidelityDetailsTextOf(
 ): string {
   if (!state.cause && !state.magnitude && !state.progressive) {
     if (state.shownState === 'done' || state.lossy === false) {
-      return 'Image is at full available detail.';
+      return textOf('fullDetail');
     }
 
-    return 'No image data in this viewport yet';
+    return textOf('noData');
   }
 
   // A reduced texture keeps `cause` and `magnitude` at every zoom; the
   // verdict decides whether the reduction is visible.
   if (state.shownState === 'done' || state.lossy === false) {
-    return 'Image is at full available detail.';
+    return textOf('fullDetail');
   }
 
   const parts: string[] = [];
   const multi =
-    lines && lines.length > 1
-      ? lines.map((line) => line.label).filter(Boolean)
-      : [];
+    lines && lines.length > 1 ? lines.map(dataLabelOf).filter(Boolean) : [];
 
   if (multi.length > 1) {
     parts.push(multi.join(', '));
   }
 
   // Every issue shows, also when another cause decides the label.
-  parts.push(...(state.issues ?? []).map((issue) => issue.message));
+  parts.push(
+    ...(state.issues ?? []).map(({ code, message, values }) =>
+      translate(`fidelity.issue.${code}`, message, values)
+    )
+  );
 
   switch (state.cause) {
     case 'incompleteLoad':
-      parts.push('Image is still loading.');
+      parts.push(textOf('loading'));
       parts.push(...progressLines(state));
-      parts.push('Waiting should improve the image.');
+      parts.push(textOf('waitingHelps'));
       break;
     case 'missingFrames':
-      parts.push('Missing frame(s)');
+      parts.push(textOf('missingFrames'));
       parts.push(...progressLines(state));
-      parts.push('Waiting will not improve the image.');
+      parts.push(textOf('waitingDoesNotHelp'));
       break;
     case 'performanceTarget':
       if (state.transient) {
-        parts.push('Detail is reduced while you interact.');
+        parts.push(textOf('interaction'));
         parts.push(...magnitudeLines(state.magnitude));
-        parts.push('Full detail returns when interaction stops.');
+        parts.push(textOf('interactionEnds'));
       } else {
-        parts.push('Detail is reduced to keep the display fast.');
-        parts.push('Waiting will not improve the image.');
+        parts.push(textOf('displaySpeed'));
+        parts.push(textOf('waitingDoesNotHelp'));
       }
       break;
     case 'lossyDecode':
-      parts.push('Image uses reduced decode quality.');
+      parts.push(textOf('lossyDecode'));
       parts.push(...magnitudeLines(state.magnitude));
       parts.push(...waitLine(state.transient));
       break;
     case 'deviceTextureLimit':
-      parts.push('Image detail is reduced to fit the limits of this device.');
+      parts.push(textOf('deviceLimit'));
       parts.push(...magnitudeLines(state.magnitude));
-      parts.push('Waiting will not improve the image.');
+      parts.push(textOf('waitingDoesNotHelp'));
       break;
     case 'displayIssue':
-      parts.push('Waiting will not improve the image.');
+      parts.push(textOf('waitingDoesNotHelp'));
       break;
     case 'memoryBudget':
-      parts.push('Image detail is reduced to fit the available memory.');
+      parts.push(textOf('memoryLimit'));
       parts.push(...magnitudeLines(state.magnitude));
-      parts.push('Waiting will not improve the image.');
+      parts.push(textOf('waitingDoesNotHelp'));
       break;
     default:
       if (state.transient) {
-        parts.push('Image detail is temporarily reduced.');
+        parts.push(textOf('temporarilyReduced'));
         parts.push(...progressLines(state));
         parts.push(...magnitudeLines(state.magnitude));
-        parts.push('Waiting should improve the image.');
+        parts.push(textOf('waitingHelps'));
       } else if (state.magnitude && isReduced(state.magnitude)) {
-        parts.push('Image detail is reduced.');
+        parts.push(textOf('reduced'));
         parts.push(...magnitudeLines(state.magnitude));
       } else if (state.progressive) {
         parts.push(...progressLines(state));
       } else {
-        parts.push('Image is at full available detail.');
+        parts.push(textOf('fullDetail'));
       }
       break;
   }
@@ -103,7 +141,7 @@ export function fidelityDetailsTextOf(
     !state.transient &&
     lines?.some((line) => lineHasData(line) && lineKind(line) === 'loading')
   ) {
-    parts.push('Other data is still loading.');
+    parts.push(textOf('otherDataLoading'));
   }
 
   return parts.filter(Boolean).join('\n');
@@ -118,7 +156,11 @@ function progressLines(state: ViewportFidelityState): string[] {
 
   const percent = Math.min(99, Math.floor(100 * fraction));
 
-  return [`${percent}% of data arrived.`];
+  return [
+    translate('fidelity.details.progress', `${percent}% of data arrived.`, {
+      percent,
+    }),
+  ];
 }
 
 function magnitudeLines(magnitude?: Point3): string[] {
@@ -126,14 +168,20 @@ function magnitudeLines(magnitude?: Point3): string[] {
     return [];
   }
 
+  const [x, y, z] = magnitude.map(formatAxis);
+
   return [
-    `Reduction: x/${formatAxis(magnitude[0])}, y/${formatAxis(magnitude[1])}, z/${formatAxis(magnitude[2])}`,
+    translate(
+      'fidelity.details.reduction',
+      `Reduction: x/${x}, y/${y}, z/${z}`,
+      { x, y, z }
+    ),
   ];
 }
 
 function waitLine(transient?: boolean): string[] {
   if (transient) {
-    return ['Waiting should improve the image.'];
+    return [textOf('waitingHelps')];
   }
 
   return [];

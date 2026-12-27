@@ -54,6 +54,10 @@ import { BSpline } from './splines/BSpline';
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
 import { triggerAnnotationRenderForViewportIds } from '../../utilities';
 import { convertContourSegmentationAnnotation } from '../../utilities/contourSegmentation';
+import {
+  getMeasurementLine,
+  getObliqueNotSupportedLine,
+} from '../../utilities/builtInText';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -1508,8 +1512,8 @@ function defaultGetTextLines(data, targetId): string[] {
 
   if (area) {
     const areaLine = isEmptyArea
-      ? `Area: Oblique not supported`
-      : `Area: ${utilities.roundNumber(area)} ${areaUnit}`;
+      ? getObliqueNotSupportedLine('area')
+      : getMeasurementLine('area', area, areaUnit);
 
     textLines.push(areaLine);
   }

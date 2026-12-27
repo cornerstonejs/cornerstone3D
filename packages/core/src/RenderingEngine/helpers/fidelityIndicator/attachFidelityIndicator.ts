@@ -4,12 +4,13 @@ import { getConfiguration } from '../../../init';
 import type { IViewport, Point3 } from '../../../types';
 import { buildViewportFidelityState } from './buildViewportFidelityState';
 import { fidelityDetailsTextOf } from './fidelityDetailsText';
-import { fidelityLabelOf } from './fidelityLabel';
+import { fidelityLabelToShow } from './fidelityLabel';
 import { ensureFidelityIndicatorStyles } from './fidelityIndicatorStyles';
 import { isLabelmapActorEntry } from './isLabelmapActorEntry';
 import {
   type FidelityDataKind,
   type FidelityLine,
+  type FidelityLineState,
   dataKindOf,
   formatFactor,
   formatFactors,
@@ -34,6 +35,8 @@ const COLORS = {
 /** One view of the fidelity lines: the product text label, or the debug badge. */
 type FidelityView = {
   update: (lines: FidelityLine[]) => void;
+  /** Translates the shown text again, without a read of the lines. */
+  retranslate?: () => void;
   remove: () => void;
 };
 
@@ -151,14 +154,16 @@ function linesOf(viewport: FidelityViewport): FidelityLine[] {
  * Reads fidelity lines from the viewport API and passes them to every view:
  * on attach, on `VIEWPORT_FIDELITY_CHANGED`, and when volume data changes
  * without a render. The product label depends only on the shown state, which
- * the event reports, so only the debug badge (`onRender`) also reads the
- * lines after each render. The indicator never fires the event (FIDELITY-UI-8).
+ * the event reports, so only the debug badge (`verbose`) also reads the
+ * lines after each render. Otherwise a render only translates the label and the
+ * open details again, so that they follow a change of the language. The
+ * indicator never fires the event (FIDELITY-UI-8).
  */
 function subscribeToFidelity(
   viewport: FidelityViewport,
   views: FidelityView[],
   restoreHost: () => void,
-  onRender: boolean
+  verbose: boolean
 ): () => void {
   const { element } = viewport;
   let rafId = 0;
@@ -198,6 +203,14 @@ function subscribeToFidelity(
     updateViews();
   };
 
+  const retranslate = () => {
+    for (const view of views) {
+      view.retranslate?.();
+    }
+  };
+
+  const onRendered = verbose ? schedule : retranslate;
+
   const cleanUp = () => {
     if (disposed) {
       return;
@@ -207,9 +220,7 @@ function subscribeToFidelity(
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    if (onRender) {
-      element.removeEventListener(Events.IMAGE_RENDERED, schedule);
-    }
+    element.removeEventListener(Events.IMAGE_RENDERED, onRendered);
     element.removeEventListener(
       Events.VIEWPORT_FIDELITY_CHANGED,
       onFidelityChanged
@@ -223,9 +234,7 @@ function subscribeToFidelity(
     restoreHost();
   };
 
-  if (onRender) {
-    element.addEventListener(Events.IMAGE_RENDERED, schedule);
-  }
+  element.addEventListener(Events.IMAGE_RENDERED, onRendered);
   element.addEventListener(Events.VIEWPORT_FIDELITY_CHANGED, onFidelityChanged);
   for (const type of VOLUME_DATA_EVENTS) {
     eventTarget.addEventListener(type, onVolumeModified);
@@ -296,8 +305,42 @@ function createProductIndicator(
   host.appendChild(root);
 
   let hovered = false;
-  let lastText: string | undefined;
-  let lastState: string | undefined;
+  let lastText: string | null = null;
+  let lastState: FidelityLineState | 'hidden' = 'hidden';
+  /** The lines in the details, for a translation without a read of the lines. */
+  let detailLines: FidelityLine[] = [];
+
+  const showDetails = (lines: FidelityLine[]) => {
+    const text = clinicianHoverTextOf(lines);
+
+    detailLines = lines;
+
+    if (text !== details.textContent) {
+      details.textContent = text;
+    }
+  };
+
+  const showLabel = (state: FidelityLineState | 'hidden') => {
+    const text = fidelityLabelToShow(state);
+
+    if (text === lastText && state === lastState) {
+      return;
+    }
+
+    lastText = text;
+    lastState = state;
+    label.textContent = text ?? '';
+
+    if (!text) {
+      delete root.dataset.state;
+      // The label is gone, so its tooltip goes too.
+      hovered = false;
+      delete root.dataset.hover;
+      return;
+    }
+
+    root.dataset.state = state;
+  };
 
   for (const type of ['mousedown', 'pointerdown', 'wheel']) {
     root.addEventListener(type, (event) => event.stopPropagation());
@@ -307,7 +350,7 @@ function createProductIndicator(
   root.addEventListener('mouseenter', () => {
     hovered = true;
     root.dataset.hover = 'true';
-    details.textContent = clinicianHoverTextOf(readLines());
+    showDetails(readLines());
   });
   root.addEventListener('mouseleave', () => {
     hovered = false;
@@ -316,30 +359,18 @@ function createProductIndicator(
 
   return {
     update: (lines) => {
-      const state = shownStateOf(lines);
-      const text = fidelityLabelOf(state);
+      showLabel(shownStateOf(lines));
 
-      if (text && hovered) {
-        details.textContent = clinicianHoverTextOf(lines);
+      if (lastText && hovered) {
+        showDetails(lines);
       }
+    },
+    retranslate: () => {
+      showLabel(lastState);
 
-      if (text === lastText && state === lastState) {
-        return;
+      if (lastText && hovered) {
+        showDetails(detailLines);
       }
-
-      lastText = text;
-      lastState = state;
-      label.textContent = text ?? '';
-
-      if (!text) {
-        delete root.dataset.state;
-        // The label is gone, so its tooltip goes too.
-        hovered = false;
-        delete root.dataset.hover;
-        return;
-      }
-
-      root.dataset.state = state;
     },
     remove: () => root.remove(),
   };

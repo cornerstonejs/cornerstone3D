@@ -65,6 +65,10 @@ import {
 import getEllipseWorldCoordinates from '../../utilities/getEllipseWorldCoordinates';
 import sampleAreaAnnotationVoxels from '../../utilities/sampleAreaAnnotationVoxels';
 import { hasValidAreaAnnotationDimensions } from '../../utilities/areaAnnotationShapeUtils';
+import {
+  getMeasurementLine,
+  getObliqueNotSupportedLine,
+} from '../../utilities/builtInText';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -1184,10 +1188,30 @@ class CircleROITool extends AnnotationTool {
   };
 
   static readonly CIRCLE_ROI_METRICS: MetricDefinition[] = [
-    { name: 'Mean', attribute: 'mean', unitAttribute: 'modalityUnit' },
-    { name: 'Max', attribute: 'max', unitAttribute: 'modalityUnit' },
-    { name: 'Min', attribute: 'min', unitAttribute: 'modalityUnit' },
-    { name: 'Std Dev', attribute: 'stdDev', unitAttribute: 'modalityUnit' },
+    {
+      name: 'Mean',
+      nameKey: 'measurement.mean',
+      attribute: 'mean',
+      unitAttribute: 'modalityUnit',
+    },
+    {
+      name: 'Max',
+      nameKey: 'measurement.max',
+      attribute: 'max',
+      unitAttribute: 'modalityUnit',
+    },
+    {
+      name: 'Min',
+      nameKey: 'measurement.min',
+      attribute: 'min',
+      unitAttribute: 'modalityUnit',
+    },
+    {
+      name: 'Std Dev',
+      nameKey: 'measurement.stdDev',
+      attribute: 'stdDev',
+      unitAttribute: 'modalityUnit',
+    },
   ];
 
   static getTextLines = createGetTextLines(CircleROITool.CIRCLE_ROI_METRICS);
@@ -1203,15 +1227,15 @@ function defaultGetTextLines(data, targetIds: string[]): string[] {
 
   if (csUtils.isNumber(radius)) {
     const radiusLine = isEmptyArea
-      ? `Radius: Oblique not supported`
-      : `Radius: ${csUtils.roundNumber(radius)} ${radiusUnit}`;
+      ? getObliqueNotSupportedLine('radius')
+      : getMeasurementLine('radius', radius, radiusUnit);
     textLines.push(radiusLine);
   }
 
   if (csUtils.isNumber(area)) {
     const areaLine = isEmptyArea
-      ? `Area: Oblique not supported`
-      : `Area: ${csUtils.roundNumber(area)} ${areaUnit}`;
+      ? getObliqueNotSupportedLine('area')
+      : getMeasurementLine('area', area, areaUnit);
     textLines.push(areaLine);
   }
 

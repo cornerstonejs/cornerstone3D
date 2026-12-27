@@ -72,6 +72,7 @@ import pickIntensityPointInSlab, {
 } from './pickIntensityPointInSlab';
 
 export * from './defaultGetTextLines';
+export { getStatisticLabel } from './builtInText';
 
 export {
   math,

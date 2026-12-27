@@ -53,6 +53,9 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.annotation.AngleTool'
 );
 
+/** The text in cachedStats for an angle that has no value yet. */
+const INCOMPLETE_ANGLE = 'Incomplete Angle';
+
 class AngleTool extends AnnotationTool {
   static toolName = 'Angle';
 
@@ -887,7 +890,7 @@ class AngleTool extends AnnotationTool {
         .map((worldPos) => csUtils.transformWorldToIndex(imageData, worldPos))
         .some((index) => !csUtils.indexWithinDimensions(index, dimensions));
       cachedStats[targetId] = {
-        angle: isNaN(angle) ? 'Incomplete Angle' : angle,
+        angle: isNaN(angle) ? INCOMPLETE_ANGLE : angle,
       };
     }
 
@@ -912,8 +915,14 @@ function defaultGetTextLines(data, targetId): string[] {
   }
 
   if (isNaN(angle)) {
-    // The verbiage for incomplete angle is set in cachedStats
-    return [`${angle}`];
+    // cachedStats holds the English text. Show the translated text instead, so
+    // that it follows a change of the language. Any other text comes from the
+    // application, and shows as it is.
+    return [
+      angle === INCOMPLETE_ANGLE
+        ? csUtils.translate('measurement.incompleteAngle', INCOMPLETE_ANGLE)
+        : `${angle}`,
+    ];
   }
 
   const textLines = [

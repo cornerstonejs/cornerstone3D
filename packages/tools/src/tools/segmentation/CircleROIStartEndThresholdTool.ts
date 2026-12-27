@@ -60,6 +60,7 @@ import { BasicStatsCalculator } from '../../utilities/math/basic';
 
 import { filterAnnotationsWithinSamePlane } from '../../utilities/planar';
 import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasurementLine } from '../../utilities/builtInText';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -913,10 +914,10 @@ function defaultGetTextLines(data, _context = {}): string[] {
 
   const textLines: string[] = [];
 
-  textLines.push(`Area: ${csUtils.roundNumber(area)} ${areaUnit}`);
-  textLines.push(`Mean: ${csUtils.roundNumber(mean)} ${modalityUnit}`);
-  textLines.push(`Max: ${csUtils.roundNumber(max)} ${modalityUnit}`);
-  textLines.push(`Std Dev: ${csUtils.roundNumber(stdDev)} ${modalityUnit}`);
+  textLines.push(getMeasurementLine('area', area, areaUnit));
+  textLines.push(getMeasurementLine('mean', mean, modalityUnit));
+  textLines.push(getMeasurementLine('max', max, modalityUnit));
+  textLines.push(getMeasurementLine('stdDev', stdDev, modalityUnit));
 
   return textLines;
 }

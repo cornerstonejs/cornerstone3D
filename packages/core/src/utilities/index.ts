@@ -5,6 +5,7 @@ import createVOILUTSequenceTransferFunction from './createVOILUTSequenceTransfer
 import getVoiFromSigmoidRGBTransferFunction from './getVoiFromSigmoidRGBTransferFunction';
 import createLinearRGBTransferFunction from './createLinearRGBTransferFunction';
 import scaleRgbTransferFunction from './scaleRgbTransferFunction';
+import translate from './translate';
 import triggerEvent from './triggerEvent';
 import uuidv4 from './uuidv4';
 import getMinMax from './getMinMax';
@@ -211,6 +212,7 @@ export {
   getVoiFromSigmoidRGBTransferFunction,
   createLinearRGBTransferFunction,
   scaleRgbTransferFunction,
+  translate,
   triggerEvent,
   imageIdToURI,
   fnv1aHash,

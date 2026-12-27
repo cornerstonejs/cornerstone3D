@@ -3,17 +3,48 @@ import { utilities as csUtils } from '@cornerstonejs/core';
 const { isEqual } = csUtils;
 
 export interface MetricDefinition {
+  /** The label in the text line. */
   name: string;
+  /**
+   * The key of `name` for the `translate` hook of the core configuration.
+   * Without a key, `name` shows as it is.
+   */
+  nameKey?: string;
   attribute: string;
   unitAttribute: string;
 }
 
 export const AREA_METRICS: MetricDefinition[] = [
-  { name: 'Area', attribute: 'area', unitAttribute: 'areaUnit' },
-  { name: 'Mean', attribute: 'mean', unitAttribute: 'modalityUnit' },
-  { name: 'Max', attribute: 'max', unitAttribute: 'modalityUnit' },
-  { name: 'Min', attribute: 'min', unitAttribute: 'modalityUnit' },
-  { name: 'Std Dev', attribute: 'stdDev', unitAttribute: 'modalityUnit' },
+  {
+    name: 'Area',
+    nameKey: 'measurement.area',
+    attribute: 'area',
+    unitAttribute: 'areaUnit',
+  },
+  {
+    name: 'Mean',
+    nameKey: 'measurement.mean',
+    attribute: 'mean',
+    unitAttribute: 'modalityUnit',
+  },
+  {
+    name: 'Max',
+    nameKey: 'measurement.max',
+    attribute: 'max',
+    unitAttribute: 'modalityUnit',
+  },
+  {
+    name: 'Min',
+    nameKey: 'measurement.min',
+    attribute: 'min',
+    unitAttribute: 'modalityUnit',
+  },
+  {
+    name: 'Std Dev',
+    nameKey: 'measurement.stdDev',
+    attribute: 'stdDev',
+    unitAttribute: 'modalityUnit',
+  },
 ];
 
 /**
@@ -48,7 +79,9 @@ export function createGetTextLines(
         createMultiResultLine(
           cachedVolumeStats,
           targetIds,
-          metric.name,
+          metric.nameKey
+            ? csUtils.translate(metric.nameKey, metric.name)
+            : metric.name,
           metric.attribute,
           metric.unitAttribute
         )
