@@ -22,6 +22,11 @@ an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
   become `PLANAR`. A viewport input is an object with a `viewportId` or an
   `element`, or one that the file passes to `enableElement` or
   `setViewports`.
+- A single stack passed to `engine.setViewports` gives the ID for an
+  immediate `engine.getStackViewports()[0]` lookup. The step changes it to
+  `engine.getViewport(id)` before stack and volume types both become
+  `PLANAR`. A local list read just once at index zero also qualifies.
+  Multiple viewports, dynamic IDs and reused lists stay manual.
 - An `ORTHOGRAPHIC` viewport input without an orientation gets the 5.x
   default written out: `defaultOptions: { orientation: Enums.OrientationAxis.AXIAL }`,
   or `orientation` added first to its `defaultOptions`.

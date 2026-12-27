@@ -253,7 +253,11 @@ const REPORTED_CORE_NAMES = new Set([
 ]);
 
 /** The removed members of a rendering engine that the transform reports. */
-const REPORTED_ENGINE_MEMBERS = new Set(['renderFrameOfReference']);
+const REPORTED_ENGINE_MEMBERS = new Set([
+  'renderFrameOfReference',
+  'getStackViewports',
+  'getVolumeViewports',
+]);
 
 /** The keys of `setProperties` that are keys of the appearance too. */
 const APPEARANCE_KEYS = new Set([
@@ -1162,7 +1166,11 @@ function reportEngineMembers(run: Run): void {
       REPORTED_ENGINE_MEMBERS.has(name) &&
       isRenderingEngine(node.field('object'))
     ) {
-      reportSite(run, name, node);
+      const rule =
+        name === 'renderFrameOfReference'
+          ? name
+          : `${name}: this pre-5.x accessor is gone. Look up the intended viewport by ID with getViewport(viewportId). A PlanarViewport can display both stacks and volumes`;
+      reportSite(run, rule, node);
     }
   }
 }

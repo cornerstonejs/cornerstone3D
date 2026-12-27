@@ -444,6 +444,33 @@ function typeName(type: string) {
   );
 }
 
+/** Selecting a surface does not install the converter for a labelmap. */
+export function checkSurfaceConversion(
+  run: Run,
+  path: string,
+  call: Node,
+  args: Node[]
+) {
+  if (
+    path === 'segmentation.addSurfaceRepresentationToViewport' ||
+    path === 'segmentation.addSurfaceRepresentationToViewportMap' ||
+    (path === 'segmentation.addSegmentationRepresentations' &&
+      args[1]?.kind() === 'array' &&
+      args[1].children().some((entry) => {
+        const type = fields(entry)?.type;
+        return type && typeName(type.text()) === 'Surface';
+      }))
+  ) {
+    report(
+      run,
+      'review',
+      path +
+        ": to convert a labelmap to a surface, import * as polySeg from '@cornerstonejs/polymorphic-segmentation' and initialize tools with { addons: { polySeg } }. An existing surface needs no conversion",
+      call
+    );
+  }
+}
+
 /** The 5.x volume viewport types, which a 3D viewport has too. */
 const sharedWith3D = new Set([
   'IVolumeViewport',

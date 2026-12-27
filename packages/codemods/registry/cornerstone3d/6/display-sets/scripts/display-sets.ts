@@ -12,10 +12,14 @@ import {
   coreImportOf,
   coreReExports,
   coreSpecifiers,
+  enclosingFunction,
+  isAsyncFunction,
+  isBoundTo,
   isCoreExport,
   isCoreNamespace,
   isOptionalCall,
   isPlainValue,
+  isRenderingEngine,
   isRepeatable,
   memberRule,
   methodCall,
@@ -34,6 +38,9 @@ import type { Node } from './lib.ts';
 
 /** Sites that the reader changes. */
 const manual = new HeldMetric(useMetricAtom('cornerstone3d-6-manual'));
+
+/** Mounts that now delay the final render and the end of setup. */
+const review = new HeldMetric(useMetricAtom('cornerstone3d-6-review'));
 
 /** The data members of the legacy viewports that the transform reports. */
 const REPORTED_MEMBERS = new Set([
@@ -414,11 +421,8 @@ function withoutParentheses(node: Node): Node {
  * so is a name that a write can change (a `let`, a `var`, a written
  * parameter) when an argument can run code, such as a getter that assigns
  * it; an image list that is not a plain value is read once into a `const`,
- * as the old call read each once and in that order. A call that is not
- * awaited is reported: 5.x set the image ids and the index before its
- * promise, so the code after it saw them, where a 6.0 viewport shows nothing
- * before its mount ends, and only the reader knows which of the two the code
- * needs.
+ * as the old call read each once and in that order. Leave an unawaited
+ * mount manual unless the only remaining operation is its render.
  */
 function rewriteSetStack(
   run: Run,
@@ -435,7 +439,11 @@ function rewriteSetStack(
         ? 'a spread argument'
         : args.length < 1 || args.length > 2
           ? 'the arguments'
-          : !statementInfo?.awaited
+          : !statementInfo?.awaited &&
+              !(
+                statementInfo &&
+                endsWithRender(statementInfo.statement, object, true)
+              )
             ? 'not awaited'
             : undefined);
   const registry = reason
@@ -501,6 +509,15 @@ function rewriteSetStack(
     manual.increment(site(run.root, 'setStack', call));
     return;
   }
+  if (!statementInfo.awaited) {
+    review.increment(
+      site(
+        run.root,
+        'setStack: the final render now waits for setDisplaySets. Check setup timing and mount failures',
+        call
+      )
+    );
+  }
   manual.increment(
     site(
       run.root,
@@ -511,10 +528,73 @@ function rewriteSetStack(
 }
 
 /**
- * Rewrites `viewport.setVolumes([{ volumeId }])` in a statement to the
- * registration of a display set under the volume id and its mount. A call
- * that is not awaited is reported: the code after it saw the camera of a 5.x
- * volume viewport, where a 6.0 viewport has no view before its mount ends.
+ * An async setup may end with setStack or setVolumes followed only by a
+ * render. The render needs the mounted view in 6.0. Require both
+ * statements directly in the function body so no other work, including a
+ * finally block or another loop iteration, is moved behind the mount.
+ */
+function endsWithRender(
+  statement: Node,
+  object: Node,
+  allowEngine = false
+): boolean {
+  const fn = enclosingFunction(statement);
+  const body = statement.parent();
+
+  if (
+    !fn ||
+    !isAsyncFunction(fn) ||
+    fn.children().some((child) => child.kind() === '*') ||
+    fn.field('body')?.id() !== body.id() ||
+    object.kind() !== 'identifier'
+  ) {
+    return false;
+  }
+
+  const statements = body
+    .children()
+    .filter((child) => child.isNamed() && child.kind() !== 'comment');
+  const last = statements.at(-1);
+
+  if (
+    statements.at(-2)?.id() !== statement.id() ||
+    last?.kind() !== 'expression_statement'
+  ) {
+    return false;
+  }
+
+  const expression = last
+    .children()
+    .find((child) => child.isNamed() && child.kind() !== 'comment');
+  const render = expression && methodCall(expression);
+  const binding = stableBinding(object);
+
+  if (
+    !binding ||
+    render?.method !== 'render' ||
+    render.args.length ||
+    isOptionalCall(expression)
+  )
+    return false;
+  if (isBoundTo(render.object, binding)) return true;
+
+  // Older stack examples end with engine.render() after a getViewport lookup.
+  const value = binding.parent()?.field('value');
+  const lookup = value && methodCall(value);
+  if (
+    !allowEngine ||
+    lookup?.method !== 'getViewport' ||
+    lookup.object.kind() !== 'identifier' ||
+    !isRenderingEngine(lookup.object)
+  )
+    return false;
+  const engine = stableBinding(lookup.object);
+  return Boolean(engine && isBoundTo(render.object, engine));
+}
+
+/**
+ * Registers and mounts a single volume. Except for a final render, keep
+ * unawaited calls manual because other code may depend on the old timing.
  */
 function rewriteSetVolumes(
   run: Run,
@@ -525,6 +605,9 @@ function rewriteSetVolumes(
   const statementInfo = statementOfCall(call);
   const { volumeId, reason: inputReason } = singleVolumeId(args[0]);
   const imageIds = volumeId ? imageIdsOfVolume(run, volumeId, call) : undefined;
+  const waitsForMount =
+    statementInfo &&
+    (statementInfo.awaited || endsWithRender(statementInfo.statement, object));
   const reason =
     statementReason(call) ??
     (args.length !== 1
@@ -532,7 +615,7 @@ function rewriteSetVolumes(
       : (inputReason ??
         (!imageIds
           ? 'the image ids of the volume are not known'
-          : !statementInfo?.awaited
+          : !waitsForMount
             ? 'not awaited'
             : undefined)));
   const family = viewportFamily(object);
@@ -569,6 +652,14 @@ function rewriteSetVolumes(
 
   if (!run.edits.add(edit)) {
     manual.increment(site(run.root, 'setVolumes', call));
+  } else if (!statementInfo.awaited) {
+    review.increment(
+      site(
+        run.root,
+        'setVolumes: the final render now waits for setDisplaySets. Check callers that rely on setup completing earlier and handle mount failures',
+        call
+      )
+    );
   }
 }
 
@@ -951,8 +1042,8 @@ function reportPresenceChecks(run: Run): void {
  * Rewrites the data calls of the legacy viewports: `setStack`, `setVolumes`
  * and `setVolumesForViewports` in their common shapes become a registered
  * display set and `setDisplaySets`, `setVideo` and `setEcg` become
- * `setDisplaySets`, each only where the code waits for its promise or hands
- * it on. Every other shape and the other data calls are reported.
+ * `setDisplaySets`. Report new waits before a final render for review and
+ * leave other unawaited calls manual.
  */
 const codemod: Codemod<TSX> = (root) => {
   const rootNode = root.root();
@@ -977,4 +1068,4 @@ const codemod: Codemod<TSX> = (root) => {
   return rootNode.commitEdits([...run.edits.all(), ...importEdits]);
 };
 
-export default analysed(codemod, manual);
+export default analysed(codemod, manual, review);

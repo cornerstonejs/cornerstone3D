@@ -20,6 +20,7 @@ import {
   segmentationChanges,
   liftConfig,
   checkSegmentOptions,
+  checkSurfaceConversion,
 } from './segmentations.ts';
 import { rewriteSignature } from './display-signatures.ts';
 import { reportDrawingChange, reportInheritedMembers } from './drawing.ts';
@@ -789,6 +790,7 @@ export function rewrite(run: Run) {
     checkRowLoop(run, path, call);
     checkLabelLookup(run, path, call);
     checkOverwriteMode(run, path, args);
+    checkSurfaceConversion(run, path, call, args);
     if (isInterpolation) {
       movePreview(run, call, args[0], unsafe);
       continue;

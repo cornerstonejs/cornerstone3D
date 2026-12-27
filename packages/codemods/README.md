@@ -54,6 +54,49 @@ codemod @cornerstonejs/cornerstone3d-5
 codemod @cornerstonejs/cornerstone3d-5-generic-viewport
 ```
 
+### React and Next.js example projects
+
+The [Vite React example](https://github.com/cornerstonejs/vite-react-cornerstone3d)
+and [Next.js example](https://github.com/cornerstonejs/nextjs-cornerstone3d)
+use older 2.x viewers. For those projects, use `--example-project` with one
+project root and the full workflow. This option requires `"private": true` in
+`package.json` and updates the dependency versions there. Run the CLI
+through npm exec so an old dependency conflict
+in the example cannot prevent the migration from starting.
+
+```sh
+npm exec --yes --package='@cornerstonejs/codemods@~6.0.0-0' -- cornerstone-migrate --example-project --dry-run --diff ../preview.patch --json ../preview.json .
+```
+
+Review the patch, including the dependency and public data URL changes.
+Use the same codemods version to apply it. The CLI leaves installation
+and lockfile updates to the project's package manager.
+
+```sh
+npm exec --yes --package='@cornerstonejs/codemods@~6.0.0-0' -- cornerstone-migrate --example-project --diff ../applied.patch --json ../applied.json .
+npm install
+npm run lint
+npm run build
+npm run dev
+```
+
+- **React** — Open `/` for DICOM and `/?nifti` for the previously commented
+  NIfTI viewer. The migration updates the two retired public sample URLs,
+  keeps the first NIfTI time point and removes an unused Rollup 2 plugin
+  from the Rollup 4 example.
+- **Next.js** — Open `/` before `/polyseg` and also try loading `/polyseg`
+  directly. Both entry points initialize PolySeg. Paint on each plane,
+  convert to a surface, switch routes and reopen the viewer. The migration
+  shares identical public series requests across the two pages and releases
+  the viewer and mask on unmount.
+
+The option scans `src` for Vite and the existing `app`, `lib` and `src`
+directories for Next.js. It aligns the example's Cornerstone runtime packages
+with the installed codemods version. It leaves React, Next.js, Vite and their
+bundler settings in place. Existing effects with cleanup, partial labelmap
+maps, custom tool initialization and visible 3D anatomy need separate review.
+The regular source migration leaves manifests and sample URLs unchanged.
+
 ## Registry Packages
 
 This workspace currently includes:

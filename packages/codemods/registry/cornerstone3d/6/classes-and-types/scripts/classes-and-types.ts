@@ -1364,9 +1364,13 @@ function coreNestedType(
 
 /**
  * Rewrites the nested types of the core: the removed `Types` interfaces, the
- * renamed ones, and the classes read through the core namespace.
+ * renamed ones, and the classes read through the core namespace. Return
+ * exactly the replaced types. A larger cast edit can keep other Types
+ * references in the arguments of getViewport.
  */
-function rewriteNestedTypes(run: Run): void {
+function rewriteNestedTypes(run: Run): Set<number> {
+  const replaced = new Set<number>();
+
   for (const node of run.rootNode.findAll({
     rule: { kind: 'nested_type_identifier' },
   })) {
@@ -1390,7 +1394,9 @@ function rewriteNestedTypes(run: Run): void {
         ? run.imports.ensure(chosen, { type: true })
         : undefined;
 
-      if (chosen && (!className || !replaceType(run, node, className))) {
+      if (className && replaceType(run, node, className)) {
+        replaced.add(node.id());
+      } else if (chosen) {
         manual.increment(site(run.root, `Types.${name}`, node));
       }
     } else if (namespace === 'Types' && TYPES_RENAMED[name]) {
@@ -1411,6 +1417,8 @@ function rewriteNestedTypes(run: Run): void {
       run.edits.add(nameNode.replace(RENAMED_CLASS[name]));
     }
   }
+
+  return replaced;
 }
 
 /**
@@ -1578,7 +1586,16 @@ const codemod: Codemod<TSX> = (root) => {
     }
   }
 
-  rewriteNestedTypes(run);
+  const replaced = rewriteNestedTypes(run);
+  for (const { specifier, name, local } of named) {
+    if (name === 'Types' && replaced.size) {
+      const uses = referencesOf(run, specifier, local);
+      if (uses.length && uses.every((use) => replaced.has(use.parent().id()))) {
+        run.imports.remove(name, local);
+      }
+    }
+  }
+
   rewriteNamespaceValues(run);
   rewriteReExports(run);
   reportBracketClasses(run);

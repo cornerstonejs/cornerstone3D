@@ -37,7 +37,11 @@ async function run(imageIds: string[]) {
   const volumeViewport =
     renderingEngine.getViewport<PlanarViewport>('CT_AXIAL');
 
-  volumeViewport.setVolumes([{ volumeId }]);
+  displaySetRegistry.add(volumeId, {
+    imageIds,
+    volumeId,
+  });
+  await volumeViewport.setDisplaySets({ displaySetId: volumeId });
   volumeViewport.render();
 }
 

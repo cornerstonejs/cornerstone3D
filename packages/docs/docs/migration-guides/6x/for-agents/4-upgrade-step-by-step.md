@@ -123,6 +123,8 @@ Install `@cornerstonejs/codemods` in the application, then use the same
 Keep the package lock and both reports. Follow the
 [agent guide](./index.md#preview-all-eight-codemods) for the commands
 and [migrate a viewer](./7-display-migration.md) for a worked example.
+The [React and Next.js examples](./index.md#react-and-nextjs-example-projects)
+have an opt-in project migration that also updates dependencies.
 
 It reads the files with the endings `.ts`, `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`,
 `.mjs`, `.cjs` and the inline scripts of `.vue` components. See
@@ -146,10 +148,12 @@ named in brackets are left to you, in the list. It changes:
   the viewport was mounted before it (an empty viewport has no mode);
 - `setStack`, `setVolumes` and `setVolumesForViewports` in their common shape,
   `setVideo` and `setEcg` (step 3): a registered display set and
-  `setDisplaySets`, awaited. A call that the code did not wait for is left to
-  you: the 5.x call set part of the view before its promise, such as the
-  image ids of a stack, and a 6.0 viewport shows nothing before its mount
-  ends, so only you know whether the code after it needs `await`;
+  `setDisplaySets`, awaited. An async setup can end in a single-volume
+  `viewport.setVolumes([{ volumeId }])` or a `viewport.setStack(imageIds)`
+  followed by `viewport.render()`. The codemod can add the wait. For stacks
+  it also recognizes a final render by the owning engine. Check the review entry
+  for the change to setup timing and error handling. Other unawaited mounts
+  stay manual because a 6.0 viewport has no view until the mount finishes.
 - `setProperties` of appearance keys after a mount of the same viewport in
   the same function, `resetCamera` and the other members with one fixed call
   (steps 4 to 8 and 10);

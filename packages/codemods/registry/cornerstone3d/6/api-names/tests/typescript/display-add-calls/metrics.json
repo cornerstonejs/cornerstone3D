@@ -21,6 +21,14 @@
     {
       "cardinality": {
         "file": "input.ts",
+        "line": "10",
+        "rule": "segmentation.addSurfaceRepresentationToViewport: to convert a labelmap to a surface, import * as polySeg from '@cornerstonejs/polymorphic-segmentation' and initialize tools with { addons: { polySeg } }. An existing surface needs no conversion"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
         "line": "5",
         "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, use mask.display.forViewport(viewport).setRepresentation(type). A 3D viewport shows a labelmap or contours only as a surface: choose 'Surface' there"
       },

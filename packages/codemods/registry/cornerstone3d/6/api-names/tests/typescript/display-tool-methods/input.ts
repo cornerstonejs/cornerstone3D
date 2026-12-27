@@ -11,7 +11,7 @@ AnnotationTool.createAnnotationMemo(element, record, { deleting: true });
 tools.LengthTool.createAnnotationMemo(element, record);
 app.cancelActiveOperation();
 new OtherBrush().hasPreviewData();
-function other(Paint: any) { new Paint().hasPreviewData(); }
+function other(Paint: new () => { hasPreviewData(): boolean }) { new Paint().hasPreviewData(); }
 function check(tool: Paint) { return tool.hasPreviewData(); }
 const unknown = group.getToolInstance(name);
 unknown.shouldResolvePreviewRequests();
@@ -21,4 +21,4 @@ tools.LabelmapBaseTool.previewData?.preview;
 Paint['previewData'] = next;
 MarkerLabelmapTool.previewData;
 app.previewData;
-function shadow(Paint: any) { return Paint.previewData; }
+function shadow(Paint: { previewData: unknown }) { return Paint.previewData; }
