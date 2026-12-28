@@ -16,8 +16,8 @@
 // Some CT scanners give a new AcquisitionNumber to each rotation of an axial
 // (step) scan. Such a series gives one display set for each rotation.
 //
-// A 4D series that gives each time point its own AcquisitionNumber (for
-// example MR perfusion) gives one display set for each time point.
+// A 4D series that gives each dimension group its own AcquisitionNumber (for
+// example MR perfusion) gives one display set for each dimension group.
 {
   "displaySetRules": {
     "volume3d": {

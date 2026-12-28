@@ -50,6 +50,10 @@ export default class SegmentStatsCalculator {
     pointLPS?: Types.Point3;
     pointIJK?: Types.Point3;
     segmentIndex?: number;
+    /** The volume of the voxel in mm³, null when its size is not known. */
+    voxelVolume?: number | null;
+    /** The image of the voxel in a stack. */
+    sliceIndex?: number;
   }) {
     const { segmentIndex, ...statsData } = data;
 

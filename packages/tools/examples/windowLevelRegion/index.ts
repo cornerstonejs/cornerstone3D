@@ -1,18 +1,19 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   cache,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
-  setCtTransferFunctionForVolumeActor,
   setTitleAndDescription,
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -34,15 +35,18 @@ const renderingEngineId = 'myRenderingEngine';
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const stackDisplaySetId = 'windowLevelRegion:stack';
+const volumeDisplaySetId = 'windowLevelRegion:volume';
 const toolGroupIds = new Set<string>();
 
 const viewportsInfo = [
   {
-    toolGroupId: 'STACK_TOOLGROUP_ID',
+    toolGroupId: 'ACQUISITION_TOOLGROUP_ID',
     segmentationEnabled: false,
+    displaySetId: stackDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_STACK_AXIAL',
-      type: ViewportType.STACK,
+      viewportId: 'CT_ACQUISITION',
+      type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -50,10 +54,11 @@ const viewportsInfo = [
     },
   },
   {
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'AXIAL_TOOLGROUP_ID',
+    displaySetId: volumeDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_VOLUME_AXIAL',
-      type: ViewportType.ORTHOGRAPHIC,
+      viewportId: 'CT_AXIAL',
+      type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -65,8 +70,8 @@ const viewportsInfo = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Window Level Region Tool',
-  'Window Level Region Tool works on stack and volume viewports'
+  'Window level by region',
+  'Drag a rectangle in either axial view to adjust its window to the selected region.'
 );
 
 const content = document.getElementById('content');
@@ -90,7 +95,9 @@ const addInstruction = (instruction) => {
   info.appendChild(node);
 };
 
-addInstruction('Viewports: Stack/Axial (left) | Volume/Axial (right)');
+addInstruction(
+  'Acquired CT images on the left and an axial reconstruction on the right'
+);
 
 // ============================= //
 
@@ -122,8 +129,8 @@ addDropdownToToolbar({
   },
 });
 
-async function initializeVolumeViewport(
-  viewport: Types.IVolumeViewport,
+async function initializeAxialViewport(
+  viewport: PlanarViewport,
   volumeId: string,
   imageIds: string[]
 ) {
@@ -139,9 +146,10 @@ async function initializeVolumeViewport(
   }
 
   // Set the volume on the viewport
-  await viewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  await viewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   return volume;
 }
@@ -152,7 +160,7 @@ async function initializeViewport(
   viewportInfo,
   imageIds
 ) {
-  const { viewportInput } = viewportInfo;
+  const { viewportInput, displaySetId } = viewportInfo;
   const element = document.createElement('div');
 
   // Disable right click context menu so we can have right click tools
@@ -172,18 +180,14 @@ async function initializeViewport(
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const viewport = <Types.IViewport>renderingEngine.getViewport(viewportId);
+  // Get the viewport that was created
+  const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
-  if (viewportInput.type === ViewportType.STACK) {
+  if (displaySetId === stackDisplaySetId) {
     // Set the stack on the viewport
-    (<Types.IStackViewport>viewport).setStack(imageIds);
-  } else if (viewportInput.type === ViewportType.ORTHOGRAPHIC) {
-    await initializeVolumeViewport(
-      viewport as Types.IVolumeViewport,
-      volumeId,
-      imageIds
-    );
+    await viewport.setDisplaySets({ displaySetId });
+  } else if (displaySetId === volumeDisplaySetId) {
+    await initializeAxialViewport(viewport, volumeId, imageIds);
   } else {
     throw new Error('Invalid viewport type');
   }
@@ -243,6 +247,14 @@ async function run() {
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
+  });
+
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds,
+  });
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
   });
 
   // Instantiate a rendering engine

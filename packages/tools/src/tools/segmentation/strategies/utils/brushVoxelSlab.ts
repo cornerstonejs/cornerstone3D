@@ -26,20 +26,22 @@
  * - the iteration, in the callback shape that `VoxelManager.forEach` uses.
  */
 import { vec3 } from 'gl-matrix';
+import { iterateShapeRuns } from '@cornerstonejs/core/utilities/voxelSlab/iterateVoxelsInShape';
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 
+import type { LabelmapDraft } from '../../../../display/draft';
 import { getShapeIndexBounds } from '../../../../utilities/sampleAreaAnnotationVoxels';
 
 /**
  * Diagnostics for a brush fill. Call `brushFillLog.setLevel('debug')` to see
  * the depth spread of the voxels that a fill writes.
  */
-export const brushFillLog = csUtils.logger.toolsLog.getLogger(
-  'segmentation',
-  'brushVoxelSlab'
-);
+export const brushFillLog: csUtils.logger.Logger =
+  csUtils.logger.toolsLog.getLogger('segmentation', 'brushVoxelSlab');
+
+export const debugBrushFill = () => (brushFillLog.getLevel?.() ?? 5) <= 1;
 
 const {
   createEllipseShape,
@@ -225,6 +227,27 @@ function buildBrushFill({
     carriesOwnDepth ? requiredThickness : viewThicknessWorld,
     voxelThickness
   );
+
+  // A flat stroke on one mask slice picks its depth in grid order, even if
+  // the view is reversed. Leave the cursor, in-plane footprint, and camera
+  // alone. An oblique plane or a thicker fill still uses the slab iterator.
+  if (!carriesOwnDepth && thicknessWorld <= voxelThickness) {
+    const axis = csUtils.getExactSliceAxis(
+      { ...volume, imageData: segmentationImageData },
+      viewPlaneNormal
+    );
+    if (axis !== undefined) {
+      const ijk = csUtils.transformWorldToIndexContinuous(
+        segmentationImageData,
+        planePoint
+      );
+      ijk[axis] = Math.round(ijk[axis]);
+      planePoint = csUtils.transformIndexToWorld(
+        segmentationImageData,
+        ijk
+      ) as Types.Point3;
+    }
+  }
 
   return {
     volume,
@@ -531,6 +554,47 @@ export function applyBrushFill(
   operationData.isInObjectBoundsIJK = fill.bounds;
 }
 
+function brushIteration(fill: BrushVoxelSlabFill) {
+  return {
+    volume: fill.volume,
+    planePoint: fill.planePoint,
+    viewPlaneNormal: fill.viewPlaneNormal,
+    referencePlaneThickness: fill.thicknessWorld,
+    depthCoverage: fill.depthCoverage,
+    bounds: fill.bounds,
+    getShapeRuns: fill.shape.getRuns,
+  };
+}
+
+/** A plain fill already knows the value to write. It needs no coordinates
+ * in world space, depth or read of the old value from the draft. */
+export function writeBrushRuns(
+  fill: BrushVoxelSlabFill,
+  pixels: Types.IVoxelManager<number>,
+  value: number,
+  draft?: LabelmapDraft
+) {
+  const [width, height] = pixels.dimensions;
+  const strides = [1, width, width * height];
+  for (const { slab, outer, row, runMin, runMax } of iterateShapeRuns(
+    brushIteration(fill)
+  )) {
+    const { outerAxis, rowAxis, columnAxis } = slab;
+    const offset = outer * strides[outerAxis] + row * strides[rowAxis];
+    const step = strides[columnAxis];
+    const first = offset + runMin * step;
+    const last = offset + runMax * step;
+    if (
+      columnAxis !== 2 &&
+      draft?.view === pixels &&
+      draft.writeRun(first, last, step, value)
+    )
+      continue;
+    for (let column = runMin; column <= runMax; column++)
+      pixels.setAtIndex(offset + column * step, value);
+  }
+}
+
 /**
  * Visits every voxel of a brush fill, in the callback shape that
  * `VoxelManager.forEach` uses.
@@ -548,19 +612,11 @@ export function forEachBrushFillVoxel(
     pointLPS: Types.Point3;
   }) => void
 ): void {
-  const iteration = iterateVoxelsInShape({
-    volume: fill.volume,
-    planePoint: fill.planePoint,
-    viewPlaneNormal: fill.viewPlaneNormal,
-    referencePlaneThickness: fill.thicknessWorld,
-    depthCoverage: fill.depthCoverage,
-    bounds: fill.bounds,
-    getShapeRuns: fill.shape.getRuns,
-  });
+  const iteration = iterateVoxelsInShape(brushIteration(fill));
 
   // Diagnostics. A fill of one digital plane holds voxels whose depths span
   // less than one voxel thickness.
-  const debug = (brushFillLog.getLevel?.() ?? 5) <= 1;
+  const debug = debugBrushFill();
   const depths: number[] = [];
   // Accumulated in the loop. `Math.max(...depths)` throws a RangeError once a
   // thick-slab fill holds enough voxels to overflow the argument stack.

@@ -20,6 +20,8 @@ DICOM Persistent Objects (WADO) is a standard for storing and retrieving medical
 WADO allows for retrieval (and storage) of images from a WADO-compliant server. Here are some examples of what an
 imageId would look like for different ImageLoader plugins:
 
+The part after `wadouri:` and `wadors:` looks like this:
+
 [**WADO-URI**](https://dicom.nema.org/dicom/2013/output/chtml/part18/sect_6.2.html)
 
 ```
@@ -44,8 +46,11 @@ Cornerstone does not specify what the contents of the URL are - it is up to the 
 
 Here are some examples of what an ImageId could look like for different Image Loader plugins:
 
-- `example://1`
-- `dicomweb://server/wado/{uid}/{uid}/{uid}`
-- `http://server/image.jpeg`
-- `custom://server/uuid`
-- `wadors://server/{StudyInstanceUID}/{SeriesInstanceUID}/{SOPInstanceUID}`
+- `wadors:https://server/studies/{uid}/series/{uid}/instances/{uid}/frames/1`: a frame
+  from a DICOMweb server
+- `wadouri:https://server/image.dcm`: a DICOM file on a web server
+- `dicomfile:0`: a file of the user, as `wadouri.fileManager.add(file)` returns it
+- `nifti:https://server/brain.nii.gz?frame=0`: a slice of a NIfTI file
+- `custom1://server/uuid`: an image of your own loader
+
+[Load Images](../../tutorials/load-images.md) shows how to get the first three.

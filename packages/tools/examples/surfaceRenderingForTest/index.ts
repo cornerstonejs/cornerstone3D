@@ -1,11 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { VolumeViewport3D, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
-  utilities,
-  CONSTANTS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -39,11 +37,12 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const toolGroupId3d = 'MY_TOOLGROUP_ID_3d';
 const segmentationId = 'MY_SEGMENTATION_ID';
+const displaySetId = 'surfaceRenderingForTest:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Surface Segmentation Representation for Volume Viewports',
-  'This example first downloads the surface data. In this demonstration, we will show you how to render surfaces. There is a 3D viewport. When you interact with the images, the intersection between the surfaces and the underlying volume is calculated. Please note that this calculation may be slow during the initial visit, but we have implemented caching to significantly improve speed in subsequent visits. In the future, we plan to enhance the user experience by introducing off-thread pre-calculation of all surfaces.'
+  'Surface segmentation in 3D',
+  'Rotate the 3D model after the surface data loads.'
 );
 
 const size = '512px';
@@ -72,13 +71,17 @@ content.append(instructions);
 const viewportId2 = 'CT_3D';
 
 let surfaces;
-async function addSegmentationsToState() {
+async function addSegmentationsToState(frameOfReferenceUID: string) {
   // Download the surface data. Please note that this is a large file
   // and may take a while to download
 
-  const geometriesInfo = await createAndCacheGeometriesFromOneSurface();
+  // The downloaded surface carries a placeholder frame of reference. Give it
+  // the CT's, or no view of the CT would draw it.
+  const geometriesInfo = await createAndCacheGeometriesFromOneSurface({
+    frameOfReferenceUID,
+  });
 
-  // Add the segmentations to state
+  // The view matches the scope. With 'source', it uses the Surface supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -96,8 +99,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -143,7 +157,7 @@ async function run() {
   });
 
   // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
+  await addSegmentationsToState(volume.metadata.FrameOfReferenceUID);
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
@@ -168,36 +182,26 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId2]).then(
-    () => {
-      const viewport3d = renderingEngine.getViewport(viewportId2);
-      const volumeActor = viewport3d.getDefaultActor()
-        .actor as Types.VolumeActor;
-      utilities.applyPreset(
-        volumeActor,
-        CONSTANTS.VIEWPORT_PRESETS.find(
-          (preset) => preset.name === 'CT-Chest-Contrast-Enhanced'
-        )
-      );
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-      const renderer = viewport3d.getRenderer();
-      renderer.getActiveCamera().elevation(-70);
-      viewport3d.setCamera({ parallelScale: 600 });
+  const viewport3d: VolumeViewport3D = renderingEngine.getViewport(viewportId2);
 
-      viewport3d.render();
-    }
-  );
+  await viewport3d.setDisplaySets({ displaySetId });
+  viewport3d.setDisplaySetAppearance(displaySetId, {
+    preset: 'CT-Chest-Contrast-Enhanced',
+  });
 
-  await segmentation.addSurfaceRepresentationToViewport(viewportId2, [
-    {
-      segmentationId,
-    },
-  ]);
+  const renderer = viewport3d.getRenderer();
+  renderer.getActiveCamera().elevation(-70);
+  viewport3d.setViewState({ parallelScale: 600 });
 
-  const viewport3d = renderingEngine.getViewport(viewportId2);
+  viewport3d.render();
 
   setTimeout(() => {
-    viewport3d.setCamera({ parallelScale: 100 });
+    viewport3d.setViewState({ parallelScale: 100 });
     viewport3d.render();
   }, 10);
 

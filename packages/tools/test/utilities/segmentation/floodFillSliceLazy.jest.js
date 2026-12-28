@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import { floodFill3dSliceLazy } from '../../../src/utilities/segmentation/floodFillSliceLazy';
 
 const SIZE = 40;
@@ -106,5 +106,75 @@ describe('floodFill3dSliceLazy budget and shape gate', () => {
       min: [18, 18, 1],
       max: [22, 22, 1],
     });
+  });
+
+  it.each([
+    ['before it began', true, []],
+    ['while the first slice loads', false, [1]],
+  ])('reads nothing after a cancel %s', async (_, already, loads) => {
+    let cancelled = already;
+    const loaded = [];
+    const read = jest.fn(getter);
+    const result = await floodFill3dSliceLazy(read, [20, 20, 1], {
+      width: SIZE,
+      height: SIZE,
+      depth: 3,
+      equals,
+      isCancelled: () => cancelled,
+      ensureSliceLoaded: async (z) => {
+        loaded.push(z);
+        await Promise.resolve();
+        cancelled = true;
+      },
+    });
+    expect(loaded).toEqual(loads);
+    expect(read).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      sliceMasks: new Map(),
+      voxelCount: 0,
+      truncated: false,
+      bbox: null,
+    });
+  });
+
+  it('stops at the first cancel, also when it is only told once', async () => {
+    let loads = 0;
+    let told = false;
+    const read = jest.fn(getter);
+    const { voxelCount } = await floodFill3dSliceLazy(read, [0, 0, 0], {
+      width: 3,
+      height: 3,
+      depth: 1,
+      equals,
+      yieldEvery: 1,
+      ensureSliceLoaded: async () => {
+        loads++;
+      },
+      isCancelled: () => {
+        const tell = !told && loads === 4;
+        told ||= tell;
+        return tell;
+      },
+    });
+    expect(loads).toBe(4);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(voxelCount).toBe(3);
+  });
+
+  it('does not read another voxel when cancelled during a timer yield', async () => {
+    let cancelled = false;
+    const read = jest.fn(getter);
+    const pending = floodFill3dSliceLazy(read, [0, 0, 0], {
+      width: 3,
+      height: 1,
+      depth: 1,
+      equals,
+      yieldEvery: 1,
+      isCancelled: () => cancelled,
+    });
+    cancelled = true;
+    const result = await pending;
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(result.voxelCount).toBe(1);
   });
 });

@@ -3,7 +3,12 @@ import imageIdToURI from '../../utilities/imageIdToURI';
 import VoxelManager from '../../utilities/VoxelManager';
 import CompositeVoxelManager from '../../utilities/CompositeVoxelManager';
 import volumeTextureStore from '../volumeTextureStore';
+import { onVolumeWidenedByWrite, promoteVolume } from '../compactFrame';
+import { getVolumeTextureDataType } from '../volumeDataType';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
+import { planeHasPixelSpacing } from '../../utilities/pixelSize';
+import * as metaData from '../../metaData';
+import MetadataModules from '../../enums/MetadataModules';
 import { vtkStreamingOpenGLTexture } from '../../RenderingEngine/vtkClasses';
 import type {
   VoxelRepresentation,
@@ -18,6 +23,7 @@ import type {
   Mat3,
   ImageVolumeProps,
   IImage,
+  IImageVolume,
   PixelDataTypedArrayString,
   RGB,
   IVoxelManager,
@@ -81,6 +87,13 @@ export interface vtkStreamingOpenGLTexture extends vtkOpenGLTexture {
   setStatistic: (statistic: VoxelStatistic) => void;
   /** The statistic that this texture holds. */
   getStatistic: () => VoxelStatistic | null | undefined;
+  /**
+   * States the dimension group of a dynamic volume that this texture holds;
+   * undefined holds the dimension group of the volume.
+   */
+  setDimensionGroupNumber: (dimensionGroupNumber: number | undefined) => void;
+  /** The dimension group that this texture holds, see `setDimensionGroupNumber`. */
+  getDimensionGroupNumber: () => number | undefined;
 }
 
 /** The base class for volume data. It includes the volume metadata
@@ -107,10 +120,15 @@ export class ImageVolume {
   metadata: Metadata;
   /** volume origin, Note this is an opinionated origin for the volume */
   origin: Point3;
-  /** Whether preScaling has been performed on the volume */
-  /** volume scaling parameters if it contains scaled data */
+  /**
+   * What the values of a PET volume are. `PT.suvbw` says that they are in SUV
+   * body weight. The loading sets it, and an application sets it for a volume
+   * that it makes. Tools read the unit and the SUV statistics from it.
+   */
   scaling?: {
     PT?: {
+      /** The factor that turned the rescaled values into SUV body weight. */
+      suvbw?: number;
       // @TODO: Do these values exist?
       SUVlbmFactor?: number;
       SUVbsaFactor?: number;
@@ -131,7 +149,7 @@ export class ImageVolume {
   referencedVolumeId?: string;
   /** optional reference image ids if the volume is derived from a set of images in the image cache */
   referencedImageIds?: string[];
-  /** whether the metadata for the pixel spacing is not undefined  */
+  /** Whether the pixels have a size in mm: false when the images state none. */
   hasPixelSpacing: boolean;
   /** Property to store additional information */
   additionalDetails?: Record<string, unknown>;
@@ -158,17 +176,6 @@ export class ImageVolume {
   /** The number of components of one voxel, which gives the cost of a texture. */
   private _numberOfComponents: number;
 
-  /**
-   * Calculates the number of time points to be the number of dimension groups
-   * as a fallback for existing handling.
-   * @deprecated
-   */
-  get numTimePoints(): number {
-    return typeof this.numDimensionGroups === 'number'
-      ? this.numDimensionGroups
-      : 1;
-  }
-  numFrames = null as number;
   suppressWarnings: boolean;
 
   constructor(props: ImageVolumeProps) {
@@ -209,11 +216,12 @@ export class ImageVolume {
     this.dataType = dataType;
     this.reductionStatistic = reductionStatistic;
     this._numberOfComponents = numberOfComponents || 1;
-    this.hasPixelSpacing =
-      Number.isFinite(spacing[0]) &&
-      spacing[0] > 0 &&
-      Number.isFinite(spacing[1]) &&
-      spacing[1] > 0;
+    this.hasPixelSpacing = planeHasPixelSpacing(
+      imageIds?.length
+        ? metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0])
+        : undefined,
+      spacing
+    );
 
     // The constructor builds no texture. A caller provisions a named texture
     // set when a render path needs one, so a volume that nothing draws costs no
@@ -228,6 +236,10 @@ export class ImageVolume {
         id: volumeId,
         dataType,
       });
+
+    onVolumeWidenedByWrite(this.voxelManager, (type) =>
+      promoteVolume(this as unknown as IImageVolume, type)
+    );
 
     this.numVoxels =
       this.dimensions[0] * this.dimensions[1] * this.dimensions[2];
@@ -259,7 +271,6 @@ export class ImageVolume {
 
     this.imageData = imageData;
 
-    this.numFrames = this._getNumFrames();
     this._reprocessImageIds();
 
     if (scaling) {
@@ -388,25 +399,30 @@ export class ImageVolume {
   public get compositeVoxelManager(): CompositeVoxelManager<number | RGB> {
     const primary = this.voxelManager as IVoxelManager<number | RGB>;
 
-    if (
-      !this._compositeVoxelManager ||
-      this._compositeVoxelManager.primary !== primary
-    ) {
-      const delivered = this.deliveredRegions();
-      this._compositeVoxelManager = new CompositeVoxelManager<number | RGB>({
-        primary,
-        grid: this.voxelGrid,
-        delivered,
-        // A volume that states no deliveries holds every voxel.
-        quality:
-          delivered === undefined
-            ? ImageQualityStatus.FULL_RESOLUTION
-            : undefined,
-        id: `composite-${this.volumeId}`,
-      });
+    if (this._compositeVoxelManager?.primary !== primary) {
+      this._compositeVoxelManager = this.createCompositeVoxelManager(primary);
     }
 
     return this._compositeVoxelManager;
+  }
+
+  /** A composite of the voxels of `primary` and of what has arrived of them. */
+  protected createCompositeVoxelManager(
+    primary: IVoxelManager<number | RGB>
+  ): CompositeVoxelManager<number | RGB> {
+    const delivered = this.deliveredRegions();
+
+    return new CompositeVoxelManager<number | RGB>({
+      primary,
+      grid: this.voxelGrid,
+      delivered,
+      // A volume that states no deliveries holds every voxel.
+      quality:
+        delivered === undefined
+          ? ImageQualityStatus.FULL_RESOLUTION
+          : undefined,
+      id: `composite-${this.volumeId}`,
+    });
   }
 
   /**
@@ -523,7 +539,7 @@ export class ImageVolume {
     return volumeTextureStore.provision<vtkStreamingOpenGLTexture>({
       volumeId: this.volumeId,
       volumeGrid: this.voxelGrid,
-      dataType: this.dataType,
+      dataType: getVolumeTextureDataType(this),
       numberOfComponents: this._numberOfComponents,
       createTexture: ({ grid, statistic }) => {
         const texture = vtkStreamingOpenGLTexture.newInstance();
@@ -695,11 +711,7 @@ export class ImageVolume {
 
   /** return true if it is a 4D volume or false if it is 3D volume */
   public isDynamicVolume(): boolean {
-    if (this.numTimePoints) {
-      return this.numTimePoints > 1;
-    }
-
-    return false;
+    return this.numDimensionGroups > 1;
   }
 
   /**
@@ -729,19 +741,45 @@ export class ImageVolume {
   }
 
   /**
-   * destroy the volume and make it unusable
+   * Destroys the volume and makes it unusable. The images of the volume belong
+   * to the cache, where a stack or another volume may use them, so they keep
+   * their voxels. The textures go too, unless another volume has taken over the
+   * id of this one.
    */
   destroy(): void {
-    this.imageData.delete();
+    this.imageData?.delete();
     this.imageData = null;
-    this.voxelManager.clear();
+    this.releaseVoxels();
     // The alternate representations hold their own voxels, and nothing else
     // refers to them, so the discard of the composite releases that memory.
     this.resetCompositeVoxelManager();
 
-    // Every texture set of this volume, and not one texture. The eviction
-    // releases the graphics resources of each member.
-    volumeTextureStore.evictVolume(this.volumeId);
+    // The store knows the sets by volume id only.
+    const cachedVolume = cache.getVolume(this.volumeId);
+
+    if (!cachedVolume || cachedVolume === (this as unknown)) {
+      // Every texture set of this volume, and not one texture. The eviction
+      // releases the graphics resources of each member.
+      volumeTextureStore.evictVolume(this.volumeId);
+    }
+  }
+
+  /**
+   * Lets go of the voxels. A voxel manager that resolves its slices from the
+   * images of the cache (it has `invalidateSlice`) forgets those images. Any
+   * other one holds the voxels of this volume itself, and clears them.
+   */
+  private releaseVoxels(): void {
+    const { voxelManager } = this;
+
+    if (!voxelManager.invalidateSlice) {
+      voxelManager.clear();
+      return;
+    }
+
+    for (let slice = 0; slice < this.dimensions[2]; slice++) {
+      voxelManager.invalidateSlice(slice);
+    }
   }
 
   public invalidate() {
@@ -758,8 +796,6 @@ export class ImageVolume {
   public modified() {
     this.imageData.modified();
     this.markAllTexturesDirty();
-
-    this.numFrames = this._getNumFrames();
   }
 
   public removeFromCache() {
@@ -770,18 +806,9 @@ export class ImageVolume {
     return this.voxelManager.getScalarDataLength();
   }
 
-  /**
-   * Returns the number of frames stored in a scalarData object. The number of
-   * frames is equal to the number of images for 3D volumes or the number of
-   * frames per time poins for 4D volumes.
-   * @returns number of frames per volume
-   */
-  private _getNumFrames(): number {
-    if (!this.isDynamicVolume()) {
-      return this.imageIds.length;
-    }
-
-    return this.numTimePoints;
+  /** The number of spatial frames in the volume's grid. */
+  public get numFrames(): number {
+    return this.imageIds.length;
   }
 
   /**

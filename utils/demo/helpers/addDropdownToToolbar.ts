@@ -20,7 +20,7 @@ interface configDropdown extends configElement {
   options:
     | (optionTypeDefaultValue & optionTypeValues)
     | Promise<optionTypeDefaultValue & optionTypeValues>;
-  onSelectedValueChange: (key: number | string, value?: any) => void;
+  onSelectedValueChange?: (key: string, value?: any) => void;
   toolGroupId?: string | string[];
   label?: configElement;
   labelText?: string;
@@ -88,7 +88,9 @@ function applyDropdownOptions(
   return map;
 }
 
-export default function addDropDownToToolbar(config: configDropdown): void {
+export default function addDropDownToToolbar(
+  config: configDropdown
+): HTMLSelectElement {
   config.container =
     config.container ?? document.getElementById('demo-toolbar');
 
@@ -122,7 +124,7 @@ export default function addDropDownToToolbar(config: configDropdown): void {
     const elSelect = <HTMLSelectElement>evt.target;
     const { value: key } = elSelect;
     if (elSelect) {
-      config.onSelectedValueChange(key, currentMap?.get(key));
+      config.onSelectedValueChange?.(key, currentMap?.get(key));
     }
   };
 

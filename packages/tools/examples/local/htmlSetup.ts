@@ -14,16 +14,16 @@ function createMetadataRow(text, metadata) {
   metadata.appendChild(row);
 }
 
-function setup(document) {
+function setup(document: Document, { filePicker = true } = {}) {
   const content = document.getElementById('content');
 
-  // Form
-  const form = document.createElement('form');
-  form.style.marginBottom = '20px';
-  const formInput = document.createElement('input');
-  formInput.id = 'selectFile';
-  formInput.type = 'file';
-  form.appendChild(formInput);
+  if (filePicker) {
+    const input = document.createElement('input');
+    input.id = 'selectFile';
+    input.type = 'file';
+    input.style.marginBottom = '20px';
+    content.appendChild(input);
+  }
 
   // image div
   const element = document.createElement('div');
@@ -60,7 +60,6 @@ function setup(document) {
   createMetadataRow('Window Width', metadata);
   createMetadataRow('Window Center', metadata);
 
-  content.appendChild(form);
   content.appendChild(div);
 
   return { element };

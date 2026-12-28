@@ -1,0 +1,716 @@
+import * as cornerstone3D from '../src/index';
+import * as testUtils from '../../../utils/test/testUtils';
+import * as stackSharpening05 from './groundTruth/planarSharpening_stack_sharpening_0_5.png';
+import * as stackSharpening2 from './groundTruth/planarSharpening_stack_sharpening_2.png';
+import * as stackSmoothing3 from './groundTruth/planarSharpening_stack_smoothing_3.png';
+import * as stackSmoothing10 from './groundTruth/planarSharpening_stack_smoothing_10.png';
+import * as stackBoth from './groundTruth/planarSharpening_stack_sharpening_1_and_smoothing_5.png';
+import * as volumeSharpening05 from './groundTruth/planarSharpening_volume_sharpening_0_5.png';
+import * as volumeSharpening2 from './groundTruth/planarSharpening_volume_sharpening_2.png';
+import * as volumeSmoothing3 from './groundTruth/planarSharpening_volume_smoothing_3.png';
+import * as volumeSmoothing10 from './groundTruth/planarSharpening_volume_smoothing_10.png';
+import * as volumeBoth from './groundTruth/planarSharpening_volume_sharpening_1_and_smoothing_5.png';
+import * as fusionSharpening05 from './groundTruth/planarSharpening_fusion_sharpening_0_5.png';
+import * as fusionSharpening2 from './groundTruth/planarSharpening_fusion_sharpening_2.png';
+import * as fusionSmoothing3 from './groundTruth/planarSharpening_fusion_smoothing_3.png';
+import * as fusionSmoothing10 from './groundTruth/planarSharpening_fusion_smoothing_10.png';
+import * as fusionBoth from './groundTruth/planarSharpening_fusion_sharpening_1_and_smoothing_5.png';
+import * as stackPlain from './groundTruth/planarSharpening_stack_plain.png';
+import * as volumePlain from './groundTruth/planarSharpening_volume_plain.png';
+import * as fusionPlain from './groundTruth/planarSharpening_fusion_plain.png';
+import legacyRenderPasses from './fixtures/legacySharpeningRenderPasses.json';
+import { readStoredPicture } from './utils/storedPicture';
+import { drawPathOf } from './utils/planarSeriesBothModes';
+
+const { Enums, volumeLoader, imageLoader, utilities } = cornerstone3D;
+const { ViewportType, OrientationAxis, Events } = Enums;
+
+const renderingEngineId = utilities.uuidv4();
+const SIZE = 128;
+const VOI_RANGE = { lower: 0, upper: 255 };
+
+/**
+ * The pixels at the edge of the canvas that the comparisons leave out: the
+ * half width of the 15 x 15 smoothing kernel. There the GPU pass reads
+ * outside the drawn part of its framebuffer, which the CPU cannot know, and
+ * the CPU repeats the edge pixels.
+ */
+const BORDER = 7;
+
+/**
+ * The largest difference of a colour channel, out of 255, that the next
+ * picture may have from the legacy picture inside the border.
+ */
+const TOLERANCE = 3;
+
+/** The settings of each picture, as the legacy `setProperties` takes them. */
+const CASES = [
+  ['sharpening 0.5', { sharpening: 0.5 }],
+  ['sharpening 2', { sharpening: 2 }],
+  ['smoothing 3', { smoothing: 3 }],
+  ['smoothing 10', { smoothing: 10 }],
+  ['sharpening 1 and smoothing 5', { sharpening: 1, smoothing: 5 }],
+];
+
+/** The expected picture of each scene and setting: the legacy picture. */
+const EXPECTED = {
+  stack: [
+    stackSharpening05,
+    stackSharpening2,
+    stackSmoothing3,
+    stackSmoothing10,
+    stackBoth,
+  ],
+  volume: [
+    volumeSharpening05,
+    volumeSharpening2,
+    volumeSmoothing3,
+    volumeSmoothing10,
+    volumeBoth,
+  ],
+  fusion: [
+    fusionSharpening05,
+    fusionSharpening2,
+    fusionSmoothing3,
+    fusionSmoothing10,
+    fusionBoth,
+  ],
+};
+
+/**
+ * The picture of each legacy scene with no sharpening and no smoothing: the
+ * legacy picture.
+ */
+const LEGACY_PLAIN = {
+  stack: stackPlain,
+  volume: volumePlain,
+  fusion: fusionPlain,
+};
+
+/**
+ * What `describeRenderPasses` gave for a legacy viewport with each setting
+ * of `CASES`, the same for the stack, the volume and the fusion.
+ */
+// WebKit and V8 round Math.exp differently in the last bit of a double.
+// Compare every coefficient at the precision passed to WebGL's uniform1fv.
+const LEGACY_RENDER_PASSES = legacyRenderPasses.map((passes) =>
+  passes?.map(([name, size, kernel]) => [name, size, Float32Array.from(kernel)])
+);
+
+/**
+ * The largest difference of a colour channel between the picture of the
+ * legacy stack viewport, and of the legacy volume viewport, with sharpening 1
+ * and smoothing 5 and its picture with sharpening 1 alone: the legacy
+ * viewports drew the sharpening alone when both were above 0.
+ */
+const LEGACY_BOTH_AGAINST_SHARPENING = 0;
+
+/** The colormap of the second layer of the fusion. */
+const FUSION_COLORMAP = {
+  name: 'hsv',
+  opacityMapping: [
+    { value: 0, opacity: 0 },
+    { value: 255, opacity: 0.6 },
+  ],
+};
+
+/**
+ * The value of the picture at a column and row: a ramp at the top, then on
+ * black a box with sharp edges, a vertical line and a horizontal line of one
+ * pixel, and single dots.
+ */
+function patternValue(x, y) {
+  if (y < 40) {
+    return 2 * x;
+  }
+
+  if (x >= 70 && x < 100 && y >= 60 && y < 90) {
+    return 255;
+  }
+
+  if (x === 30 && y >= 45 && y < 120) {
+    return 255;
+  }
+
+  if (y === 100 && x >= 5 && x < 60) {
+    return 180;
+  }
+
+  if (x % 8 === 4 && y % 8 === 4 && x > 100) {
+    return 255;
+  }
+
+  return 0;
+}
+
+/** The value of the second layer of the fusion: two bands and a line. */
+function bandValue(x, y) {
+  return (y >= 50 && y < 54) || (y >= 110 && y < 112) || x === 64 ? 255 : 0;
+}
+
+/**
+ * The opacity of a band of the fusion: what the list of `FUSION_COLORMAP`
+ * gives at the band value 255, read as a value of the data as the legacy
+ * volume viewport read it. Measured on the legacy volume viewport of 5.x: the
+ * list drew as the number 0.6, and as the list 0 to 0 and 1 to 0.6.
+ */
+const FUSION_BAND_OPACITY = 0.6;
+
+/**
+ * The plain fusion, computed by hand, as RGBA bytes: the grey of the pattern,
+ * and over a band the colour of the top of the hsv colormap, red, with
+ * `FUSION_BAND_OPACITY`. Where the bands are 0 the list gives no opacity.
+ */
+function computeFusionPicture() {
+  const pixels = new Uint8ClampedArray(SIZE * SIZE * 4);
+
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const grey = patternValue(x, y);
+      const alpha = (FUSION_BAND_OPACITY * bandValue(x, y)) / 255;
+      const index = (y * SIZE + x) * 4;
+
+      pixels[index] = Math.round(grey * (1 - alpha) + 255 * alpha);
+      pixels[index + 1] = Math.round(grey * (1 - alpha));
+      pixels[index + 2] = Math.round(grey * (1 - alpha));
+      pixels[index + 3] = 255;
+    }
+  }
+
+  return pixels;
+}
+
+function fill(voxelManager, value, slices = 1) {
+  for (let k = 0; k < slices; k++) {
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        voxelManager.setAtIJK(x, y, k, value(x, y));
+      }
+    }
+  }
+}
+
+/** Loads one image of the size of the viewport and gives it the pattern. */
+async function createPatternImageIds(id) {
+  const imageId = testUtils.encodeImageIdInfo({
+    loader: 'fakeImageLoader',
+    name: 'imageURI',
+    id,
+    rows: SIZE,
+    columns: SIZE,
+    barStart: 0,
+    barWidth: 1,
+    xSpacing: 1,
+    ySpacing: 1,
+  });
+  const image = await imageLoader.loadAndCacheImage(imageId);
+
+  fill(image.voxelManager, patternValue);
+
+  return [imageId];
+}
+
+/**
+ * Makes a volume of 5 slices of the size of the viewport, each slice with
+ * `value`. Each test uses its own id: a volume id of an earlier test can
+ * show the voxels of that test.
+ */
+async function createPatternVolume(id, value) {
+  const volumeId = testUtils.encodeVolumeIdInfo({
+    loader: 'fakeVolumeLoader',
+    name: 'volumeURIExact',
+    id: `${id}-${utilities.uuidv4()}`,
+    rows: SIZE,
+    columns: SIZE,
+    slices: 5,
+    xSpacing: 1,
+    ySpacing: 1,
+    zSpacing: 1,
+    exactRegion: {
+      startRow: 0,
+      endRow: 0,
+      startColumn: 0,
+      endColumn: 0,
+      startSlice: 0,
+      endSlice: 0,
+      value: 0,
+    },
+  });
+  const volume = await volumeLoader.createAndCacheVolume(volumeId, {
+    imageIds: [],
+  });
+
+  fill(volume.voxelManager, value, 5);
+  volume.modified();
+
+  return volumeId;
+}
+
+/** Makes the volumes of a scene: the pattern, and the bands for a fusion. */
+async function createSceneVolumes(fusion) {
+  const volumeIds = [await createPatternVolume('pattern', patternValue)];
+
+  if (fusion) {
+    volumeIds.push(await createPatternVolume('bands', bandValue));
+  }
+
+  return volumeIds;
+}
+
+/**
+ * Makes a viewport of the size of the picture on a black background.
+ */
+function createViewport(renderingEngine, viewportId, type, orientation) {
+  testUtils.createViewports(renderingEngine, {
+    viewportId,
+    viewportType: type,
+    orientation,
+    width: SIZE,
+    height: SIZE,
+    background: [0, 0, 0],
+    useEnableElement: true,
+  });
+
+  return renderingEngine.getViewport(viewportId);
+}
+
+/** Renders the viewport and resolves at its next IMAGE_RENDERED event. */
+function renderAndWait(viewport) {
+  return new Promise((resolve) => {
+    viewport.element.addEventListener(Events.IMAGE_RENDERED, resolve, {
+      once: true,
+    });
+    viewport.render();
+  });
+}
+
+/** The canvas that shows the viewport. */
+function getShownCanvas(viewport) {
+  return Array.from(viewport.element.querySelectorAll('canvas')).find(
+    (canvas) => canvas.style.display !== 'none' && canvas.width
+  );
+}
+
+/** The RGBA pixels of the shown canvas. */
+function readPixels(viewport) {
+  const canvas = getShownCanvas(viewport);
+
+  return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+    .data;
+}
+
+/**
+ * The largest difference of a colour channel between two pictures of the
+ * size of the viewport, and the number of pixels that differ by more than
+ * TOLERANCE, inside BORDER.
+ */
+function compareInside(a, b) {
+  let max = 0;
+  let over = 0;
+
+  for (let y = BORDER; y < SIZE - BORDER; y++) {
+    for (let x = BORDER; x < SIZE - BORDER; x++) {
+      const index = (y * SIZE + x) * 4;
+      let pixelMax = 0;
+
+      for (let channel = 0; channel < 3; channel++) {
+        pixelMax = Math.max(
+          pixelMax,
+          Math.abs(a[index + channel] - b[index + channel])
+        );
+      }
+
+      max = Math.max(max, pixelMax);
+      over += pixelMax > TOLERANCE ? 1 : 0;
+    }
+  }
+
+  return { max, over };
+}
+
+/** The largest difference of a colour channel between two pictures. */
+function maxDifference(a, b) {
+  let max = 0;
+
+  for (let i = 0; i < a.length; i++) {
+    if (i % 4 !== 3) {
+      max = Math.max(max, Math.abs(a[i] - b[i]));
+    }
+  }
+
+  return max;
+}
+
+/** The class and the kernel of each render pass, or null. */
+function describeRenderPasses(viewport) {
+  const renderPasses = viewport.getRenderPasses();
+
+  return (
+    renderPasses &&
+    renderPasses.map((renderPass) => [
+      renderPass.getClassName(),
+      renderPass.getKernelDimension?.(),
+      Float32Array.from(renderPass.getKernel?.() ?? []),
+    ])
+  );
+}
+
+function getCaseName(caseName) {
+  return caseName.replace(/[ .]/g, '_');
+}
+
+/** Shows the stack of the pattern on a direct next planar viewport. */
+async function showNextStack(renderingEngine, renderBackend) {
+  const viewport = createViewport(
+    renderingEngine,
+    'next',
+    ViewportType.PLANAR,
+    OrientationAxis.ACQUISITION
+  );
+  const displaySetId = `stack:${utilities.uuidv4()}`;
+
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
+    imageIds: await createPatternImageIds('nextPattern'),
+  });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: {
+      orientation: OrientationAxis.ACQUISITION,
+      renderBackend,
+      initialImageIdIndex: 0,
+    },
+  });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
+  await renderAndWait(viewport);
+
+  return { viewport, displaySetId };
+}
+
+/**
+ * Shows the volumes of a scene on a direct next planar viewport, axial: the
+ * pattern as the source, the bands of a fusion as an overlay.
+ */
+async function showNextVolume(
+  renderingEngine,
+  fusion,
+  options,
+  viewportId = 'next'
+) {
+  const viewport = createViewport(
+    renderingEngine,
+    viewportId,
+    ViewportType.PLANAR,
+    OrientationAxis.AXIAL
+  );
+  const volumeIds = await createSceneVolumes(fusion);
+  const entries = volumeIds.map((volumeId, index) => {
+    const displaySetId = `volume:${utilities.uuidv4()}`;
+
+    cornerstone3D.displaySetRegistry.add(displaySetId, {
+      imageIds: cornerstone3D.cache.getVolume(volumeId).imageIds,
+      volumeId,
+    });
+
+    return {
+      displaySetId,
+      options: {
+        ...options,
+        orientation: OrientationAxis.AXIAL,
+        ...(index ? { role: 'overlay' } : {}),
+      },
+    };
+  });
+
+  await viewport.setDisplaySets(...entries);
+  viewport.setDisplaySetAppearance(entries[0].displaySetId, {
+    voiRange: VOI_RANGE,
+  });
+
+  if (fusion) {
+    viewport.setDisplaySetAppearance(entries[1].displaySetId, {
+      voiRange: VOI_RANGE,
+      colormap: FUSION_COLORMAP,
+    });
+  }
+
+  await renderAndWait(viewport);
+
+  return { viewport, displaySetId: entries[0].displaySetId };
+}
+
+/**
+ * The reference of a direct next viewport: what a legacy scene drew, whose
+ * pictures are the expected pictures and the plain picture, with the render
+ * passes of the legacy viewport, or for the fusion the next viewport on the
+ * GPU. The plain fusion of the next viewport differs from the legacy one
+ * before any sharpening (the legacy volume viewport drew the opacity of the
+ * bands weaker, see the migration guide), so a fusion on the CPU is compared
+ * with the fusion of the next viewport on the GPU, and a fusion on the GPU by
+ * its render passes. Both plain fusions are also compared with the fusion
+ * computed by hand. `apply` takes a setting of `CASES`, or the setting with
+ * both at 0.
+ */
+async function showReference(renderingEngine, referenceName) {
+  if (referenceName === 'nextFusion') {
+    const { viewport, displaySetId } = await showNextVolume(
+      renderingEngine,
+      true,
+      { renderBackend: 'gpu' },
+      'reference'
+    );
+
+    return {
+      apply: (properties) =>
+        viewport.setDisplaySetAppearance(displaySetId, properties),
+      render: () => renderAndWait(viewport),
+      readPixels: () => readPixels(viewport),
+      describeRenderPasses: () => describeRenderPasses(viewport),
+    };
+  }
+
+  const plain = await readStoredPicture(LEGACY_PLAIN[referenceName].default);
+  const pictures = await Promise.all(
+    EXPECTED[referenceName].map((picture) => readStoredPicture(picture.default))
+  );
+  let caseIndex = -1;
+
+  return {
+    expected: EXPECTED[referenceName],
+    sceneName: referenceName,
+    apply: (properties) => {
+      caseIndex = CASES.findIndex(
+        ([, caseProperties]) => caseProperties === properties
+      );
+    },
+    render: () => Promise.resolve(),
+    readPixels: () => (caseIndex < 0 ? plain : pictures[caseIndex]).data,
+    describeRenderPasses: () => LEGACY_RENDER_PASSES[caseIndex],
+  };
+}
+
+/**
+ * The direct next viewports: a name, the reference, how to show it, the
+ * draw path of its source (`drawPathOf` of the viewport), and whether
+ * its picture is compared with the reference.
+ */
+const NEXT_SCENES = [
+  [
+    'a stack image on the GPU',
+    'stack',
+    (renderingEngine) => showNextStack(renderingEngine, 'gpu'),
+    'frame-gpu',
+    true,
+  ],
+  [
+    'a slice cut on the CPU and drawn on the GPU',
+    'volume',
+    (renderingEngine) =>
+      showNextVolume(renderingEngine, false, {
+        renderBackend: 'gpu',
+        textureMode: 'auto',
+      }),
+    'cpu-gpu',
+    true,
+  ],
+  [
+    'a slice of the volume texture',
+    'volume',
+    (renderingEngine) =>
+      showNextVolume(renderingEngine, false, {
+        renderBackend: 'gpu',
+        textureMode: '3d',
+      }),
+    'gpuVolume-gpu',
+    true,
+  ],
+  [
+    'a fusion on the GPU',
+    'fusion',
+    (renderingEngine) =>
+      showNextVolume(renderingEngine, true, { renderBackend: 'gpu' }),
+    'cpu-gpu',
+    false,
+  ],
+  [
+    'a stack image on the CPU',
+    'stack',
+    (renderingEngine) => showNextStack(renderingEngine, 'cpu'),
+    'frame-cpu',
+    true,
+  ],
+  [
+    'a volume slice on the CPU',
+    'volume',
+    (renderingEngine) =>
+      showNextVolume(renderingEngine, false, { renderBackend: 'cpu' }),
+    'cpu-cpu',
+    true,
+  ],
+  [
+    'a fusion on the CPU',
+    'nextFusion',
+    (renderingEngine) =>
+      showNextVolume(renderingEngine, true, { renderBackend: 'cpu' }),
+    'cpu-cpu',
+    true,
+  ],
+];
+
+describe('Sharpening and smoothing of the planar viewports -- ', () => {
+  let renderingEngine;
+
+  beforeEach(function () {
+    const testEnv = testUtils.setupTestEnvironment({
+      renderingEngineId,
+      toolGroupIds: ['default'],
+    });
+    renderingEngine = testEnv.renderingEngine;
+  });
+
+  afterEach(function () {
+    testUtils.cleanupTestEnvironment({
+      renderingEngineId,
+      toolGroupIds: ['default'],
+    });
+  });
+
+  NEXT_SCENES.filter(
+    ([, referenceName]) => !/fusion/i.test(referenceName)
+  ).forEach(([name, , showNext]) => {
+    it(`shows ${name} with sharpening and smoothing both above 0 as with the sharpening alone on the direct next viewport, as the legacy viewport`, async function () {
+      const { viewport, displaySetId } = await showNext(renderingEngine);
+      const plain = readPixels(viewport);
+
+      viewport.setDisplaySetAppearance(displaySetId, {
+        sharpening: 1,
+        smoothing: 5,
+      });
+      await renderAndWait(viewport);
+      const both = readPixels(viewport);
+
+      expect(maxDifference(plain, both)).toBeGreaterThan(20);
+      viewport.setDisplaySetAppearance(displaySetId, {
+        sharpening: 1,
+        smoothing: 0,
+      });
+      await renderAndWait(viewport);
+
+      expect(maxDifference(both, readPixels(viewport))).toBe(
+        LEGACY_BOTH_AGAINST_SHARPENING
+      );
+    });
+  });
+
+  NEXT_SCENES.forEach(
+    ([name, referenceName, showNext, drawPath, comparesPicture]) => {
+      it(`draws ${name} on the direct next viewport as its reference, with each setting`, async function () {
+        const reference = await showReference(renderingEngine, referenceName);
+        const { viewport: next, displaySetId } =
+          await showNext(renderingEngine);
+        const drawsOnCpu = drawPath.endsWith('-cpu');
+        const plainNext = readPixels(next);
+        const plain = compareInside(reference.readPixels(), plainNext);
+
+        expect(drawPathOf(next)).toBe(drawPath);
+
+        if (comparesPicture) {
+          expect(plain.over).toBe(0);
+        }
+
+        if (/fusion/i.test(referenceName)) {
+          expect(compareInside(computeFusionPicture(), plainNext)).toEqual({
+            max: 0,
+            over: 0,
+          });
+        }
+
+        expect(next.getRenderPasses()).toBe(null);
+
+        for (const [index, [caseName, properties]] of CASES.entries()) {
+          reference.apply(properties);
+          next.setDisplaySetAppearance(displaySetId, properties);
+          await reference.render();
+          await renderAndWait(next);
+
+          expect(next.getDisplaySetAppearance(displaySetId)).toEqual(
+            jasmine.objectContaining(properties)
+          );
+
+          if (drawsOnCpu) {
+            expect(next.getRenderPasses()).toBe(null);
+          } else {
+            expect(describeRenderPasses(next)).toEqual(
+              reference.describeRenderPasses()
+            );
+          }
+
+          const pixels = readPixels(next);
+          const result = compareInside(reference.readPixels(), pixels);
+
+          console.log(
+            `[SHARPENING] ${name} ${caseName}: plain ${plain.max}, max ${result.max}, over ${result.over}`
+          );
+          expect(maxDifference(plainNext, pixels)).toBeGreaterThan(20);
+
+          if (comparesPicture) {
+            expect(result.over).toBe(0);
+          }
+
+          if (comparesPicture && reference.expected) {
+            await testUtils.compareImages(
+              getShownCanvas(next).toDataURL('image/png'),
+              reference.expected[index],
+              `planarSharpening_${reference.sceneName}_${getCaseName(caseName)}`
+            );
+          }
+
+          reference.apply({ sharpening: 0, smoothing: 0 });
+          next.setDisplaySetAppearance(displaySetId, {
+            sharpening: 0,
+            smoothing: 0,
+          });
+        }
+      });
+    }
+  );
+
+  it('runs no render pass and no convolution of the canvas when both are 0', async function () {
+    const { viewport: gpu, displaySetId: gpuId } = await showNextStack(
+      renderingEngine,
+      'gpu'
+    );
+
+    expect(gpu.getRenderPasses()).toBe(null);
+    gpu.setDisplaySetAppearance(gpuId, { sharpening: 0, smoothing: 0 });
+    expect(gpu.getRenderPasses()).toBe(null);
+
+    testUtils.cleanupTestEnvironment({
+      renderingEngineId,
+      toolGroupIds: ['default'],
+    });
+    renderingEngine = testUtils.setupTestEnvironment({
+      renderingEngineId,
+      toolGroupIds: ['default'],
+    }).renderingEngine;
+
+    const { viewport: cpu, displaySetId: cpuId } = await showNextStack(
+      renderingEngine,
+      'cpu'
+    );
+    const plain = readPixels(cpu);
+    const context = getShownCanvas(cpu).getContext('2d');
+    const getImageData = spyOn(context, 'getImageData').and.callThrough();
+
+    cpu.setDisplaySetAppearance(cpuId, { sharpening: 0, smoothing: 0 });
+    await renderAndWait(cpu);
+    expect(getImageData).not.toHaveBeenCalled();
+
+    cpu.setDisplaySetAppearance(cpuId, { sharpening: 1 });
+    await renderAndWait(cpu);
+    expect(getImageData).toHaveBeenCalled();
+
+    cpu.setDisplaySetAppearance(cpuId, { sharpening: 0 });
+    await renderAndWait(cpu);
+    expect(maxDifference(plain, readPixels(cpu))).toBe(0);
+  });
+});

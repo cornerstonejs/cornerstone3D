@@ -1,4 +1,3 @@
-import { getRenderingEngine, type Types } from '@cornerstonejs/core';
 import triggerAnnotationRender from './triggerAnnotationRender';
 import { getToolGroup } from '../store/ToolGroupManager';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -23,22 +22,7 @@ export function triggerAnnotationRenderForToolGroupIds(
       return;
     }
 
-    const viewportsInfo = toolGroup.getViewportsInfo();
-
-    viewportsInfo.forEach((viewportInfo) => {
-      const { renderingEngineId, viewportId } = viewportInfo;
-
-      const renderingEngine = getRenderingEngine(renderingEngineId);
-      if (!renderingEngine) {
-        cs3dLogger.warn(
-          `RenderingEngine not available for ${renderingEngineId}`
-        );
-        return;
-      }
-
-      const viewport = renderingEngine.getViewport(viewportId);
-      triggerAnnotationRender(viewport.element);
-    });
+    triggerAnnotationRender(toolGroup.getViewportsInfo());
   });
 }
 

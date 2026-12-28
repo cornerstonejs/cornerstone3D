@@ -1,21 +1,27 @@
 import '@kitware/vtk.js/Rendering/Profiles/Volume';
+import { getViewportVolume } from '../utilities/getViewportDimensionGroup';
 
 import { ImageVolume } from '../cache/classes/ImageVolume';
 import cache from '../cache/cache';
 import Events from '../enums/Events';
+import MetadataModules from '../enums/MetadataModules';
 import type VoxelManagerEnum from '../enums/VoxelManagerEnum';
 import eventTarget from '../eventTarget';
 import triggerEvent from '../utilities/triggerEvent';
 import { deepClone } from '../utilities/deepClone';
+import genericMetadataProvider from '../utilities/genericMetadataProvider';
+import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 
 import uuidv4 from '../utilities/uuidv4';
-import VoxelManager from '../utilities/VoxelManager';
 import type {
+  IViewport,
   Point3,
   Metadata,
   EventTypes,
   Mat3,
+  ImagePlaneModule,
   IImageVolume,
+  ImageVolumeProps,
   VolumeLoaderFn,
   PixelDataTypedArray,
   IVolumeLoadObject,
@@ -28,8 +34,16 @@ import {
 } from './imageLoader';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
 import type { StreamingDynamicImageVolume } from '../cache';
-import { cornerstoneStreamingImageVolumeLoader } from './cornerstoneStreamingImageVolumeLoader';
+import {
+  fallbackLoader,
+  replaceFallbackLoader,
+  resolveVolumeLoader,
+  volumeLoaders,
+  type RegisteredVolumeLoader,
+} from '../internal/volumeLoaderRegistry';
+import { getAppliedSuvFactors, toPTScaling } from '../internal/suvScaling';
 import VoxelStatistics from '../enums/VoxelStatistics';
+import { createStreamingImageVolume } from './cornerstoneStreamingImageVolumeLoader';
 
 interface VolumeLoaderOptions {
   imageIds: string[];
@@ -38,6 +52,8 @@ interface VolumeLoaderOptions {
 }
 
 interface DerivedVolumeOptions {
+  /** Use the images of the phase displayed by this viewport. */
+  viewport?: IViewport;
   volumeId?: string;
   targetBuffer?: {
     type: PixelDataTypedArrayString;
@@ -55,6 +71,11 @@ export interface LocalVolumeOptions {
   imageIds?: string[];
   referencedImageIds?: string[];
   referencedVolumeId?: string;
+  /**
+   * Leaves the volume out of the cache. The cache still holds its slices, and
+   * keeps them until the application is done with the volume and calls
+   * `cache.releaseImages(volume.imageIds)`.
+   */
   preventCache?: boolean;
   targetBuffer?: {
     type: PixelDataTypedArrayString;
@@ -64,11 +85,6 @@ export interface LocalVolumeOptions {
 /**
  * This module deals with VolumeLoaders and loading volumes
  */
-
-const volumeLoaders = {};
-
-let unknownVolumeLoader =
-  cornerstoneStreamingImageVolumeLoader as unknown as VolumeLoaderFn;
 
 /**
  * Load a volume using a registered Cornerstone Volume Loader.
@@ -87,24 +103,15 @@ function loadVolumeFromVolumeLoader(
   volumeId: string,
   options?: VolumeLoaderOptions
 ): IVolumeLoadObject {
-  const colonIndex = volumeId.indexOf(':');
-  const scheme = volumeId.substring(0, colonIndex);
-  let loader = volumeLoaders[scheme];
-
-  if (loader === undefined || loader === null) {
-    if (
-      unknownVolumeLoader == null ||
-      typeof unknownVolumeLoader !== 'function'
-    ) {
-      throw new Error(
-        `No volume loader for scheme ${scheme} has been registered`
-      );
-    }
-
-    loader = unknownVolumeLoader;
+  const loader = resolveVolumeLoader(volumeId);
+  if (typeof loader !== 'function') {
+    const scheme = volumeId.substring(0, volumeId.indexOf(':'));
+    throw new Error(
+      `No volume loader for scheme ${scheme} has been registered`
+    );
   }
 
-  const volumeLoadObject = loader(volumeId, options);
+  const volumeLoadObject = withCancel(volumeId, loader(volumeId, options));
 
   // Broadcast a volume loaded event once the image is loaded
   volumeLoadObject.promise.then(
@@ -117,11 +124,50 @@ function loadVolumeFromVolumeLoader(
         error,
       };
 
-      triggerEvent(eventTarget, Events.VOLUME_LOADED_FAILED, errorObject);
+      // The cache lets go of the failed request in its own handler, which runs
+      // after this one. A listener can then load the volume again.
+      queueMicrotask(() =>
+        triggerEvent(eventTarget, Events.VOLUME_LOADED_FAILED, errorObject)
+      );
     }
   );
 
   return volumeLoadObject;
+}
+
+/**
+ * Lets the cache end the request of a volume that it drops while the loader
+ * still makes it (`cancelFn`). The request rejects at once with an `AbortError`,
+ * so nobody gets a volume that the cache does not know, and the images that the
+ * loader queued to read their headers do not load.
+ */
+function withCancel(
+  volumeId: string,
+  volumeLoadObject: IVolumeLoadObject
+): IVolumeLoadObject {
+  let reject: (error: Error) => void;
+  const promise = new Promise<IImageVolume>((resolve, onError) => {
+    reject = onError;
+    volumeLoadObject.promise.then(resolve, onError);
+  });
+
+  return {
+    ...volumeLoadObject,
+    promise,
+    cancelFn: () => {
+      volumeLoadObject.cancelFn?.();
+      imageLoadPoolManager.filterRequests(
+        ({ additionalDetails }) => additionalDetails?.volumeId !== volumeId
+      );
+      // Does nothing once the volume is there.
+      reject(
+        Object.assign(
+          new Error(`Volume ${volumeId} left the cache before it was created`),
+          { name: 'AbortError' }
+        )
+      );
+    },
+  };
 }
 
 /**
@@ -158,6 +204,9 @@ export function loadVolume(
  * Loads an image given an volumeId and optional priority and returns a promise which will resolve to
  * the loaded image object or fail if an error occurred. The image is stored in the cache.
  *
+ * The promise rejects with an `AbortError` when the volume is removed from the
+ * cache, for example by `cache.purgeCache()`, before its loader has made it.
+ *
  * @param volumeId - A Cornerstone Image Object's volumeId
  * @param options - Options to be passed to the Volume Loader
  *
@@ -185,6 +234,45 @@ export async function createAndCacheVolume(
 
   return volumeLoadObject.promise;
 }
+
+/**
+ * The source image of each slice of a volume that is derived from another one: of
+ * a dynamic volume those of the dimension group on display. Where that group has
+ * no image of a slice, another one gives it, since the derived volume belongs to
+ * all of them.
+ */
+function getImageIdOfEachSlice(volume: IImageVolume): string[] {
+  if (!volume.isDynamicVolume()) {
+    return volume.imageIds ?? [];
+  }
+
+  const dynamicVolume = volume as StreamingDynamicImageVolume;
+  const slicesOf = (group: number) =>
+    dynamicVolume.getDimensionGroupSliceImageIds?.(group) ?? [];
+  const shown = slicesOf(dynamicVolume.dimensionGroupNumber);
+
+  if (!shown.includes(undefined)) {
+    return dynamicVolume.getCurrentDimensionGroupImageIds();
+  }
+
+  const groups = Array.from(
+    { length: dynamicVolume.numDimensionGroups },
+    (_, i) => slicesOf(i + 1)
+  );
+
+  return Array.from(shown, (imageId, slice) => {
+    const found = imageId ?? groups.find((group) => group[slice])?.[slice];
+
+    if (!found) {
+      throw new Error(
+        `Cannot derive from volume ${volume.volumeId}: no dimension group has an image of slice ${slice}`
+      );
+    }
+
+    return found;
+  });
+}
+
 /**
  * Creates and caches a new volume based on a reference volume's metadata.
  *
@@ -201,7 +289,11 @@ export function createAndCacheDerivedVolume(
   referencedVolumeId: string,
   options: DerivedVolumeOptions
 ): IImageVolume {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
+  const source = cache.getVolume(referencedVolumeId);
+  const referencedVolume =
+    source && options.viewport
+      ? getViewportVolume(options.viewport, source)
+      : source;
   if (!referencedVolume) {
     throw new Error(
       `Cannot created derived volume: Referenced volume with id ${referencedVolumeId} does not exist.`
@@ -217,25 +309,7 @@ export function createAndCacheDerivedVolume(
 
   const { metadata, dimensions, spacing, origin, direction } = referencedVolume;
 
-  const referencedImageIds = referencedVolume.isDynamicVolume()
-    ? (
-        referencedVolume as StreamingDynamicImageVolume
-      ).getCurrentDimensionGroupImageIds()
-    : (referencedVolume.imageIds ?? []);
-
-  // Todo: fix later
-  // const byteLength = referencedImageIds.reduce((total, imageId) => {
-  //   const image = cache.getImage(imageId);
-  //   return total + image.sizeInBytes;
-  // }, 0);
-
-  // const isCacheable = cache.isCacheable(byteLength);
-
-  // if (!isCacheable) {
-  //   throw new Error(
-  //     `Cannot created derived volume: Referenced volume with id ${referencedVolumeId} does not exist.`
-  //   );
-  // }
+  const referencedImageIds = getImageIdOfEachSlice(referencedVolume);
 
   // put the imageIds into the cache synchronously since they are just empty
   // images
@@ -248,24 +322,38 @@ export function createAndCacheDerivedVolume(
 
   const derivedVolumeImageIds = derivedImages.map((image) => image.imageId);
 
-  const derivedVolume = new ImageVolume({
-    volumeId,
-    dataType,
-    metadata: deepClone(metadata),
-    dimensions: [dimensions[0], dimensions[1], dimensions[2]],
-    spacing,
-    origin,
-    direction,
-    referencedVolumeId,
-    imageIds: derivedVolumeImageIds,
-    referencedImageIds: referencedVolume.imageIds ?? [],
-  }) as IImageVolume;
+  try {
+    const derivedVolume = new ImageVolume({
+      volumeId,
+      dataType,
+      metadata: deepClone(metadata),
+      dimensions: [dimensions[0], dimensions[1], dimensions[2]],
+      spacing,
+      origin,
+      direction,
+      referencedVolumeId,
+      imageIds: derivedVolumeImageIds,
+      referencedImageIds,
+    }) as IImageVolume;
 
-  cache.putVolumeSync(volumeId, derivedVolume);
+    cache.putVolumeSync(volumeId, derivedVolume);
 
-  return derivedVolume;
+    return derivedVolume;
+  } finally {
+    // The images live as long as the volume, which keeps them from here on.
+    cache.releaseImages(derivedVolumeImageIds);
+  }
 }
 
+/**
+ * Creates and caches a volume of images. When the cache has the full image of
+ * each slice, the volume reads them from there. Otherwise it is a streaming
+ * volume, and its `load` brings the images that are missing or partial.
+ *
+ * @param volumeId - the id of the volume
+ * @param imageIds - the ids of its images
+ * @returns the volume, or the cached one with this id
+ */
 export async function createAndCacheVolumeFromImages(
   volumeId: string,
   imageIds: string[]
@@ -288,10 +376,9 @@ export async function createAndCacheVolumeFromImages(
     return cachedVolume;
   }
 
-  // check if imageIds are already in the cache
-  const imageIdsToLoad = imageIds.filter((imageId) => !cache.getImage(imageId));
-
-  if (imageIdsToLoad.length === 0) {
+  // A partial image, such as the copy of a neighbouring slice that a cancelled
+  // progressive load left, still has to load.
+  if (imageIds.every((imageId) => cache.isImageComplete(imageId))) {
     return createAndCacheVolumeFromImagesSync(volumeId, imageIds);
   }
 
@@ -302,6 +389,19 @@ export async function createAndCacheVolumeFromImages(
   return volume;
 }
 
+/**
+ * Creates and caches a volume over images without waiting for them, for example
+ * over the images of a stack that a tool needs as a volume.
+ *
+ * Only the metadata of the images is needed. While the cache does not have the
+ * full image of each slice, the volume is a streaming one: it reads what is there
+ * (`null` for a slice without an image), `loadStatus.loaded` is false, and `load`
+ * brings the rest. A viewport that shows the volume calls `load` itself.
+ *
+ * @param volumeId - the id of the volume
+ * @param imageIds - the ids of its images
+ * @returns the volume, or the cached one with this id
+ */
 export function createAndCacheVolumeFromImagesSync(
   volumeId: string,
   imageIds: string[]
@@ -328,29 +428,42 @@ export function createAndCacheVolumeFromImagesSync(
 
   const volumeProps = generateVolumePropsFromImageIds(imageIds, volumeId);
 
-  const derivedVolume = new ImageVolume({
-    volumeId,
-    dataType: volumeProps.dataType,
-    metadata: deepClone(volumeProps.metadata),
-    dimensions: volumeProps.dimensions,
-    spacing: volumeProps.spacing,
-    origin: volumeProps.origin,
-    direction: volumeProps.direction,
-    referencedVolumeId: volumeProps.referencedVolumeId,
-    imageIds: volumeProps.imageIds,
-    referencedImageIds: volumeProps.referencedImageIds,
-  }) as IImageVolume;
+  volumeProps.metadata = deepClone(volumeProps.metadata);
 
-  cache.putVolumeSync(volumeId, derivedVolume);
+  const volume = (
+    imageIds.every((imageId) => cache.isImageComplete(imageId))
+      ? createVolumeOfCachedImages(volumeProps)
+      : createStreamingImageVolume(volumeProps)
+  ) as IImageVolume;
 
-  return derivedVolume;
+  cache.putVolumeSync(volumeId, volume);
+
+  return volume;
+}
+
+/**
+ * A volume of images that are all in the cache. It loads nothing, so it learns
+ * from the images whether their loader turned them into SUV, as a streaming
+ * volume does from its requests. Tools and viewports share this volume.
+ */
+function createVolumeOfCachedImages(props: ImageVolumeProps): ImageVolume {
+  const volume = new ImageVolume(props);
+  const factors = props.imageIds.map(getAppliedSuvFactors);
+
+  if (factors.every(Boolean)) {
+    volume.isPreScaled = true;
+    volume.scaling = { PT: toPTScaling(factors[0]) };
+  }
+
+  return volume;
 }
 
 /**
  * Creates and cache a volume based on a set of provided properties including
  * dimensions, spacing, origin, direction, metadata, scalarData. It should be noted that
  * scalarData should be provided for this function to work. If a volume with the same
- * Id exists in the cache it returns it immediately.
+ * Id exists in the cache it returns it immediately. An id can be used again once
+ * its volume left the cache and nothing uses the slices of that volume any more.
  * @param volumeId - Id of the generated volume
  * @param options - Object containing scalarData, metadata, dimensions, spacing, origin, direction
  * @returns ImageVolume
@@ -408,30 +521,51 @@ export function createLocalVolume(
     );
   }
 
-  // Create derived images
-  const imageIds = [];
-  const derivedImages = [];
-  for (let i = 0; i < dimensions[2]; i++) {
-    const imageId = `${volumeId}_slice_${i}`;
-    imageIds.push(imageId);
+  const imageIds = Array.from(
+    { length: dimensions[2] },
+    (_, i) => `${volumeId}_slice_${i}`
+  );
 
+  // A volume that left the cache leaves its slices behind until their space is
+  // needed. They are not the slices of the new volume.
+  const heldImageId = cache.removeUnheldImages(imageIds);
+
+  if (heldImageId) {
+    throw new Error(
+      `createLocalVolume: the image ${heldImageId} of an earlier volume with the id ${volumeId} is still in use. Remove or release it first (cache.removeImageLoadObject, cache.releaseImages), or use another volume id.`
+    );
+  }
+
+  // Create derived images
+  imageIds.forEach((imageId, i) => {
     const sliceData = scalarData.subarray(
       i * sliceLength,
       (i + 1) * sliceLength
     );
 
-    const derivedImage = createAndCacheLocalImage(imageId, {
+    createAndCacheLocalImage(imageId, {
       scalarData: sliceData,
       dimensions: [dimensions[0], dimensions[1]],
       spacing: [spacing[0], spacing[1]],
-      origin,
+      origin: [0, 1, 2].map(
+        (axis) => origin[axis] + i * spacing[2] * direction[6 + axis]
+      ) as Point3,
       direction,
       referencedImageId: referencedImageIds?.[i],
       targetBuffer: { type: dataType },
     });
-
-    derivedImages.push(derivedImage);
-  }
+    // An image has no depth, but the caller states the distance of the slices.
+    genericMetadataProvider.add(imageId, {
+      type: MetadataModules.IMAGE_PLANE,
+      metadata: {
+        ...(genericMetadataProvider.get(
+          MetadataModules.IMAGE_PLANE,
+          imageId
+        ) as ImagePlaneModule),
+        spacingBetweenSlices: spacing[2],
+      },
+    });
+  });
 
   // Create the image volume
   const imageVolume = new ImageVolume({
@@ -447,26 +581,20 @@ export function createLocalVolume(
     referencedImageIds,
   });
 
-  // Create and set voxel manager
-  const voxelManager = VoxelManager.createImageVolumeVoxelManager({
-    imageIds,
-    dimensions,
-    numberOfComponents: 1,
-    id: volumeId,
-    dataType,
-  });
-  imageVolume.voxelManager = voxelManager;
-
-  // use sync
-  if (!preventCache) {
+  if (preventCache) {
+    // The cache does not know the volume, and no loader can bring a slice back.
+    cache.keepImages(imageIds);
+  } else {
     cache.putVolumeSync(volumeId, imageVolume);
+    // The slices live as long as the volume, which keeps them from here on.
+    cache.releaseImages(imageIds);
   }
 
   return imageVolume;
 }
 
 /**
- * Registers an volumeLoader plugin with cornerstone for the specified scheme
+ * Registers a volume loader for the specified scheme.
  *
  * @param scheme - The scheme to use for this volume loader (e.g. 'dicomweb', 'wadouri', 'http')
  * @param volumeLoader - A Cornerstone Volume Loader function
@@ -474,6 +602,16 @@ export function createLocalVolume(
 export function registerVolumeLoader(
   scheme: string,
   volumeLoader: VolumeLoaderFn
+): void;
+/** Keep the full union available to registries using Parameters<>. The
+ * first overload preserves contextual typing for custom loader callbacks. */
+export function registerVolumeLoader(
+  scheme: string,
+  volumeLoader: RegisteredVolumeLoader
+): void;
+export function registerVolumeLoader(
+  scheme: string,
+  volumeLoader: RegisteredVolumeLoader
 ): void {
   volumeLoaders[scheme] = volumeLoader;
 }
@@ -492,16 +630,18 @@ export function getVolumeLoaderSchemes(): string[] {
  */
 export function registerUnknownVolumeLoader(
   volumeLoader: VolumeLoaderFn
-): VolumeLoaderFn | undefined {
-  const oldVolumeLoader = unknownVolumeLoader;
-
-  unknownVolumeLoader = volumeLoader;
-
-  return oldVolumeLoader;
+): RegisteredVolumeLoader | undefined;
+export function registerUnknownVolumeLoader(
+  volumeLoader: RegisteredVolumeLoader
+): RegisteredVolumeLoader | undefined;
+export function registerUnknownVolumeLoader(
+  volumeLoader: RegisteredVolumeLoader
+): RegisteredVolumeLoader | undefined {
+  return replaceFallbackLoader(volumeLoader);
 }
 
 export function getUnknownVolumeLoaderSchema(): string {
-  return unknownVolumeLoader.name;
+  return fallbackLoader.name;
 }
 
 /**

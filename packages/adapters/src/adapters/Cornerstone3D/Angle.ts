@@ -34,7 +34,7 @@ class Angle extends BaseAdapter3D {
       ? {
           [statsTargetId]: {
             angle: NUMGroup
-              ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
+              ? toNumericValue(NUMGroup.MeasuredValueSequence?.NumericValue)
               : null,
           },
         }

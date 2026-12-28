@@ -88,10 +88,13 @@ function getUncompressedImageFrame(
    */
   const photometricInterpretation = dataSet.string('x00280004');
 
-  if (photometricInterpretation === 'YBR_FULL_422') {
+  if (
+    photometricInterpretation === 'YBR_FULL_422' ||
+    photometricInterpretation === 'YBR_PARTIAL_422'
+  ) {
     samplesPerPixel = 2;
     log.warn(
-      `Using SamplesPerPixel of 2 for YBR_FULL_422 photometric interpretation.
+      `Using SamplesPerPixel of 2 for ${photometricInterpretation} photometric interpretation.
       See http://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.3.html for more information.`
     );
   }
@@ -113,12 +116,21 @@ function getUncompressedImageFrame(
     );
   }
   if (bitsAllocated === 1) {
-    const frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 0.125;
+    // Frames are bit packed back to back (PS3.5 8.1.1), so a frame can start
+    // part way through a byte when rows * columns is not a multiple of 8.
+    const frameBitOffset = frameIndex * pixelsPerFrame;
+    const frameOffset = pixelDataOffset + Math.floor(frameBitOffset / 8);
+    const bitOffset = frameBitOffset % 8;
     if (frameOffset >= dataSet.byteArray.length) {
       throw new Error('frame exceeds size of pixelData');
     }
     if (dataSet.string('x00020010') !== EXPLICIT_BIG_ENDIAN) {
-      return unpackBinaryFrame(dataSet.byteArray, frameOffset, pixelsPerFrame);
+      return unpackBinaryFrame(
+        dataSet.byteArray,
+        frameOffset,
+        pixelsPerFrame,
+        bitOffset
+      );
     }
     const pixelData = readFrameBytes(
       dataSet,
@@ -129,7 +141,8 @@ function getUncompressedImageFrame(
     return unpackBinaryFrame(
       pixelData,
       frameOffset - pixelDataOffset,
-      pixelsPerFrame
+      pixelsPerFrame,
+      bitOffset
     );
   }
 

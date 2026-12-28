@@ -1,10 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  utilities,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
@@ -13,14 +8,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-import { SegmentationRepresentations } from '../../src/enums';
-import { triggerSegmentationDataModified } from '../../src/stateManagement/segmentation/triggerSegmentationEvents';
-
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
-const { ToolGroupManager, segmentation } = cornerstoneTools;
+const { segmentation, Enums: toolEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -28,12 +16,11 @@ const volumeName = 'CT_VOLUME_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 const segmentationId = 'MY_SEGMENTATION_ID';
-const toolGroupId = 'MY_TOOLGROUP_ID';
-const dataId = 'labelmap-rendering-next:source';
+const displaySetId = 'labelmap-rendering-next:source';
 
 setTitleAndDescription(
   'Labelmap Rendering over source data',
-  'Here we demonstrate rendering of a mock ellipsoid labelmap over source data'
+  'Each view selects the only eligible segmentation automatically. The same voxels supply all three masks.'
 );
 
 const size = '512px';
@@ -64,12 +51,19 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 
 async function run() {
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
-
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID:
@@ -111,7 +105,7 @@ async function run() {
   renderingEngine.setViewports(
     viewportInputs.map(({ viewportId, orientation, element }) => ({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element,
       defaultOptions: {
         orientation,
@@ -120,16 +114,10 @@ async function run() {
     }))
   );
 
-  toolGroup.addViewport(viewportId1, renderingEngineId);
-  toolGroup.addViewport(viewportId2, renderingEngineId);
-  toolGroup.addViewport(viewportId3, renderingEngineId);
-
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(dataId, {
-    kind: 'planar',
+  cornerstone.displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
     volumeId,
   });
 
@@ -140,9 +128,10 @@ async function run() {
       ) as PlanarViewport;
 
       await viewport.setDisplaySets({
-        displaySetId: dataId,
+        displaySetId: displaySetId,
         options: {
           orientation,
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
         },
       });
     })
@@ -159,29 +148,18 @@ async function run() {
     cornerstone,
   });
 
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
       representation: {
-        type: SegmentationRepresentations.Labelmap,
+        type: toolEnums.SegmentationRepresentations.Labelmap,
         data: {
           volumeId: segmentationId,
         },
       },
     },
   ]);
-
-  const segmentationRepresentation = {
-    segmentationId,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds[0]]: [segmentationRepresentation],
-    [viewportIds[1]]: [segmentationRepresentation],
-    [viewportIds[2]]: [segmentationRepresentation],
-  });
-
-  triggerSegmentationDataModified(segmentationId);
 }
 
 run();

@@ -1,10 +1,24 @@
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 
 jest.mock('@cornerstonejs/core', () => ({
+  ImageVolume: class {},
   cache: {
     getVolume: jest.fn(),
+    getImage: jest.fn(),
   },
   getEnabledElementByViewportId: jest.fn(),
+  metaData: {
+    get: jest.fn(),
+  },
+  utilities: {
+    imageIdToURI: (imageId) => imageId,
+    isEqual: jest.requireActual('@cornerstonejs/utils').isEqual,
+    uuidv4: () => 'merged',
+  },
+  Enums: {
+    MetadataModules: { IMAGE_PLANE: 'imagePlaneModule' },
+    ViewportType: { PLANAR: 'planar', VIDEO: 'video' },
+  },
 }));
 
 jest.mock('../helpers/getViewportLabelmapRenderMode', () => ({
@@ -25,15 +39,27 @@ jest.mock('./labelmapSegmentBindings', () => ({
   getLabelmapForSegment: jest.fn(),
 }));
 
-jest.mock('./labelmapLegacyAdapter', () => ({
+jest.mock('./labelmapPrimaryLayerFields', () => ({
   getReferencedImageIdToCurrentImageIdMap: jest.fn(),
 }));
 
 import LabelmapImageReferenceResolver from './labelmapImageReferenceResolver';
+import { StackLabelmapImageReferences } from './stackLabelmapImageReferences';
 
-const { cache, getEnabledElementByViewportId } = jest.requireMock(
+const { cache, getEnabledElementByViewportId, metaData } = jest.requireMock(
   '@cornerstonejs/core'
 );
+
+/**
+ * The image plane of the images of the tests: an image whose id ends with
+ * `-n` lies on the axial plane at z = n, so `lm-a-1` lies on `ref-1`.
+ */
+metaData.get.mockImplementation((type, imageId) => ({
+  rows: 2,
+  columns: 2,
+  imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+  imagePositionPatient: [0, 0, Number(imageId.split('-').pop())],
+}));
 const getViewportLabelmapRenderMode = jest.requireMock(
   '../helpers/getViewportLabelmapRenderMode'
 ).default;
@@ -43,7 +69,7 @@ const { ensureLabelmapState } = jest.requireMock(
 const { getLabelmaps } = jest.requireMock('./labelmapLayerStore');
 const { getLabelmapForSegment } = jest.requireMock('./labelmapSegmentBindings');
 const { getReferencedImageIdToCurrentImageIdMap } = jest.requireMock(
-  './labelmapLegacyAdapter'
+  './labelmapPrimaryLayerFields'
 );
 
 function makeSegmentation(overrides: Partial<Segmentation> = {}): Segmentation {
@@ -51,20 +77,19 @@ function makeSegmentation(overrides: Partial<Segmentation> = {}): Segmentation {
     segmentationId: 'seg-1',
     label: 'seg-1',
     cachedStats: {},
+    activeSegmentIndex: 1,
     segments: {
       1: {
         segmentIndex: 1,
         label: '1',
         locked: false,
         cachedStats: {},
-        active: true,
       },
       2: {
         segmentIndex: 2,
         label: '2',
         locked: false,
         cachedStats: {},
-        active: false,
       },
     },
     representationData: {
@@ -95,6 +120,50 @@ function makeStackViewport(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+it('uses coincident planes only when the labelmap has no known sources', () => {
+  const stack = ['ref-0', 'ref-1'];
+  const layer = {
+    labelmapId: 'layerA',
+    storageKind: 'stack' as const,
+    imageIds: ['lm-a-0', 'lm-a-1'],
+    labelToSegmentIndex: { 1: 1 },
+  };
+  const onStack = (referencedImageIds?: string[]) =>
+    new StackLabelmapImageReferences(stack, [
+      { ...layer, referencedImageIds },
+    ]).isMadeOnStack();
+
+  expect(onStack()).toBe(true);
+  expect(onStack(['ref-1', 'ref-0'])).toBe(true);
+  expect(onStack(['other-0', 'other-1'])).toBe(false);
+  expect(onStack(['other-0', undefined])).toBe(false);
+});
+
+it('pairs no layer with the images when another layer has only a volume', () => {
+  const images = {
+    labelmapId: 'private',
+    storageKind: 'stack' as const,
+    imageIds: ['lm-a-0', 'lm-a-1'],
+    referencedImageIds: ['ref-0', 'ref-1'],
+  };
+  const volume = {
+    labelmapId: 'shared',
+    storageKind: 'volume' as const,
+    volumeId: 'mask',
+  };
+  const onStack = (...layers) =>
+    new StackLabelmapImageReferences(
+      ['ref-0', 'ref-1'],
+      layers
+    ).isMadeOnStack();
+
+  expect(onStack(images)).toBe(true);
+  expect(onStack(volume)).toBe(false);
+  expect(onStack(volume, images)).toBe(false);
+  expect(onStack(images, volume)).toBe(false);
+  expect(onStack({ ...volume, imageIds: ['lm-b-0'] }, images)).toBe(true);
+});
 
 describe('LabelmapImageReferenceResolver', () => {
   let getSegmentation: jest.Mock;
@@ -171,87 +240,6 @@ describe('LabelmapImageReferenceResolver', () => {
     });
   });
 
-  describe('updateLabelmapSegmentationImageReferences', () => {
-    it('returns undefined when the viewport is not enabled', () => {
-      getSegmentation.mockReturnValue(makeSegmentation());
-      getEnabledElementByViewportId.mockReturnValue(undefined);
-
-      const result = resolver.updateLabelmapSegmentationImageReferences(
-        'vp-1',
-        'seg-1'
-      );
-      expect(result).toBeUndefined();
-    });
-
-    it('returns undefined when there are no labelmap image ids', () => {
-      const segmentation = makeSegmentation({
-        representationData: { Labelmap: { labelmaps: {} } },
-      } as never);
-      getSegmentation.mockReturnValue(segmentation);
-      getEnabledElementByViewportId.mockReturnValue({
-        viewport: makeStackViewport(),
-      });
-
-      expect(
-        resolver.updateLabelmapSegmentationImageReferences('vp-1', 'seg-1')
-      ).toBeUndefined();
-    });
-
-    it('returns the matched labelmap image id when a candidate is viewable', () => {
-      const segmentation = makeSegmentation();
-      getSegmentation.mockReturnValue(segmentation);
-
-      const viewport = makeStackViewport({
-        getCurrentImageId: jest.fn(() => 'ref-0'),
-        isReferenceViewable: jest.fn(
-          (ref) => ref.referencedImageId === 'lm-a-0'
-        ),
-      });
-      getEnabledElementByViewportId.mockReturnValue({ viewport });
-
-      const result = resolver.updateLabelmapSegmentationImageReferences(
-        'vp-1',
-        'seg-1'
-      );
-      expect(result).toBe('lm-a-0');
-    });
-
-    it('replays the cached result for the matching viewport scan key', () => {
-      const segmentation = makeSegmentation();
-      getSegmentation.mockReturnValue(segmentation);
-
-      const viewport1 = makeStackViewport({
-        id: 'vp-1',
-        getCurrentImageId: jest.fn(() => 'ref-0'),
-        isReferenceViewable: jest.fn(
-          (ref) => ref.referencedImageId === 'lm-a-0'
-        ),
-      });
-      const viewport2 = makeStackViewport({
-        id: 'vp-2',
-        getCurrentImageId: jest.fn(() => 'ref-0'),
-        isReferenceViewable: jest.fn(
-          (ref) => ref.referencedImageId === 'lm-a-1'
-        ),
-      });
-      getEnabledElementByViewportId.mockImplementation((viewportId) => ({
-        viewport: viewportId === 'vp-1' ? viewport1 : viewport2,
-      }));
-
-      expect(
-        resolver.updateLabelmapSegmentationImageReferences('vp-1', 'seg-1')
-      ).toBe('lm-a-0');
-      expect(
-        resolver.updateLabelmapSegmentationImageReferences('vp-2', 'seg-1')
-      ).toBe('lm-a-1');
-      expect(
-        resolver.updateLabelmapSegmentationImageReferences('vp-1', 'seg-1')
-      ).toBe('lm-a-0');
-      expect(viewport1.isReferenceViewable).toHaveBeenCalledTimes(2);
-      expect(viewport2.isReferenceViewable).toHaveBeenCalledTimes(2);
-    });
-  });
-
   describe('getCurrentLabelmapImageIdsForViewport', () => {
     beforeEach(() => {
       getViewportLabelmapRenderMode.mockReturnValue('image');
@@ -278,7 +266,31 @@ describe('LabelmapImageReferenceResolver', () => {
       ).toBeUndefined();
     });
 
-    it('picks layer.imageIds[currentIndex] when no referencedImageIds match', () => {
+    it('picks the labelmap image that lies on the image on display when no reference matches, not the one at its index', () => {
+      const segmentation = makeSegmentation();
+      getSegmentation.mockReturnValue(segmentation);
+
+      const viewport = makeStackViewport({
+        getCurrentImageId: jest.fn(() => 'ref-1'),
+        getImageIds: jest.fn(() => ['ref-0', 'ref-1']),
+        isReferenceViewable: jest.fn(({ referencedImageId }) =>
+          referencedImageId.endsWith('-1')
+        ),
+      });
+      getEnabledElementByViewportId.mockReturnValue({ viewport });
+      getLabelmaps.mockReturnValue([
+        {
+          labelmapId: 'layerA',
+          imageIds: ['lm-a-1', 'lm-a-0'],
+        },
+      ]);
+
+      expect(
+        resolver.getCurrentLabelmapImageIdsForViewport('vp-1', 'seg-1')
+      ).toEqual(['lm-a-1']);
+    });
+
+    it('takes no labelmap image at the index of the image on display when that image has a plane elsewhere', () => {
       const segmentation = makeSegmentation();
       getSegmentation.mockReturnValue(segmentation);
 
@@ -290,16 +302,13 @@ describe('LabelmapImageReferenceResolver', () => {
       getLabelmaps.mockReturnValue([
         {
           labelmapId: 'layerA',
-          imageIds: ['lm-a-0', 'lm-a-1'],
+          imageIds: ['lm-a-5', 'lm-a-6'],
         },
       ]);
 
-      const result = resolver.getCurrentLabelmapImageIdsForViewport(
-        'vp-1',
-        'seg-1'
-      );
-      // current index of 'ref-1' is 1 → layer.imageIds[1]
-      expect(result).toEqual(['lm-a-1']);
+      expect(
+        resolver.getCurrentLabelmapImageIdsForViewport('vp-1', 'seg-1')
+      ).toEqual([]);
     });
 
     it('uses referencedImageIds matches when present', () => {
@@ -326,7 +335,7 @@ describe('LabelmapImageReferenceResolver', () => {
       expect(result).toEqual(['lm-0', 'lm-2']);
     });
 
-    it('prefers the active segment imageId when stored in the reference map', () => {
+    it('asks for the layer of the active segment', () => {
       const segmentation = makeSegmentation();
       getSegmentation.mockReturnValue(segmentation);
       getLabelmapForSegment.mockReturnValue({
@@ -336,13 +345,14 @@ describe('LabelmapImageReferenceResolver', () => {
 
       const viewport = makeStackViewport({
         getCurrentImageId: jest.fn(() => 'ref-1'),
+        isReferenceViewable: jest.fn(() => true),
       });
       getEnabledElementByViewportId.mockReturnValue({ viewport });
       getLabelmaps.mockReturnValue([
         { labelmapId: 'layerA', imageIds: ['lm-a-0', 'lm-a-1'] },
       ]);
 
-      resolver.getCurrentLabelmapImageIdsForViewport('vp-1', 'seg-1');
+      resolver.getCurrentLabelmapImageIdForViewport('vp-1', 'seg-1');
       expect(getLabelmapForSegment).toHaveBeenCalledWith(segmentation, 1);
     });
   });
@@ -370,41 +380,47 @@ describe('LabelmapImageReferenceResolver', () => {
       ).toBeUndefined();
     });
 
-    it('returns the active segment image when present', () => {
+    it('returns the image of the layer of the active segment among those of the image on display', () => {
       const segmentation = makeSegmentation();
       getSegmentation.mockReturnValue(segmentation);
       const viewport = makeStackViewport({
         getCurrentImageId: jest.fn(() => 'ref-1'),
+        isReferenceViewable: jest.fn(({ referencedImageId }) =>
+          referencedImageId.endsWith('-1')
+        ),
       });
+      const layerB = { labelmapId: 'layerB', imageIds: ['lm-b-0', 'lm-b-1'] };
+
       getEnabledElementByViewportId.mockReturnValue({ viewport });
       getLabelmaps.mockReturnValue([
         { labelmapId: 'layerA', imageIds: ['lm-a-0', 'lm-a-1'] },
+        layerB,
       ]);
-      getLabelmapForSegment.mockReturnValue({
-        labelmapId: 'layerA',
-        imageIds: ['lm-active-0', 'lm-active-1'],
-      });
+      getLabelmapForSegment.mockReturnValue(layerB);
 
       expect(
         resolver.getCurrentLabelmapImageIdForViewport('vp-1', 'seg-1')
-      ).toBe('lm-active-1');
+      ).toBe('lm-b-1');
     });
 
     it('falls back to first resolved image when no active binding exists', () => {
       const segmentation = makeSegmentation({
+        activeSegmentIndex: undefined,
         segments: {
           1: {
             segmentIndex: 1,
             label: '1',
             locked: false,
             cachedStats: {},
-            active: false,
           },
         },
       } as never);
       getSegmentation.mockReturnValue(segmentation);
       const viewport = makeStackViewport({
         getCurrentImageId: jest.fn(() => 'ref-0'),
+        isReferenceViewable: jest.fn(({ referencedImageId }) =>
+          referencedImageId.endsWith('-0')
+        ),
       });
       getEnabledElementByViewportId.mockReturnValue({ viewport });
       getLabelmaps.mockReturnValue([
@@ -443,28 +459,6 @@ describe('LabelmapImageReferenceResolver', () => {
       expect(
         resolver.getStackSegmentationImageIdsForViewport('vp-1', 'seg-1')
       ).toEqual(['lm-0', 'lm-2a', 'lm-2b']);
-    });
-  });
-
-  describe('reset', () => {
-    it('clears cached reference maps so subsequent updates start fresh', () => {
-      // Prime an entry, then reset; nothing observable throws, and a follow-up
-      // call against a fresh segmentation produces a new result rather than a
-      // cached one.
-      getSegmentation.mockReturnValue(makeSegmentation());
-      getEnabledElementByViewportId.mockReturnValue({
-        viewport: makeStackViewport({
-          isReferenceViewable: () => true,
-        }),
-      });
-
-      resolver.updateLabelmapSegmentationImageReferences('vp-1', 'seg-1');
-      resolver.reset();
-
-      // After reset, a second call still works without throwing.
-      expect(() =>
-        resolver.updateLabelmapSegmentationImageReferences('vp-1', 'seg-1')
-      ).not.toThrow();
     });
   });
 });

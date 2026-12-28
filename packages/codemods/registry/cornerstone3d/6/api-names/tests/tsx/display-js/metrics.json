@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "5",
+        "rule": "annotation.state.getAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice."
+      },
+      "count": 1
+    }
+  ]
+}

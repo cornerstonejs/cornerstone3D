@@ -1,18 +1,18 @@
 // Plan 4: lifecycle, teardown, and race-condition coverage for the
-// GenericViewport (PLANAR_NEXT) architecture. State-based only -- no
+// BaseViewport (PLANAR) architecture. State-based only -- no
 // screenshots. See plans/vitest-browser-state-tests/04-lifecycle-teardown-races.md.
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   cache,
   Enums,
-  getConfiguration,
   getRenderingEngine,
   imageLoader,
   init,
   RenderingEngine,
   utilities,
   type PlanarViewport,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   createPlanarViewport,
@@ -23,8 +23,13 @@ import {
   type PlanarViewportContext,
 } from './harness';
 
-const { Events, OrientationAxis, RenderBackend, ViewportStatus, ViewportType } =
-  Enums;
+const {
+  Events,
+  OrientationAxis,
+  RenderBackends,
+  ViewportStatus,
+  ViewportType,
+} = Enums;
 
 // ----------------------------------------------------------------------------
 // Global error trap (shared-context / plan-04 requirement): any async error
@@ -126,14 +131,15 @@ test('enable -> disable -> re-enable the same element yields a live, distinct vi
 
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
-  const secondViewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+  const secondViewport =
+    renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   expect(secondViewport).toBeTruthy();
   expect(secondViewport).not.toBe(firstViewport);
@@ -141,8 +147,8 @@ test('enable -> disable -> re-enable the same element yields a live, distinct vi
   await secondViewport.setDisplaySets({
     displaySetId,
     options: {
-      orientation: OrientationAxis.AXIAL,
-      renderBackend: RenderBackend.GPU,
+      orientation: OrientationAxis.ACQUISITION,
+      renderBackend: RenderBackends.GPU,
     },
   });
 
@@ -254,7 +260,7 @@ test('cache accounts for every loaded stack image and returns to baseline after 
   // Pinned: a stack-backed planar display set lazy-loads one slice at a time,
   // not the whole stack up front. DefaultPlanarDataProvider.loadPlanarData
   // only calls loadAndCacheImage() for the requested initialImageIdIndex, and
-  // VtkImageMapperRenderPath's navigation path only loads the *target* slice
+  // VtkFrameRenderPath's navigation path only loads the *target* slice
   // of a setImageIdIndex/scroll call. So immediately after the first render,
   // only imageIds[0] is cached -- the other 4 registered imageIds are known
   // to the display set (metadata-registered) but not yet loaded.
@@ -310,15 +316,11 @@ function registerRaceStacks(prefix: string): RaceStacks {
   const idA = `${prefix}-displayset-A`;
   const idB = `${prefix}-displayset-B`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(idA, {
+  displaySetRegistry.add(idA, {
     imageIds: stackA.imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(idB, {
+  displaySetRegistry.add(idB, {
     imageIds: stackB.imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   return {
@@ -352,11 +354,11 @@ describe('setDisplaySets race: last call wins', () => {
 
       await viewport.setDisplaySets({
         displaySetId: race.idA,
-        options: { renderBackend: RenderBackend.GPU },
+        options: { renderBackend: RenderBackends.GPU },
       });
       await viewport.setDisplaySets({
         displaySetId: race.idB,
-        options: { renderBackend: RenderBackend.GPU },
+        options: { renderBackend: RenderBackends.GPU },
       });
       await renderAndWait(element, viewport);
 
@@ -379,11 +381,11 @@ describe('setDisplaySets race: last call wins', () => {
 
       const pA = viewport.setDisplaySets({
         displaySetId: race.idA,
-        options: { renderBackend: RenderBackend.GPU },
+        options: { renderBackend: RenderBackends.GPU },
       });
       const pB = viewport.setDisplaySets({
         displaySetId: race.idB,
-        options: { renderBackend: RenderBackend.GPU },
+        options: { renderBackend: RenderBackends.GPU },
       });
 
       await Promise.allSettled([pA, pB]);
@@ -412,11 +414,11 @@ describe('setDisplaySets race: last call wins', () => {
 
       const pB = viewport.setDisplaySets({
         displaySetId: race.idB,
-        options: { renderBackend: RenderBackend.GPU },
+        options: { renderBackend: RenderBackends.GPU },
       });
       const pA = viewport.setDisplaySets({
         displaySetId: race.idA,
-        options: { renderBackend: RenderBackend.GPU },
+        options: { renderBackend: RenderBackends.GPU },
       });
 
       await Promise.allSettled([pB, pA]);
@@ -446,15 +448,13 @@ test('scroll calls fired during an in-flight setDisplaySets reject cleanly and l
   );
   const { viewport, element, imageIds, displaySetId } = ctx;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   const setDisplaySetsPromise = viewport.setDisplaySets({
     displaySetId,
-    options: { renderBackend: RenderBackend.GPU },
+    options: { renderBackend: RenderBackends.GPU },
   });
 
   // Fired without awaiting, immediately after setDisplaySets and before its
@@ -479,14 +479,14 @@ test('scroll calls fired during an in-flight setDisplaySets reject cleanly and l
 });
 
 // ----------------------------------------------------------------------------
-// 7. removeData
+// 7. removeDisplaySet
 // ----------------------------------------------------------------------------
 
-test('removeData clears bindings and actors, and viewportStatus returns to noData', async () => {
+test('removeDisplaySet clears bindings and actors, and viewportStatus returns to noData', async () => {
   const ctx = track(await createPlanarViewport());
   const { viewport, displaySetId } = ctx;
 
-  viewport.removeData(displaySetId);
+  viewport.removeDisplaySet(displaySetId);
 
   expect(viewport.getDisplaySets()).toEqual([]);
   expect(viewport.getActors()).toEqual([]);
@@ -503,8 +503,8 @@ test('removeData clears bindings and actors, and viewportStatus returns to noDat
 
   // Pinned: PlanarViewport.render() sets viewportStatus to NO_DATA ('noData')
   // synchronously as soon as bindings.size is 0 (this already happened as a
-  // side effect of removeData()'s own internal render() call via
-  // GenericViewport.removeData -> this.render()); the explicit render() call
+  // side effect of removeDisplaySet()'s own internal render() call via
+  // BaseViewport.removeDisplaySet -> this.render()); the explicit render() call
   // above is a no-op re-confirmation of that same state.
   expect(viewport.viewportStatus).toBe(ViewportStatus.NO_DATA);
 });
@@ -513,17 +513,29 @@ test('removeData clears bindings and actors, and viewportStatus returns to noDat
 // 8. Resize keeps the view anchored
 // ----------------------------------------------------------------------------
 
-test('resize keeps the fit-mode anchor world point centered after the canvas dimensions change', async () => {
+/** The distance between two world points. */
+function worldDistance(a: number[], b: number[]): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+test('resize keeps the world point at the canvas centre of a panned view and the world height of the canvas, as the legacy viewports kept their camera', async () => {
   const ctx = track(await createPlanarViewport({ width: 400, height: 400 }));
   const { viewport, element, renderingEngine } = ctx;
 
+  viewport.setPan([40, 25]);
+  await renderAndWait(element, viewport);
+
   const canvasBefore = viewport.getCanvas();
-  const widthBefore = canvasBefore.width;
-  const heightBefore = canvasBefore.height;
+  const widthBefore = canvasBefore.clientWidth;
+  const heightBefore = canvasBefore.clientHeight;
   const centerWorldBefore = viewport.canvasToWorld([
     widthBefore / 2,
     heightBefore / 2,
   ]);
+  const worldHeightBefore = worldDistance(
+    viewport.canvasToWorld([widthBefore / 2, 0]),
+    viewport.canvasToWorld([widthBefore / 2, heightBefore])
+  );
 
   element.style.width = '600px';
   element.style.height = '300px';
@@ -532,13 +544,14 @@ test('resize keeps the fit-mode anchor world point centered after the canvas dim
   await renderAndWait(element, viewport);
 
   const canvasAfter = viewport.getCanvas();
-  const widthAfter = canvasAfter.width;
-  const heightAfter = canvasAfter.height;
+  const widthAfter = canvasAfter.clientWidth;
+  const heightAfter = canvasAfter.clientHeight;
 
   expect(widthAfter).not.toBe(widthBefore);
   expect(heightAfter).not.toBe(heightBefore);
-  // deviceScaleFactor is pinned to 1 in vitest.browser.config.ts, so the
-  // on-screen canvas backing size should match the new CSS size exactly.
+  // Camera transforms take CSS coordinates. The backing store uses device pixels.
+  expect(canvasAfter.width).toBe(Math.ceil(600 * window.devicePixelRatio));
+  expect(canvasAfter.height).toBe(Math.ceil(300 * window.devicePixelRatio));
   expect(widthAfter).toBe(600);
   expect(heightAfter).toBe(300);
 
@@ -547,17 +560,15 @@ test('resize keeps the fit-mode anchor world point centered after the canvas dim
     heightAfter / 2,
   ]);
 
-  // Pinned "fit mode recenter" semantics: PlanarViewport's default view state
-  // (createDefaultPlanarViewState, Planar/planarViewState.ts) uses
-  // scaleMode 'fit' with anchorCanvas [0.5, 0.5] (fractional canvas center).
-  // ContextPoolRenderingEngine._resizeVTKViewports special-cases Generic
-  // viewports (isGenericViewport(vp)) to call only vp.resize() and skip the
-  // legacy getCamera/setCamera snapshot-restore dance; PlanarViewport.resize()
-  // -> resizeBindingsWithActiveFirst() recomputes the fit scale for the new
-  // canvas size while keeping the same fractional anchor point pinned to the
-  // same world point. So the world point under the canvas center should be
-  // preserved (within 1e-1 world units) even though the pixel dimensions,
-  // aspect ratio, and zoom level all change.
+  // Pinned "keep the camera" semantics, as the legacy stack and volume
+  // viewports of 5.x: with `renderingEngine.resize()` (keepCamera true)
+  // PlanarViewport.resize() keeps the parallel scale and the focal point of the
+  // view (keepCameraThroughResize). The world point under the canvas centre of
+  // a panned view stays there, and the canvas shows the same world height, so
+  // the zoom read after it is against the fit of the new size. Until package C6
+  // (22 November 2026) the view kept its zoom against the fit and its pan as a
+  // share of the canvas; the OHIF upgrade (its M40) saw a panned image move
+  // when a panel opened, where 5.x kept it in place.
   const worldEpsilon = 1e-1;
 
   for (let axis = 0; axis < 3; axis++) {
@@ -567,6 +578,15 @@ test('resize keeps the fit-mode anchor world point centered after the canvas dim
       `axis ${axis}: before=${centerWorldBefore[axis]} after=${centerWorldAfter[axis]}`
     ).toBeLessThanOrEqual(worldEpsilon);
   }
+
+  const worldHeightAfter = worldDistance(
+    viewport.canvasToWorld([widthAfter / 2, 0]),
+    viewport.canvasToWorld([widthAfter / 2, heightAfter])
+  );
+
+  expect(Math.abs(worldHeightAfter - worldHeightBefore)).toBeLessThanOrEqual(
+    worldEpsilon
+  );
 });
 
 // ----------------------------------------------------------------------------
@@ -575,10 +595,6 @@ test('resize keeps the fit-mode anchor world point centered after the canvas dim
 
 test('a 2x2 grid of viewports on one engine renders independently; disabling one leaves the others untouched', async () => {
   init();
-
-  const renderingConfig = getConfiguration().rendering;
-  const previousUseGenericViewport = renderingConfig.useGenericViewport;
-  renderingConfig.useGenericViewport = true;
 
   const stack = registerFakeImageStack({
     name: 'grid-independence',
@@ -592,10 +608,8 @@ test('a 2x2 grid of viewports on one engine renders independently; disabling one
   );
   const elements: HTMLDivElement[] = [];
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(gridDisplaySetId, {
+  displaySetRegistry.add(gridDisplaySetId, {
     imageIds: stack.imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   const cleanupGrid = (): void => {
@@ -603,15 +617,10 @@ test('a 2x2 grid of viewports on one engine renders independently; disabling one
     cache.purgeCache();
     stack.unregister();
     imageLoader.unregisterAllImageLoaders();
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    displaySetRegistry.clear?.();
 
     for (const element of elements) {
       element.parentNode?.removeChild(element);
-    }
-
-    if (previousUseGenericViewport !== undefined) {
-      getConfiguration().rendering.useGenericViewport =
-        previousUseGenericViewport;
     }
   };
 
@@ -626,10 +635,10 @@ test('a 2x2 grid of viewports on one engine renders independently; disabling one
 
     renderingEngine.enableElement({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element,
       defaultOptions: {
-        orientation: OrientationAxis.AXIAL,
+        orientation: OrientationAxis.ACQUISITION,
       },
     });
   }
@@ -641,7 +650,7 @@ test('a 2x2 grid of viewports on one engine renders independently; disabling one
   for (const [index, viewport] of viewports.entries()) {
     await viewport.setDisplaySets({
       displaySetId: gridDisplaySetId,
-      options: { renderBackend: RenderBackend.GPU },
+      options: { renderBackend: RenderBackends.GPU },
     });
     await renderAndWait(elements[index], viewport);
   }

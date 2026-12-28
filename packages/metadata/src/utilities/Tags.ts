@@ -125,7 +125,7 @@ export function addTag(name: string, value: TagEntry) {
       if (!moduleEntries) {
         moduleEntries = [value];
         mapModuleTags.set(group, moduleEntries);
-        return;
+        continue;
       }
       const foundIndex = moduleEntries.findIndex((it) => it.name === name);
       if (foundIndex === -1) {

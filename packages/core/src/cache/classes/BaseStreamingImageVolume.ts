@@ -9,50 +9,99 @@ import eventTarget from '../../eventTarget';
 import imageLoadPoolManager from '../../requestPool/imageLoadPoolManager';
 import type {
   DeliveredRegion,
+  IImage,
   IImagesLoader,
+  ImageLoadListener,
   ImageLoadRequests,
   ImageVolumeProps,
   IStreamingVolumeProperties,
-  PTScaling,
   ScalingParameters,
 } from '../../types';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
 import cache from '../cache';
+import {
+  canStreamCTAsInt16,
+  decodedCTFitsInt16,
+  fitsCTFrame,
+  getVolumeTextureDataType,
+  widenDataTypeForFrame,
+} from '../volumeDataType';
+import { promoteVolume, setVolumeTextureType } from '../compactFrame';
 import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
+import getScalingParameters from '../../utilities/getScalingParameters';
+import { getScalingMode } from '../../utilities/getScalingMode';
+import {
+  getAppliedSuvFactors,
+  getSuvFactors,
+  toPTScaling,
+} from '../../internal/suvScaling';
 import { hasFloatScalingParameters } from '../../utilities/hasFloatScalingParameters';
 import autoLoad from '../../utilities/autoLoad';
 import triggerEvent from '../../utilities/triggerEvent';
 import ImageVolume from './ImageVolume';
 import ProgressiveRetrieveImages from '../../loaders/ProgressiveRetrieveImages';
+import untilImageCached from '../../loaders/untilImageCached';
 import { canRenderFloatTextures } from '../../init';
 import { loadAndCacheImage } from '../../loaders/imageLoader';
+import { finalRetrieveOptions } from '../../loaders/retrieveQuality';
 import { coreLog } from '../../utilities/logger';
 
 const log = coreLog.getLogger('cache', 'BaseStreamingImageVolume');
 const requestTypeDefault = RequestType.Prefetch;
 const TAKE_IN_BATCH_MS = 8;
+const IMAGE_REMOVED = 'The image left the cache';
+
+/**
+ * One load of a volume, from its first request to its end or its cancel. The
+ * object is the identity of the load: a result that arrives after another load
+ * took its place, or after a cancel, belongs to no load and changes nothing.
+ */
+type VolumeLoad = {
+  abort: AbortController;
+  /** How many requests run now for a frame, by its index. */
+  requested: Map<number, number>;
+};
 
 /**
  * Streaming Image Volume Class that extends ImageVolume base class.
  * It implements load method to load the imageIds and insert them into the volume.
  *
+ * `cachedFrames` and `failedFrames` are the one record of the load state of each
+ * frame, by its index in `imageIds`. A frame is loaded at full resolution only.
+ * It failed when its load ended without that image. Any other frame is still to
+ * come. The numbers of the load events and `loadStatus.loaded` follow from it.
  */
 export class BaseStreamingImageVolume
   extends ImageVolume
   implements IImagesLoader
 {
   private framesLoaded = 0;
-  private framesProcessed = 0;
+  /** The frames of a PET whose values are not in SUV, by index in `imageIds`. */
+  private readonly framesNotInSuv = new Set<number>();
+  /** The `scaling` that the loading gave this volume. */
+  private loadedScaling?: ImageVolume['scaling'];
   private framesUpdated = 0;
-  protected autoRenderOnLoad = true;
-  protected cachedFrames = [];
-  protected reRenderTarget = 0;
-  protected reRenderFraction = 2;
+  /** The quality that arrived for each frame. */
+  protected cachedFrames: ImageQualityStatus[] = [];
+  /**
+   * The frames that failed, each with the size of the image that the full cache
+   * refused, or 0 for any other failure.
+   */
+  private readonly failedFrames = new Map<number, number>();
   /** The listener of `listenForCachedImages`, while this volume loads. */
   private markOnImageCached: ((event) => void) | null = null;
-  /** Increments for each load, so the batches of an older load stop. */
-  private takeInGeneration = 0;
+  /**
+   * The images of this load that the cache does not hold although it was given
+   * them: the size of one that it refused, or 0 for one that was removed. An
+   * image leaves the list when it reaches the cache.
+   */
+  private readonly missingImages = new Map<string, number>();
+  private currentLoad?: VolumeLoad;
+  /** Counts the cancels, which end the requests handed out before them. */
+  private cancelCount = 0;
+  /** True while an IMAGE_VOLUME_MODIFIED waits for its microtask. */
+  private volumeModifiedPending = false;
 
   loadStatus: {
     loaded: boolean;
@@ -68,14 +117,48 @@ export class BaseStreamingImageVolume
   ) {
     super(imageVolumeProperties);
     this.loadStatus = streamingProperties.loadStatus;
+    this.totalNumFrames = this.imageIds.length;
+    if (
+      this.dataType === 'Float32Array' &&
+      this.metadata.Modality === 'CT' &&
+      this.metadata.BitsAllocated === 16 &&
+      this.voxelManager.numberOfComponents === 1 &&
+      canStreamCTAsInt16(this.imageIds)
+    ) {
+      // No mapper is bound yet. A device without float filtering can now
+      // use its integer texture from the very first frame.
+      this.imageData.set({ dataType: 'Int16Array' }, true);
+    }
+  }
+
+  private checkFrameStorage(imageId: string, image: IImage) {
+    if (this.voxelManager.numberOfComponents === 1) {
+      const dataType = widenDataTypeForFrame(this.dataType, image);
+
+      if (dataType !== this.dataType) {
+        promoteVolume(this, dataType);
+        return;
+      }
+    }
+    if (
+      this.dataType === 'Float32Array' &&
+      getVolumeTextureDataType(this) === 'Int16Array' &&
+      image &&
+      !fitsCTFrame(image, getScalingParameters(imageId))
+    ) {
+      setVolumeTextureType(this, 'Float32Array');
+    }
   }
 
   /**
-   * Whether an image belongs to the dimension group that the grid shows. A
-   * volume of one group holds every image in that group.
+   * Adds what arrived of an image, by its record in `cachedFrames`, to the
+   * composite that the readers of its slice ask.
    */
-  protected isInCurrentDimensionGroup(_imageIdIndex: number): boolean {
-    return true;
+  protected recordImageDelivery(imageIdIndex: number): void {
+    this.recordFrameDelivery(
+      this.imageIdIndexToFrameIndex(imageIdIndex),
+      this.cachedFrames[imageIdIndex]
+    );
   }
 
   protected invalidateVolume(immediate: boolean): void {
@@ -100,36 +183,56 @@ export class BaseStreamingImageVolume
     }
   }
 
+  /** The frames that failed or loaded. */
+  private get framesProcessed(): number {
+    return this.framesLoaded + this.failedFrames.size;
+  }
+
+  /** Whether the full image of a frame arrived. */
+  protected isFrameLoaded(imageIdIndex: number): boolean {
+    return (
+      this.cachedFrames[imageIdIndex] === ImageQualityStatus.FULL_RESOLUTION
+    );
+  }
+
+  /** Whether the load is done with a frame, with its full image or without. */
+  private isFrameSettled(imageIdIndex: number): boolean {
+    return (
+      this.isFrameLoaded(imageIdIndex) || this.failedFrames.has(imageIdIndex)
+    );
+  }
+
   /**
    * It cancels loading the images of the volume. It sets the loading status to false
    * and filters any imageLoad request in the requestPoolManager that has the same
-   * volumeId, then fires `IMAGE_VOLUME_LOADING_CANCELLED`.
+   * volumeId, then fires `IMAGE_VOLUME_LOADING_CANCELLED`. The images that are
+   * still on their way can reach the cache, and change nothing in the volume. A
+   * request that `getImageLoadRequests` gave before the cancel starts no load.
    */
   public cancelLoading = (): void => {
     const { loadStatus } = this;
 
-    if (!loadStatus || !loadStatus.loading) {
+    if (!loadStatus) {
+      return;
+    }
+
+    this.cancelCount++;
+    const hadQueuedRequests = this.removeQueuedRequests();
+
+    if (!loadStatus.loading && !hadQueuedRequests) {
       return;
     }
 
     // Set to not loading.
     loadStatus.loading = false;
     loadStatus.cancelled = true;
+    this.currentLoad?.abort.abort();
+    this.currentLoad = undefined;
+    this.failedFrames.clear();
     this.stopListeningForCachedImages();
 
     // Remove all the callback listeners
     this.clearLoadCallbacks();
-
-    // Create a filter function which only keeps requests
-    // which do not match this volume's Id
-    const filterFunction = ({ additionalDetails }) => {
-      return additionalDetails.volumeId !== this.volumeId;
-    };
-
-    // Instruct the request pool manager to filter queued
-    // requests to ensure requests we no longer need are
-    // no longer sent.
-    imageLoadPoolManager.filterRequests(filterFunction);
 
     // A progressive load removed the prefetch of other loaders; they can
     // queue it again.
@@ -139,35 +242,114 @@ export class BaseStreamingImageVolume
   };
 
   /**
+   * Removes the requests that wait in the pool for this volume, and leaves those
+   * of a newer volume with the same id.
+   *
+   * @returns whether there were any
+   */
+  private removeQueuedRequests(): boolean {
+    const cachedVolume = cache.getVolume(this.volumeId);
+    let removed = false;
+
+    if (cachedVolume && cachedVolume !== (this as unknown)) {
+      return removed;
+    }
+
+    imageLoadPoolManager.filterRequests(({ additionalDetails }) => {
+      const keep = additionalDetails?.volumeId !== this.volumeId;
+      removed ||= !keep;
+      return keep;
+    });
+
+    return removed;
+  }
+
+  /**
+   * The frames whose request waits in the pool, by the details that
+   * `getImageLoadRequests` gives each request.
+   */
+  private queuedFrames(): Set<number> {
+    const frames = new Set<number>();
+
+    for (const requestsByPriority of Object.values(
+      imageLoadPoolManager.getRequestPool()
+    )) {
+      for (const requests of Object.values(requestsByPriority)) {
+        for (const { additionalDetails } of requests) {
+          const imageIdIndex = additionalDetails?.imageIdIndex;
+
+          if (
+            additionalDetails?.volumeId === this.volumeId &&
+            typeof imageIdIndex === 'number'
+          ) {
+            frames.add(imageIdIndex);
+          }
+        }
+      }
+    }
+
+    return frames;
+  }
+
+  /**
    * Clear the load callbacks
    */
   public clearLoadCallbacks(): void {
     this.loadStatus.callbacks = [];
   }
 
+  /**
+   * Ends the load when no frame is still to come: the IMAGE_VOLUME_MODIFIED
+   * that waits, the load callbacks and IMAGE_VOLUME_LOADING_COMPLETED. The
+   * volume is loaded only when every frame is. With a failed one, the load ends
+   * with `loaded: false` and `success: false`, and `load` asks for it again. The
+   * volume asks no rendering engine to render while it loads: each render
+   * path that shows it follows these events and renders when its own picture
+   * changes.
+   *
+   * @param evt - what is known of the frame that was settled last
+   */
   protected callLoadStatusCallback(evt) {
-    const { framesUpdated, framesProcessed, totalNumFrames } = evt;
-    const { volumeId, reRenderFraction, loadStatus, metadata } = this;
+    const { volumeId, loadStatus, metadata, totalNumFrames } = this;
     const { FrameOfReferenceUID } = metadata;
-    // TODO: probably don't want this here
-    if (this.autoRenderOnLoad) {
+
+    if (this.framesProcessed === totalNumFrames) {
+      // Check final quality, edits, evictions and every dimension group.
+      // A live texture uses the same policy as one mounted after loading.
       if (
-        framesUpdated > this.reRenderTarget ||
-        framesProcessed === totalNumFrames
+        this.framesLoaded === totalNumFrames &&
+        this.dataType === 'Float32Array' &&
+        metadata.Modality === 'CT' &&
+        metadata.BitsAllocated === 16 &&
+        this.imageData
       ) {
-        this.reRenderTarget += reRenderFraction;
-        autoLoad(volumeId);
+        setVolumeTextureType(
+          this,
+          decodedCTFitsInt16(this.imageIds) ? 'Int16Array' : 'Float32Array'
+        );
+      }
+      if (this.failedFrames.size && this.imagesLoader === this) {
+        // An application can have queued a failed frame once more.
+        this.queuedFrames().forEach((index) => this.failedFrames.delete(index));
       }
     }
-    if (framesProcessed === totalNumFrames) {
-      loadStatus.callbacks.forEach((callback) => callback(evt));
+
+    if (this.framesProcessed === totalNumFrames) {
+      loadStatus.loaded = this.framesLoaded === totalNumFrames;
+      loadStatus.loading = false;
+      this.flushVolumeModified();
+      this.stopListeningForCachedImages();
+
+      // A callback can load the volume again, with a callback of its own.
+      const { callbacks } = loadStatus;
+      const result = { ...evt, ...this.loadResult() };
+      this.clearLoadCallbacks();
+      callbacks.forEach((callback) => callback(result));
 
       const eventDetail = {
         FrameOfReferenceUID,
         volumeId: volumeId,
       };
-
-      this.stopListeningForCachedImages();
 
       triggerEvent(
         eventTarget,
@@ -177,23 +359,36 @@ export class BaseStreamingImageVolume
     }
   }
 
+  /** What a load callback learns of the state of the volume. */
+  private loadResult() {
+    const { framesLoaded, framesProcessed, framesUpdated } = this;
+    const { numFrames, totalNumFrames } = this;
+
+    return {
+      success: this.loadStatus.loaded,
+      framesLoaded,
+      framesProcessed,
+      framesUpdated,
+      numFrames,
+      totalNumFrames,
+    };
+  }
+
   protected updateTextureAndTriggerEvents(
     imageIdIndex,
     imageId,
     imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION
   ) {
-    const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
-    const { cachedFrames, numFrames, totalNumFrames } = this;
-    const { FrameOfReferenceUID } = this.metadata;
-    // `cachedFrames` holds one entry for each image id, and not for each frame:
-    // the frames of the dimension groups of a dynamic volume share one index.
+    const { cachedFrames } = this;
+    // `cachedFrames` holds one entry for each image id, and not for each slice:
+    // the dimension groups of a dynamic volume share the slices of the grid.
     const currentStatus = cachedFrames[imageIdIndex];
     if (currentStatus > imageQualityStatus) {
       // This is common for initial versus decimated images.
       return;
     }
 
-    if (cachedFrames[imageIdIndex] === ImageQualityStatus.FULL_RESOLUTION) {
+    if (this.isFrameLoaded(imageIdIndex)) {
       // Sometimes the frame can be delivered multiple times, so just return
       // here if that happens
       return;
@@ -203,49 +398,58 @@ export class BaseStreamingImageVolume
     this.framesUpdated++;
     if (complete) {
       this.framesLoaded++;
-      this.framesProcessed++;
+      this.failedFrames.delete(imageIdIndex);
     }
 
     // Record the delivery before any event: a listener of the last frame's
     // LOADING_COMPLETED reads the record, and no later event clears its read.
-    this.markFrameTexturesDirty(frameIndex);
+    this.markFrameTexturesDirty(this.imageIdIndexToFrameIndex(imageIdIndex));
+    this.recordImageDelivery(imageIdIndex);
+    this.queueVolumeModified();
 
-    // The grid of a dynamic volume holds one dimension group, so the image of
-    // another group delivers nothing to it.
-    if (this.isInCurrentDimensionGroup(imageIdIndex)) {
-      this.recordFrameDelivery(frameIndex, imageQualityStatus);
+    if (complete) {
+      this.callLoadStatusCallback({
+        imageIdIndex,
+        imageId,
+        complete,
+        imageQualityStatus,
+      });
+    }
+  }
+
+  /**
+   * Fires IMAGE_VOLUME_MODIFIED once for the deliveries of one task: an image
+   * and the copies of it that a progressive load puts into the frames near
+   * it, or a batch of the images that the cache already held. The event
+   * fires in a microtask, before any render, so a listener still sees each
+   * change before it is drawn, once instead of once for each frame.
+   */
+  private queueVolumeModified(): void {
+    if (this.volumeModifiedPending) {
+      return;
     }
 
-    const eventDetail = {
-      FrameOfReferenceUID,
+    this.volumeModifiedPending = true;
+    queueMicrotask(() => this.flushVolumeModified());
+  }
+
+  /**
+   * Fires the IMAGE_VOLUME_MODIFIED that waits, if any, with the state of the
+   * load now. The end of a load calls it before LOADING_COMPLETED, so the
+   * last change comes before the end, as each delivery did.
+   */
+  protected flushVolumeModified(): void {
+    if (!this.volumeModifiedPending) {
+      return;
+    }
+
+    this.volumeModifiedPending = false;
+    triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, {
+      FrameOfReferenceUID: this.metadata.FrameOfReferenceUID,
       volumeId: this.volumeId,
-      numberOfFrames: numFrames,
+      numberOfFrames: this.numFrames,
       framesProcessed: this.framesProcessed,
-    };
-
-    triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, eventDetail);
-
-    if (complete && this.framesProcessed === this.totalNumFrames) {
-      this.loadStatus.loaded = true;
-      this.loadStatus.loading = false;
-    }
-
-    this.callLoadStatusCallback({
-      success: true,
-      imageIdIndex,
-      imageId,
-      framesLoaded: this.framesLoaded,
-      framesProcessed: this.framesProcessed,
-      framesUpdated: this.framesUpdated,
-      numFrames,
-      totalNumFrames,
-      complete,
-      imageQualityStatus,
     });
-
-    if (this.loadStatus.loaded) {
-      this.loadStatus.callbacks = [];
-    }
   }
 
   /**
@@ -277,20 +481,17 @@ export class BaseStreamingImageVolume
       const { imageId } = event.detail?.image ?? {};
       const imageIdIndex = imageId ? this.getImageIdIndex(imageId) : -1;
 
-      if (imageIdIndex < 0) {
+      if (imageIdIndex == null || imageIdIndex < 0) {
         return;
       }
 
-      const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
-      const quality = this.cachedFrames[imageIdIndex];
+      this.missingImages.delete(imageId);
+      this.checkFrameStorage(imageId, event.detail.image.image);
+      this.checkFrameScaling(imageIdIndex, event.detail.image.image);
+      this.markFrameTexturesDirty(this.imageIdIndexToFrameIndex(imageIdIndex));
 
-      this.markFrameTexturesDirty(frameIndex);
-
-      if (
-        quality !== undefined &&
-        this.isInCurrentDimensionGroup(imageIdIndex)
-      ) {
-        this.recordFrameDelivery(frameIndex, quality);
+      if (this.cachedFrames[imageIdIndex] !== undefined) {
+        this.recordImageDelivery(imageIdIndex);
       }
     };
 
@@ -298,7 +499,46 @@ export class BaseStreamingImageVolume
       Events.IMAGE_CACHE_IMAGE_ADDED,
       this.markOnImageCached
     );
+    eventTarget.addEventListener(
+      Events.CACHE_SIZE_EXCEEDED,
+      this.noteRefusedImage
+    );
+    eventTarget.addEventListener(
+      Events.IMAGE_CACHE_IMAGE_REMOVED,
+      this.noteRemovedImage
+    );
   }
+
+  /** The cache refuses an image before the loader delivers it to the volume. */
+  private noteRefusedImage = (event): void => {
+    const { imageId, sizeInBytes } = event.detail;
+
+    if (this.getImageIdIndex(imageId) !== undefined) {
+      this.missingImages.set(imageId, sizeInBytes);
+    }
+  };
+
+  /**
+   * An image left the cache during the load. A volume whose voxel manager holds
+   * the voxels itself needs no image.
+   */
+  private noteRemovedImage = (event): void => {
+    const { imageId } = event.detail;
+    const imageIdIndex = this.getImageIdIndex(imageId);
+
+    if (imageIdIndex === undefined || !this.voxelManager.invalidateSlice) {
+      return;
+    }
+
+    const wasLoaded = this.isFrameLoaded(imageIdIndex);
+
+    this.missingImages.set(imageId, 0);
+    this.forgetFrames([imageIdIndex]);
+
+    if (wasLoaded) {
+      this.failMissingFrame(imageId);
+    }
+  };
 
   /** Stops the volume listening for the images that reach the cache. */
   protected stopListeningForCachedImages(): void {
@@ -310,6 +550,15 @@ export class BaseStreamingImageVolume
       Events.IMAGE_CACHE_IMAGE_ADDED,
       this.markOnImageCached
     );
+    eventTarget.removeEventListener(
+      Events.CACHE_SIZE_EXCEEDED,
+      this.noteRefusedImage
+    );
+    eventTarget.removeEventListener(
+      Events.IMAGE_CACHE_IMAGE_REMOVED,
+      this.noteRemovedImage
+    );
+    this.missingImages.clear();
     this.markOnImageCached = null;
   }
 
@@ -327,47 +576,102 @@ export class BaseStreamingImageVolume
       return;
     }
 
-    // if it is not a cached image or volume
+    // This volume reads its voxels from the cache, so an image that the cache
+    // does not hold did not arrive. A better stage may still follow a reduced
+    // one, and the loader reports a frame that gets no final image. The copy of
+    // a nearby frame is no answer to the request of this one.
+    const quality = imageQualityStatus ?? ImageQualityStatus.FULL_RESOLUTION;
+    const isFull = quality === ImageQualityStatus.FULL_RESOLUTION;
+
+    if (
+      quality >= ImageQualityStatus.SUBRESOLUTION &&
+      (this.missingImages.has(imageId) ||
+        (isFull && this.isFullImageMissing(imageId)))
+    ) {
+      // `callLoadImage` decides on the frame when its last request is over.
+      const isDecidedLater =
+        this.imagesLoader === this &&
+        this.currentLoad?.requested.has(imageIdIndex);
+
+      if (isFull && this.loadStatus.loading && !isDecidedLater) {
+        this.failMissingFrame(imageId);
+      }
+      return;
+    }
+
+    // Progressive loaders may deliver before the cache event.
+    this.checkFrameStorage(imageId, image);
+    this.checkFrameScaling(imageIdIndex, image);
     this.updateTextureAndTriggerEvents(
       imageIdIndex,
       imageId,
       imageQualityStatus
     );
 
-    // Check if this completes a timepoint (for dynamic volumes)
-    if (this.isDynamicVolume()) {
-      this.checkDimensionGroupCompletion(imageIdIndex);
-    }
+    this.checkDimensionGroupCompletion(imageIdIndex);
   }
 
   public errorCallback(imageId, permanent, error) {
-    if (!permanent) {
+    // As for an image, a failure after the cancel says nothing about this volume.
+    if (!permanent || this.loadStatus.cancelled) {
       return;
     }
-    const { totalNumFrames, numFrames } = this;
-    const imageIdIndex = this.getImageIdIndex(imageId);
-    this.framesProcessed++;
 
-    if (this.framesProcessed === totalNumFrames) {
-      this.loadStatus.loaded = true;
-      this.loadStatus.loading = false;
-    }
+    this.failFrame(imageId, error);
+  }
 
-    this.callLoadStatusCallback({
-      success: false,
+  /**
+   * Whether the cache holds the image of a frame at this quality. A volume whose
+   * voxel manager holds the voxels itself needs no image.
+   */
+  protected holdsImage(
+    imageId: string,
+    quality = ImageQualityStatus.FULL_RESOLUTION
+  ): boolean {
+    return (
+      !this.voxelManager.invalidateSlice || !!cache.getImage(imageId, quality)
+    );
+  }
+
+  /**
+   * Whether a load delivered the full image of a frame, and the cache does not
+   * have it: the image was removed or replaced on its way. A loader can deliver
+   * an image a moment before the cache stores it, while the load lasts.
+   */
+  private isFullImageMissing(imageId: string): boolean {
+    const isOnItsWay =
+      this.loadStatus.loading &&
+      !cache.isLoaded(imageId) &&
+      !!cache.getImageLoadObject(imageId);
+
+    return !!this.currentLoad && !this.holdsImage(imageId) && !isOnItsWay;
+  }
+
+  /** Fails a frame whose image the cache refused, or does not hold any more. */
+  private failMissingFrame(imageId: string): void {
+    const refusedBytes = this.missingImages.get(imageId);
+
+    this.failFrame(
       imageId,
-      imageIdIndex,
-      error,
-      framesLoaded: this.framesLoaded,
-      framesProcessed: this.framesProcessed,
-      framesUpdated: this.framesUpdated,
-      numFrames,
-      totalNumFrames,
-    });
+      new Error(refusedBytes ? Events.CACHE_SIZE_EXCEEDED : IMAGE_REMOVED),
+      refusedBytes
+    );
+  }
 
-    if (this.loadStatus.loaded) {
-      this.loadStatus.callbacks = [];
+  /**
+   * Counts a frame that ends the load without its full image. A frame that
+   * several requests ask for fails once, and never after it loaded.
+   */
+  private failFrame(imageId: string, error: unknown, refusedBytes = 0): void {
+    const imageIdIndex = this.getImageIdIndex(imageId);
+
+    if (this.isFrameSettled(imageIdIndex)) {
+      log.warn(`a settled frame of ${this.volumeId} failed again`, error);
+      return;
     }
+
+    this.failedFrames.set(imageIdIndex, refusedBytes);
+    this.callLoadStatusCallback({ imageId, imageIdIndex, error });
 
     const eventDetail = {
       error,
@@ -379,59 +683,70 @@ export class BaseStreamingImageVolume
   }
 
   /**
-   * It triggers a prefetch for images in the volume.
-   * @param callback - A callback function to be called when the volume is fully loaded
-   * @param priority - The priority for loading the volume images, lower number is higher priority
-   * @returns
+   * Loads the images that the volume does not have yet. A volume that loads
+   * already starts no second load, and the callback is called when that load
+   * ends. The load can be one of an application, which took the requests of
+   * `getImageLoadRequests` and queued them in the image load pool: the volume
+   * then asks only for the frames that no request covers.
+   *
+   * A load that ended with failed frames is not final: a later call asks for them
+   * again. The images that the full cache refused wait until it has room, so
+   * until then the callback is called at once.
+   *
+   * A volume that left the cache starts no load (`cache.isVolumeRemoved`), and
+   * does not call the callback.
+   *
+   * @param callback - Called when the load ends. `success` tells whether every
+   *   frame is loaded.
    */
-  public load(callback: (...args: unknown[]) => void): void {
-    const { imageIds, loadStatus, numFrames } = this;
-    const { transferSyntaxUID } =
-      metaData.get(MetadataModules.TRANSFER_SYNTAX, imageIds[0]) || {};
-    const imageRetrieveConfiguration = metaData.get(
-      imageRetrieveMetadataProvider.IMAGE_RETRIEVE_CONFIGURATION,
-      this.volumeId,
-      transferSyntaxUID,
-      'volume'
-    );
+  public load(callback?: (...args: unknown[]) => void): void {
+    const { loadStatus } = this;
+    const isRemoved = cache.isVolumeRemoved(this);
 
-    this.imagesLoader = this.isDynamicVolume()
-      ? this
-      : imageRetrieveConfiguration
-        ? (
-            imageRetrieveConfiguration.create ||
-            ProgressiveRetrieveImages.createProgressive
-          )(imageRetrieveConfiguration)
-        : this;
-
-    if (loadStatus.loading === true) {
-      return; // Already loading, will get callbacks from main load.
-    }
-
-    const { loaded } = this.loadStatus;
-    const totalNumFrames = imageIds.length;
-
-    if (loaded) {
+    if (loadStatus.loading) {
       if (callback) {
-        callback({
-          success: true,
-          framesLoaded: totalNumFrames,
-          framesProcessed: totalNumFrames,
-          numFrames,
-          totalNumFrames,
-        });
+        loadStatus.callbacks.push(callback);
       }
+      if (this.imagesLoader === this) {
+        this.queueMissingRequests();
+      }
+
       return;
     }
 
-    // A loaded volume receives no more images, so only a load listens. The
-    // listener otherwise keeps the volume alive after the cache removes it.
-    this.listenForCachedImages();
-
-    if (callback) {
-      this.loadStatus.callbacks.push(callback);
+    if (!isRemoved) {
+      this.forgetLostFrames();
     }
 
+    if (loadStatus.loaded) {
+      const { numFrames, totalNumFrames } = this;
+
+      callback?.({
+        success: true,
+        framesLoaded: totalNumFrames,
+        framesProcessed: totalNumFrames,
+        numFrames,
+        totalNumFrames,
+      });
+      return;
+    }
+
+    if (isRemoved) {
+      log.warn(`volume ${this.volumeId} left the cache, so it does not load`);
+      return;
+    }
+
+    if (!this.canLoadMissingFrames()) {
+      callback?.(this.loadResult());
+      return;
+    }
+
+    if (callback) {
+      loadStatus.callbacks.push(callback);
+    }
+
+    this.failedFrames.clear();
+    this.startLoad(this.queuedFrames().size ? this : this.createImagesLoader());
     this._prefetchImageIds();
 
     if (this.isLoadingProgressively()) {
@@ -439,6 +754,100 @@ export class BaseStreamingImageVolume
     }
 
     this.takeInCachedImages();
+  }
+
+  /** The loader of the retrieve configuration of this volume, or the volume. */
+  private createImagesLoader(): IImagesLoader {
+    if (this.isDynamicVolume()) {
+      return this;
+    }
+
+    const { transferSyntaxUID } =
+      metaData.get(MetadataModules.TRANSFER_SYNTAX, this.imageIds[0]) || {};
+    const configuration = metaData.get(
+      imageRetrieveMetadataProvider.IMAGE_RETRIEVE_CONFIGURATION,
+      this.volumeId,
+      transferSyntaxUID,
+      'volume'
+    );
+
+    return configuration
+      ? (configuration.create || ProgressiveRetrieveImages.createProgressive)(
+          configuration
+        )
+      : this;
+  }
+
+  /** Starts a load, whose requests follow. */
+  private startLoad(imagesLoader: IImagesLoader): void {
+    const { loadStatus } = this;
+
+    loadStatus.loaded = false;
+    loadStatus.loading = true;
+    loadStatus.cancelled = false;
+    this.imagesLoader = imagesLoader;
+    this.totalNumFrames = this.imageIds.length;
+    this.currentLoad = { abort: new AbortController(), requested: new Map() };
+    // A loaded volume receives no more images, so only a load listens. The
+    // listener otherwise keeps the volume alive after the cache removes it.
+    this.listenForCachedImages();
+  }
+
+  /**
+   * Whether a request can bring a frame that is not loaded. A frame that the
+   * full cache refused would be fetched only to be refused again.
+   */
+  private canLoadMissingFrames(): boolean {
+    if (this.framesProcessed < this.imageIds.length) {
+      return true;
+    }
+
+    let smallest = Infinity;
+
+    for (const [imageIdIndex, refusedBytes] of this.failedFrames) {
+      if (!refusedBytes || this.holdsImage(this.imageIds[imageIdIndex])) {
+        return true;
+      }
+      smallest = Math.min(smallest, refusedBytes);
+    }
+
+    return cache.isCacheable(smallest);
+  }
+
+  /**
+   * Brings the record of the frames in line with the images that the cache holds
+   * now. An image can have left it while the volume did not load, and a
+   * cancelled load can have recorded a step of an image that never reached it.
+   */
+  private forgetLostFrames(): void {
+    const lost = this.imageIds.flatMap((imageId, index) => {
+      const quality = this.cachedFrames[index];
+
+      return quality && !this.holdsImage(imageId, quality) ? [index] : [];
+    });
+
+    if (lost.length) {
+      this.forgetFrames(lost);
+    }
+  }
+
+  /** Records what the cache holds of these frames, after an image left it. */
+  private forgetFrames(imageIdIndices: number[]): void {
+    imageIdIndices.forEach((imageIdIndex) => {
+      if (this.isFrameLoaded(imageIdIndex)) {
+        this.framesLoaded--;
+        this.loadStatus.loaded = false;
+        this.onFrameLost(imageIdIndex);
+      }
+      this.cachedFrames[imageIdIndex] = cache.getImageQuality(
+        this.imageIds[imageIdIndex]
+      );
+      this.markFrameTexturesDirty(this.imageIdIndexToFrameIndex(imageIdIndex));
+    });
+    // A lower record never replaces a higher one, so the composite starts again
+    // from the frames that are left.
+    this.resetCompositeVoxelManager();
+    this.queueVolumeModified();
   }
 
   /**
@@ -452,21 +861,20 @@ export class BaseStreamingImageVolume
    * The deliveries run in batches of at most 8 ms, and a later task runs the
    * next batch, so a volume whose images are all cached does not stall. A
    * delivery only marks texture slices, and each render fills them under the
-   * budget of `rendering.reducedTextureFill`. A cancelled or a restarted load
-   * stops the batches.
+   * budget of `rendering.reducedTextureFill`. The end, the cancel or the restart
+   * of the load stops the batches.
    */
   protected takeInCachedImages(): void {
     if (this.isDynamicVolume()) {
       return;
     }
 
-    const generation = ++this.takeInGeneration;
-    const { imageIds } = this;
+    const { currentLoad, imageIds } = this;
     let imageIdIndex = 0;
 
     const deliverBatch = () => {
       if (
-        generation !== this.takeInGeneration ||
+        currentLoad !== this.currentLoad ||
         this.loadStatus.cancelled ||
         !this.loadStatus.loading
       ) {
@@ -481,7 +889,7 @@ export class BaseStreamingImageVolume
           ? cache.getImage(imageId)
           : undefined;
 
-        if (image && !this.cachedFrames[imageIdIndex]) {
+        if (image && !this.isFrameLoaded(imageIdIndex)) {
           this.successCallback(imageId, image);
         }
 
@@ -527,7 +935,7 @@ export class BaseStreamingImageVolume
   }
 
   destroy(): void {
-    this.stopListeningForCachedImages();
+    this.cancelLoading();
     super.destroy();
   }
 
@@ -544,21 +952,21 @@ export class BaseStreamingImageVolume
    * source voxel holds a value yet.
    */
   protected deliveredRegions(): DeliveredRegion[] {
+    return this.regionsOfImages(this.cachedFrames.keys());
+  }
+
+  /** The regions of those of these images that arrived. */
+  protected regionsOfImages(imageIdIndices: Iterable<number>) {
+    const { voxelGrid } = this;
     const regions: DeliveredRegion[] = [];
 
-    // `cachedFrames` holds one entry for each image id. A dynamic volume holds
-    // the images of every dimension group, and the grid shows one group.
-    for (
-      let imageIdIndex = 0;
-      imageIdIndex < this.cachedFrames.length;
-      imageIdIndex++
-    ) {
+    for (const imageIdIndex of imageIdIndices) {
       const quality = this.cachedFrames[imageIdIndex];
 
-      if (quality && this.isInCurrentDimensionGroup(imageIdIndex)) {
+      if (quality) {
         regions.push({
           bounds: boundsOfFrame(
-            this.voxelGrid,
+            voxelGrid,
             this.imageIdIndexToFrameIndex(imageIdIndex)
           ),
           quality,
@@ -601,7 +1009,6 @@ export class BaseStreamingImageVolume
       const scalingFactor = metaData.get(MetadataModules.SCALING, imageId);
 
       if (scalingFactor) {
-        this._addScalingToVolume(scalingFactor);
         Object.assign(scalingParameters, scalingFactor);
       }
     }
@@ -639,6 +1046,18 @@ export class BaseStreamingImageVolume
       this.isPreScaled = false;
     }
 
+    if (modality === 'PT') {
+      // An image that was in the cache before keeps the values that it has.
+      const isRequestedInSuv =
+        this.isPreScaled && getScalingMode(scalingParameters) === 'PT_SUV';
+      this.noteSuvFactors(
+        imageIdIndex,
+        cache.getImage(imageId)
+          ? getAppliedSuvFactors(imageId)
+          : isRequestedInSuv && scalingParameters
+      );
+    }
+
     // No size, so a sub-resolution decode keeps its own size in the cache; the
     // voxel manager scales it on read.
     const targetBuffer = {
@@ -656,7 +1075,9 @@ export class BaseStreamingImageVolume
         // and therefore doesn't have the scalingParameters
         scalingParameters,
       },
-      transferPixelData: true,
+      // Only a loader knows whether it keeps the bytes of a frame. The loader
+      // that made them for one decode lets them go to its worker.
+      transferPixelData: false,
       requestType: requestTypeDefault,
       transferSyntaxUID,
       // The loader is used to load the image into the cache
@@ -673,46 +1094,104 @@ export class BaseStreamingImageVolume
   // Use loadImage because we are skipping the Cornerstone Image cache
   // when we load directly into the Volume cache
   callLoadImage(imageId, imageIdIndex, options) {
-    const { cachedFrames } = this;
+    // An application can keep a request of `getImageLoadRequests` until after
+    // the volume left the cache.
+    const { loadStatus } = this;
+    const isLoading = loadStatus.loading && !!this.currentLoad;
 
-    if (cachedFrames[imageIdIndex] === ImageQualityStatus.FULL_RESOLUTION) {
+    if (
+      loadStatus.loaded ||
+      cache.isVolumeRemoved(this) ||
+      (this.isFrameLoaded(imageIdIndex) &&
+        (isLoading || this.holdsImage(imageId)))
+    ) {
       // The request framework handles non-promise returns, so just return here
       return;
     }
 
-    // `successCallback` marks the frame with the quality of the delivery, and
-    // `listenForCachedImages` marks it again when the image reaches the cache.
-    const uncompressedIterator = ProgressiveIterator.as(
-      loadAndCacheImage(imageId, options)
-    );
-
-    return uncompressedIterator.forEach(
-      (image) => {
-        // scalarData is the volume container we are progressively loading into
-        // image is the pixelData decoded from workers in cornerstoneDICOMImageLoader
-        this.successCallback(imageId, image);
-      },
-      (error, done) => this.errorCallback(imageId, done, error)
-    );
-  }
-
-  protected getImageIdsRequests(imageIds: string[], priorityDefault: number) {
-    this.totalNumFrames = this.imageIds.length;
-    const autoRenderPercentage = 2;
-
-    if (this.autoRenderOnLoad) {
-      this.reRenderFraction =
-        this.totalNumFrames * (autoRenderPercentage / 100);
-      this.reRenderTarget = this.reRenderFraction;
+    if (!isLoading) {
+      this.forgetLostFrames();
+      this.startLoad(this);
     }
 
-    // 4D datasets load one time point at a time and the frameIndex is
-    // the position of the imageId in the current time point while the
-    // imageIdIndex is its absolute position in the array that contains
-    // all other imageIds. In a 4D dataset the frameIndex can also be
-    // calculated as `imageIdIndex % numFrames` where numFrames is the
-    // number of frames per time point. The frameIndex and imageIdIndex
-    // will be the same when working with 3D datasets.
+    const { currentLoad } = this;
+    const { abort, requested } = currentLoad;
+    const isCurrent = () => currentLoad === this.currentLoad;
+
+    // The loader of a staged load reports each frame that it gives up. A request
+    // that an application adds to that load can bring a frame, and fails none.
+    const isInCharge = this.imagesLoader === this;
+
+    if (isInCharge) {
+      // A failed frame gets another try, so it is to come again.
+      this.failedFrames.delete(imageIdIndex);
+    }
+    requested.set(imageIdIndex, (requested.get(imageIdIndex) ?? 0) + 1);
+
+    // `successCallback` marks the frame with the quality of the delivery, and
+    // `listenForCachedImages` marks it again when the image reaches the cache.
+    const loaded = loadAndCacheImage(imageId, options, abort.signal);
+    const uncompressedIterator = ProgressiveIterator.as(loaded);
+    let failure: unknown = new Error('The image is not final');
+
+    return uncompressedIterator
+      .forEach(
+        async (image, done) => {
+          if (done) {
+            // This volume reads its voxels from the cache.
+            await untilImageCached(loaded);
+          }
+          if (!isCurrent()) {
+            return;
+          }
+          this.successCallback(imageId, image);
+        },
+        (error) => {
+          failure = error;
+        }
+      )
+      .finally(() => {
+        const running = requested.get(imageIdIndex) - 1;
+
+        if (running) {
+          // Another request of the frame can still bring its image.
+          requested.set(imageIdIndex, running);
+          return;
+        }
+
+        requested.delete(imageIdIndex);
+        if (!isCurrent() || !isInCharge || this.isFrameSettled(imageIdIndex)) {
+          return;
+        }
+        if (this.missingImages.has(imageId)) {
+          this.failMissingFrame(imageId);
+        } else {
+          this.errorCallback(imageId, true, failure);
+        }
+      });
+  }
+
+  /**
+   * The requests of the images of the volume. Asking for them changes nothing:
+   * the load starts with the first request that runs, or with a `load` that
+   * finds them in the image load pool. A volume that left the cache gives none.
+   */
+  protected getImageIdsRequests(imageIds: string[], priorityDefault: number) {
+    if (cache.isVolumeRemoved(this)) {
+      return [];
+    }
+
+    const { cancelCount } = this;
+    const callLoadImage = (imageId, imageIdIndex, options) =>
+      this.loadStatus.loading || cancelCount === this.cancelCount
+        ? this.callLoadImage(imageId, imageIdIndex, options)
+        : undefined;
+
+    // 4D datasets load one dimension group at a time. The frameIndex is the
+    // slice of the grid on which an image lies in its dimension group, while the
+    // imageIdIndex is its absolute position in the array that contains all
+    // other imageIds (`imageIdIndexToFrameIndex`). Both are the same for 3D
+    // datasets.
     const requests = imageIds.map((imageId) => {
       const imageIdIndex = this.getImageIdIndex(imageId);
 
@@ -728,13 +1207,11 @@ export class BaseStreamingImageVolume
         ) || {};
       options.retrieveOptions = {
         ...options.retrieveOptions,
-        ...(retrieveOptions.default ||
-          Object.values(retrieveOptions)?.[0] ||
-          {}),
+        ...finalRetrieveOptions(retrieveOptions),
       };
 
       return {
-        callLoadImage: this.callLoadImage.bind(this),
+        callLoadImage,
         imageId,
         imageIdIndex,
         options,
@@ -742,6 +1219,7 @@ export class BaseStreamingImageVolume
         requestType,
         additionalDetails: {
           volumeId: this.volumeId,
+          imageIdIndex,
         },
       };
     });
@@ -753,13 +1231,17 @@ export class BaseStreamingImageVolume
    * It returns the imageLoad requests for the streaming image volume instance.
    * It involves getting all the imageIds of the volume and creating a success callback
    * which would update the texture (when the image has loaded) and the failure callback.
-   * Note that this method does not executes the requests but only returns the requests.
+   * Note that this method does not executes the requests but only returns the requests,
+   * and leaves the load status alone. An application that orders them itself adds them
+   * to the image load pool with their `additionalDetails` before it mounts the volume, so
+   * that the mount joins them (`load`).
    * It can be used for sorting requests outside of the volume loader itself
    * e.g. loading a single slice of CT, followed by a single slice of PET (interleaved), before
    * moving to the next slice.
    *
    * @returns Array of requests including imageId of the request, its imageIdIndex,
-   * options (targetBuffer and scaling parameters), and additionalDetails (volumeId)
+   * options (targetBuffer and scaling parameters), and additionalDetails (volumeId and
+   * imageIdIndex)
    */
   public getImageLoadRequests(priority?: number): ImageLoadRequests[] {
     throw new Error('Abstract method');
@@ -775,11 +1257,41 @@ export class BaseStreamingImageVolume
    * loaders.
    */
   public loadImages() {
-    this.loadStatus.loading = true;
+    const { loadStatus } = this;
 
-    const requests = this.getImageLoadRequests(5);
+    if (!loadStatus.loading) {
+      if (loadStatus.loaded || cache.isVolumeRemoved(this)) {
+        return Promise.resolve(true);
+      }
+      this.startLoad(this);
+    }
 
-    requests.reverse().forEach((request) => {
+    this.queueMissingRequests();
+    return Promise.resolve(true);
+  }
+
+  /** Queues a request for each frame that is to come and has none. */
+  private queueMissingRequests(): void {
+    const queued = this.queuedFrames();
+    const isMissing = (imageIdIndex: number) =>
+      !this.isFrameSettled(imageIdIndex) &&
+      !this.currentLoad?.requested.has(imageIdIndex) &&
+      !queued.has(imageIdIndex);
+
+    if (!this.imageIds.some((_, imageIdIndex) => isMissing(imageIdIndex))) {
+      return;
+    }
+
+    const requests = this.getImageLoadRequests(5).filter(
+      (request) => !request || isMissing(request.imageIdIndex)
+    );
+
+    // The pool consumes requests FIFO. Dynamic requests already start with
+    // the displayed group, then alternate its neighbours by distance.
+    if (!this.isDynamicVolume()) {
+      requests.reverse();
+    }
+    requests.forEach((request) => {
       if (!request) {
         // there is a cached image for the imageId and no requests will fire
         return;
@@ -802,57 +1314,92 @@ export class BaseStreamingImageVolume
         priority
       );
     });
-    return Promise.resolve(true);
   }
 
   private _prefetchImageIds() {
-    // Note: here is the correct location to set the loading flag
-    // since getImageIdsRequest is just grabbing and building requests
-    // and not actually executing them
-    this.loadStatus.loading = true;
-
     const imageIds = [...this.getImageIdsToLoad()];
+    const { currentLoad } = this;
 
-    this.totalNumFrames = this.imageIds.length;
-    const autoRenderPercentage = 2;
-
-    if (this.autoRenderOnLoad) {
-      this.reRenderFraction =
-        this.totalNumFrames * (autoRenderPercentage / 100);
-      this.reRenderTarget = this.reRenderFraction;
-    }
-
-    return this.imagesLoader.loadImages(imageIds, this).catch((e) => {
-      log.debug('progressive loading failed to complete', e);
-    });
+    return this.imagesLoader
+      .loadImages(
+        imageIds,
+        this.listenerOf(currentLoad),
+        currentLoad.abort.signal
+      )
+      .catch((e) => {
+        log.debug('progressive loading failed to complete', e);
+      });
   }
 
-  private _addScalingToVolume(suvFactor) {
-    // Todo: handle case where suvFactors are not the same for all frames
-    if (this.scaling) {
+  /**
+   * The listener for the loader of one load. A restarted volume uses the same
+   * ids while an earlier decode is still in flight, and a loader need not follow
+   * the signal, so what it delivers for an older load ends here.
+   */
+  private listenerOf(load: VolumeLoad): ImageLoadListener {
+    return {
+      volumeId: this.volumeId,
+      successCallback: (imageId, image) => {
+        if (load === this.currentLoad) {
+          this.successCallback(imageId, image);
+        }
+      },
+      errorCallback: (imageId, permanent, error) => {
+        if (load === this.currentLoad) {
+          this.errorCallback(imageId, permanent, error);
+        }
+      },
+      getLoaderImageOptions: (imageId) => this.getLoaderImageOptions(imageId),
+    };
+  }
+
+  /**
+   * Keeps `scaling` true for the whole volume. It says that every value is in
+   * SUV, so one frame that is not takes it back.
+   *
+   * @param factors - the factors to SUV of a frame, none when it is not in SUV
+   */
+  private noteSuvFactors(
+    imageIdIndex: number,
+    factors: Partial<ScalingParameters> | undefined | false
+  ): void {
+    if (factors) {
+      this.framesNotInSuv.delete(imageIdIndex);
+    } else {
+      this.framesNotInSuv.add(imageIdIndex);
+    }
+
+    // An application can set a scaling of its own.
+    if (this.scaling && this.scaling !== this.loadedScaling) {
       return;
     }
 
-    const { suvbw, suvlbm, suvbsa } = suvFactor;
-
-    const petScaling = <PTScaling>{};
-
-    if (suvlbm) {
-      petScaling.suvbwToSuvlbm = suvlbm / suvbw;
+    if (this.framesNotInSuv.size) {
+      this.scaling = this.loadedScaling = undefined;
+    } else {
+      this.scaling = this.loadedScaling ??= {
+        PT: toPTScaling(factors as ScalingParameters),
+      };
     }
-
-    if (suvbsa) {
-      petScaling.suvbwToSuvbsa = suvbsa / suvbw;
-    }
-
-    if (suvbw) {
-      petScaling.suvbw = suvbw;
-    }
-
-    this.scaling = { PT: petScaling };
   }
 
+  /**
+   * What a loader delivers counts, not what was asked for: another consumer can
+   * have started to load a PET image before its factor was known.
+   */
+  private checkFrameScaling(imageIdIndex: number, image: IImage): void {
+    const { scaled, scalingParameters } = image?.preScale ?? {};
+
+    if (scaled && scalingParameters?.modality === 'PT') {
+      this.noteSuvFactors(imageIdIndex, getSuvFactors(image));
+    }
+  }
+
+  /** Called after each delivery. A 4D volume tells when a group is complete. */
   protected checkDimensionGroupCompletion(imageIdIndex: number): void {}
+
+  /** Called when a loaded frame turns out to have left the cache. */
+  protected onFrameLost(imageIdIndex: number): void {}
 }
 
 export default BaseStreamingImageVolume;

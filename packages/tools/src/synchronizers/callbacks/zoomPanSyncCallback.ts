@@ -1,13 +1,24 @@
 import type { Types } from '@cornerstonejs/core';
 import {
-  getRenderingEngine,
   viewportHasPan,
   viewportHasZoom,
   viewportProjection,
 } from '@cornerstonejs/core';
 import type { Synchronizer } from '../../store';
+import {
+  getGroupMember,
+  getMemberShowingData,
+  getSourceChange,
+  getViewportOf,
+  isSameFraming,
+  setInStep,
+  viewportKey,
+} from './synchronizerGroup';
 
-type ZoomPanProjectionPresentation = {
+/** The options of a viewport of the synchronizer. */
+type ZoomPanOptions = { syncPan?: boolean; syncZoom?: boolean };
+
+type ZoomPanProjectionFraming = {
   pan?: Types.Point2;
   zoom?: number;
 };
@@ -33,61 +44,128 @@ function viewportHasViewStateSetter(
 
 /**
  * Synchronizes zoom and pan through the viewport projection service when both
- * viewports expose projection adapters.
+ * viewports expose projection adapters. A source that the projection service
+ * knows and that has no zoom and no pan, as a 3D viewport that shows nothing,
+ * has nothing to give: the target stays, and its zoom and pan members are
+ * not asked. A target that has the zoom and the pan is not written and not
+ * drawn.
+ *
+ * @returns False when the projection service does not do the
+ *   synchronization, so the zoom and pan members of the viewports do it.
  */
 function syncProjectionZoomPan(
   sourceViewport: unknown,
-  targetViewport: unknown,
-  options: { syncPan?: boolean; syncZoom?: boolean } | undefined
+  targetViewport: Types.IViewport,
+  options: ZoomPanOptions | undefined
 ): boolean {
+  const sourceFraming = viewportProjection.getFraming<ZoomPanProjectionFraming>(
+    sourceViewport,
+    {
+      selector: zoomPanProjectionSelector,
+    }
+  );
+
+  if (!sourceFraming) {
+    return false;
+  }
+
+  if (typeof sourceFraming.zoom !== 'number' && !sourceFraming.pan) {
+    return true;
+  }
+
   if (!viewportHasViewStateSetter(targetViewport)) {
     return false;
   }
 
-  const sourcePresentation =
-    viewportProjection.getPresentation<ZoomPanProjectionPresentation>(
-      sourceViewport,
-      {
-        selector: zoomPanProjectionSelector,
-      }
-    );
+  const framingPatch: ZoomPanProjectionFraming = {};
 
-  if (!sourcePresentation) {
-    return false;
+  if (options?.syncZoom !== false && typeof sourceFraming.zoom === 'number') {
+    framingPatch.zoom = sourceFraming.zoom;
   }
 
-  const presentationPatch: ZoomPanProjectionPresentation = {};
-
-  if (
-    options?.syncZoom !== false &&
-    typeof sourcePresentation.zoom === 'number'
-  ) {
-    presentationPatch.zoom = sourcePresentation.zoom;
+  if (options?.syncPan !== false && sourceFraming.pan) {
+    framingPatch.pan = sourceFraming.pan;
   }
 
-  if (options?.syncPan !== false && sourcePresentation.pan) {
-    presentationPatch.pan = sourcePresentation.pan;
+  const targetFraming = viewportProjection.getFraming<ZoomPanProjectionFraming>(
+    targetViewport,
+    {
+      selector: zoomPanProjectionSelector,
+    }
+  );
+
+  if (isSameFraming(framingPatch, targetFraming)) {
+    return true;
   }
 
-  if (
-    presentationPatch.zoom === undefined &&
-    presentationPatch.pan === undefined
-  ) {
-    return false;
-  }
-
-  const nextViewState = viewportProjection.withPresentation<
-    unknown,
-    ZoomPanProjectionPresentation
-  >(targetViewport, presentationPatch);
+  const nextViewState = viewportProjection.withFraming<
+    object,
+    ZoomPanProjectionFraming
+  >(targetViewport, framingPatch);
 
   if (!nextViewState) {
     return false;
   }
 
   targetViewport.setViewState(nextViewState);
+  targetViewport.render();
 
   return true;
+}
+
+/**
+ * Gives one viewport the zoom and the pan of another, through the viewport
+ * projection service, or else through their zoom and pan members, and
+ * renders it when it took them. `options` say what the two share: `syncZoom`
+ * or `syncPan` false leaves that one. The members set the zoom first, as the
+ * pan is relative to the zoom.
+ */
+function copyZoomPan(
+  from: Types.IViewport,
+  to: Types.IViewport,
+  options: ZoomPanOptions | undefined
+): void {
+  if (syncProjectionZoomPan(from, to, options)) {
+    return;
+  }
+
+  if (
+    options?.syncZoom !== false &&
+    viewportHasZoom(from) &&
+    viewportHasZoom(to)
+  ) {
+    to.setZoom(from.getZoom());
+  }
+  if (
+    options?.syncPan !== false &&
+    viewportHasPan(from) &&
+    viewportHasPan(to)
+  ) {
+    to.setPan(from.getPan());
+  }
+
+  to.render();
+}
+
+/**
+ * What two viewports of a synchronizer have in common: a zoom or a pan that
+ * one of them does not sync is its own, and not the one of the group.
+ */
+function getCommonOptions(
+  synchronizer: Synchronizer,
+  viewports: Types.IViewportId[]
+): ZoomPanOptions {
+  const options = viewports.map(
+    ({ viewportId, renderingEngineId }) =>
+      synchronizer.getOptions(viewportId, renderingEngineId) as
+        | ZoomPanOptions
+        | undefined
+  );
+
+  return {
+    syncZoom: options.every((option) => option?.syncZoom !== false),
+    syncPan: options.every((option) => option?.syncPan !== false),
+  };
 }
 
 /**
@@ -95,56 +173,74 @@ function syncProjectionZoomPan(
  *
  * targetViewport.options.syncZoom set to false to not sync the zoom
  * targetViewport.options.syncPan set to false to not sync the pan
+ *
+ * Each viewport is read from its own rendering engine, and a source or a
+ * target that is not enabled does nothing.
+ *
+ * A mount and a resize of the source (`getSourceChange`) are no change of the
+ * group, as the camera position synchronizer reads them: they write no other
+ * viewport, and the source takes the zoom and the pan of the group from the
+ * first other viewport of the group in step with it (`getGroupMember`). With
+ * no such viewport the source keeps its own. A pane that joins a group at its
+ * mount so takes the zoom and the pan of the group; 5.x and the 6.0 betas
+ * gave the group the fit of the joining pane.
+ *
+ * A scroll of the source gives the others the zoom and the pan of the source
+ * too, and never changes the ones of the source. A scroll, a mount and a
+ * resize carry the zoom and the pan of the group, so a viewport that does not
+ * sync one of them does not give it either.
+ *
 
  * @param synchronizerInstance - The Instance of the Synchronizer
  * @param sourceViewport - The list of IDs defining the source viewport.
  * @param targetViewport - The list of IDs defining the target viewport, different
  *   from sourceViewport
+ * @param sourceEvent - The CAMERA_MODIFIED or the NEW_IMAGE event of the
+ *   source.
  */
 export default function zoomPanSyncCallback(
   synchronizerInstance: Synchronizer,
   sourceViewport: Types.IViewportId,
-  targetViewport: Types.IViewportId
+  targetViewport: Types.IViewportId,
+  sourceEvent?: CustomEvent
 ): void {
-  const renderingEngine = getRenderingEngine(targetViewport.renderingEngineId);
-  if (!renderingEngine) {
-    throw new Error(
-      `No RenderingEngine for Id: ${targetViewport.renderingEngineId}`
-    );
-  }
+  const change = getSourceChange(sourceEvent);
+  const tViewport = getViewportOf(targetViewport);
+  const sViewport = getViewportOf(sourceViewport);
 
-  const options = synchronizerInstance.getOptions(targetViewport.viewportId);
-
-  const tViewport = renderingEngine.getViewport(targetViewport.viewportId);
-  const sViewport = renderingEngine.getViewport(sourceViewport.viewportId);
-  const syncedByProjection = syncProjectionZoomPan(
-    sViewport,
-    tViewport,
-    options
-  );
-
-  if (syncedByProjection) {
-    tViewport.render();
+  if (!change || !sViewport || !tViewport) {
     return;
   }
 
-  if (
-    options?.syncZoom !== false &&
-    viewportHasZoom(sViewport) &&
-    viewportHasZoom(tViewport)
-  ) {
-    const srcZoom = sViewport.getZoom();
-    // Do the zoom first, as the pan is relative to the zoom level
-    tViewport.setZoom(srcZoom);
-  }
-  if (
-    options?.syncPan !== false &&
-    viewportHasPan(sViewport) &&
-    viewportHasPan(tViewport)
-  ) {
-    const srcPan = sViewport.getPan();
-    tViewport.setPan(srcPan);
+  if (change === 'join') {
+    const group = getGroupMember(
+      synchronizerInstance,
+      sourceViewport,
+      sourceEvent,
+      getMemberShowingData
+    );
+
+    if (group && viewportKey(group.id) === viewportKey(targetViewport)) {
+      copyZoomPan(
+        group.viewport,
+        sViewport,
+        getCommonOptions(synchronizerInstance, [group.id, sourceViewport])
+      );
+      setInStep(synchronizerInstance, group.id);
+      setInStep(synchronizerInstance, sourceViewport);
+    }
+
+    return;
   }
 
-  tViewport.render();
+  copyZoomPan(
+    sViewport,
+    tViewport,
+    getCommonOptions(
+      synchronizerInstance,
+      change === 'scroll' ? [sourceViewport, targetViewport] : [targetViewport]
+    )
+  );
+  setInStep(synchronizerInstance, sourceViewport);
+  setInStep(synchronizerInstance, targetViewport);
 }

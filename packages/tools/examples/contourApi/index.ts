@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   addTool,
   PlanarFreehandContourSegmentationTool,
@@ -14,6 +14,7 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -42,7 +43,9 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const renderingEngineId = 'myRenderingEngine';
 
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
+const stackDisplaySetId = 'contourApi:stack';
+const volumeDisplaySetId = 'contourApi:volume';
 const segmentIndices = [1, 2, 3, 4, 5];
 let convertHolesOutputSegmentIndex = segmentIndices[0];
 // ======== Set up page ======== //
@@ -105,7 +108,7 @@ createInfoSection(content, { title: 'Contour Utilities' })
     'Remove Small Islands: Filters out closed contours smaller than area threshold (3 cm2 units). Only affects closed contours, preserves open polylines.'
   )
   .addInstruction(
-    'Decimate Polylines: Simplifies polylines by removing points using Ramer-Douglas-Peucker algorithm with epsilon tolerance of 2.0 units. Shows reduction percentage.'
+    'Decimate Polylines: Simplifies polylines by removing points using Ramer-Douglas-Peucker algorithm with epsilon tolerance of 0.1 mm.'
   )
   .addInstruction(
     'Convert Holes: Converts holes to a new segment. This is useful for removing holes from a segment and adding them to another segment.'
@@ -129,7 +132,7 @@ addButtonToToolbar({
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
     segmentation.utilities.removeContourIslands(segmentationId, segmentIndex, {
-      threshold: 10,
+      threshold: 3,
     });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
@@ -172,12 +175,10 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.convertContourHoles(
-      segmentationId,
-      segmentIndex,
-      segmentationId,
-      convertHolesOutputSegmentIndex
-    );
+    segmentation.utilities.convertContourHoles({
+      from: { segmentationId, segmentIndex },
+      to: { segmentationId, segmentIndex: convertHolesOutputSegmentIndex },
+    });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -190,8 +191,19 @@ const toolGroupId = 'STACK_TOOL_GROUP_ID';
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   addTool(PlanarFreehandContourSegmentationTool);
@@ -254,11 +266,11 @@ async function run() {
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -266,7 +278,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -291,45 +303,46 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportIds[0])
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[0]
   );
-  const volumeViewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportIds[1])
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[1]
   );
 
   // Set the stack on the viewport
-  stackViewport.setStack(smallStackImageIds);
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: smallStackImageIds,
+  });
+
+  await acquisitionViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the volume to load
   volume.load();
 
   // Set the volume on the viewport
-  volumeViewport.setVolumes([{ volumeId }]);
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds: volumeImageIds,
+    volumeId,
+  });
+
+  await sagittalViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation for the contour annotations. Both views match the scope.
+  // With 'source', they use the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
-    },
-  ]);
-
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportIds[0], [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportIds[1], [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
     },
   ]);
 

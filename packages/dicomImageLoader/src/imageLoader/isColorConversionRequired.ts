@@ -30,12 +30,16 @@ export default function isColorConversionRequired(imageFrame) {
     return true;
   }
 
-  if (photometricInterpretation.endsWith('420')) {
+  // Subsampled colors take fewer values than three for each pixel. A decoder or
+  // a server that gives all three has converted the frame already.
+  if (photometricInterpretation.endsWith('422')) {
+    // Two pixels of a row share their two color differences.
     return (
       pixelDataLength ===
       (3 * Math.ceil(columns / 2) + Math.floor(columns / 2)) * rows
     );
-  } else if (photometricInterpretation.endsWith('422')) {
+  } else if (photometricInterpretation.endsWith('420')) {
+    // Two pixels of every second row share them.
     return (
       pixelDataLength ===
       (3 * Math.ceil(columns / 2) + Math.floor(columns / 2)) *

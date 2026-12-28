@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="340" viewBox="0 0 680 340" role="img" aria-labelledby="planes-before-title planes-before-desc">
+  <title id="planes-before-title">5.x: two separate viewports for one series</title>
+  <desc id="planes-before-desc">Left: a series volume drawn as a cube, with the horizontal acquisition plane in cyan and a vertical sagittal reformat in mint intersecting inside it. Right: in Cornerstone3D 5.x a Stack viewport uses a 2D texture and shows only the acquisition plane, one image at a time. To show a reformat, convertStackToVolumeViewport replaces it with a Volume viewport, which uses a 3D texture and uploads the whole series to the GPU. Code holding the old viewport object must rebind.</desc>
+  <rect x="1" y="1" width="678" height="338" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+    <!-- left: the series and the two planes (identical in planes-after.svg) -->
+    <rect x="16" y="16" width="236" height="308" rx="12" fill="#16263d" stroke="#2b4566"/>
+    <text x="134" y="46" font-size="17" font-weight="700" text-anchor="middle">Plane shown</text>
+    <g fill="none" stroke-linejoin="round">
+      <path d="M44 235L104 190H224M104 190V70" stroke="#8ea8c9" stroke-opacity=".45" stroke-dasharray="3 3"/>
+      <path d="M44 220H164L224 175M44 205H164L224 160M44 190H164L224 145M44 160H164L224 115M44 145H164L224 100M44 130H164L224 85" stroke="#8ea8c9" stroke-opacity=".22"/>
+      <polygon points="44,175 164,175 224,130 104,130" fill="#5acce6" fill-opacity=".28" stroke="#5acce6" stroke-width="1.8"/>
+      <polygon points="104,235 164,190 164,70 104,115" fill="#4ee0bc" fill-opacity=".28" stroke="#4ee0bc" stroke-width="1.8"/>
+      <path d="M104 175L164 130" stroke="#edf4ff" stroke-opacity=".75" stroke-width="1.4"/>
+      <path d="M44 235H164V115H44ZM44 115L104 70H224L164 115M164 235L224 190V70" stroke="#8ea8c9" stroke-width="1.6"/>
+    </g>
+    <rect x="58" y="257" width="14" height="14" rx="3.5" fill="#5acce6"/>
+    <rect x="58" y="285" width="14" height="14" rx="3.5" fill="#4ee0bc"/>
+    <g font-size="14">
+      <text x="80" y="269">Acquisition</text>
+      <text x="80" y="297">Reformat (Sagittal)</text>
+    </g>
+
+    <!-- right: 5.x -->
+    <rect x="264" y="16" width="400" height="308" rx="12" fill="#16263d" stroke="#2b4566"/>
+    <rect x="280" y="28" width="46" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/>
+    <text x="303" y="45" font-size="14" font-weight="700" text-anchor="middle" fill="#f08060">5.x</text>
+    <text x="338" y="46" font-size="18" font-weight="700">Two separate viewports</text>
+
+    <rect x="280" y="64" width="368" height="70" rx="10" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+    <text x="296" y="91" font-size="17" font-weight="700">Stack viewport</text>
+    <rect x="534" y="74" width="98" height="24" rx="12" fill="#0f1b2d" stroke="#c95d44"/>
+    <text x="583" y="91" font-size="14" text-anchor="middle">2D texture</text>
+    <rect x="296" y="108" width="12" height="12" rx="3" fill="#5acce6"/>
+    <text x="316" y="119" font-size="13.5" fill="#9cb4d2">Acquisition plane only · one image at a time</text>
+
+    <path d="M302 137V186" stroke="#f08060" stroke-width="2.2"/>
+    <path d="M295.5 185L302 193L308.5 185Z" fill="#f08060"/>
+    <text x="318" y="157" font-size="14" font-weight="700" fill="#f08060">replace viewport</text>
+    <rect x="316" y="164" width="250" height="24" rx="7" fill="#0f1b2d" stroke="#c95d44"/>
+    <text x="441" y="180.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" text-anchor="middle" fill="#f08060">convertStackToVolumeViewport</text>
+
+    <rect x="280" y="196" width="368" height="70" rx="10" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+    <text x="296" y="223" font-size="17" font-weight="700">Volume viewport</text>
+    <rect x="534" y="206" width="98" height="24" rx="12" fill="#0f1b2d" stroke="#c95d44"/>
+    <text x="583" y="223" font-size="14" text-anchor="middle">3D texture</text>
+    <rect x="296" y="240" width="12" height="12" rx="3" fill="#4ee0bc"/>
+    <text x="316" y="251" font-size="13.5" fill="#9cb4d2">Reformats · whole series uploaded to GPU</text>
+
+    <path d="M302 282L311 298H293Z" fill="#f08060"/>
+    <path d="M302 287.5V292M302 294.6V294.8" stroke="#16263d" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="318" y="296" font-size="14" fill="#f08060">Code holding the old viewport object must rebind</text>
+  </g>
+</svg>

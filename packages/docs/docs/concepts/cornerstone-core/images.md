@@ -6,10 +6,10 @@ summary: Core data structure representing medical images in Cornerstone, contain
 
 # Image Object
 
-Cornerstone [Image Loaders](./imageLoader.md) return `Image Load Objects` which contain a Promise. The reason we have chosen to use an Object instead of solely returning a Promise is because now Image Loaders can also return other properties in their Image Load Objects. As an example, we intend to implement support for `cancelling` pending or ongoing requests using a `cancelFn` passed back by an Image Loader within an Image Load Object.
+An [image loader](./imageLoader.md) returns an image load object: the `promise` of the image, and
+optionally a `cancelFn` that stops the request. The promise gives an image object.
 
-Here is an interface of such Image Load Object. You can read more about each
-field in the [IImage section](/docs/api/core/namespaces/Types/interfaces/IImage) of API reference.
+These are the main fields of an image object. You can read about each one in the [IImage section](/docs/api/core/namespaces/Types/interfaces/IImage) of API reference.
 
 ```js
 interface IImage {

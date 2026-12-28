@@ -1,28 +1,29 @@
 import type {
-  BaseVolumeViewport,
-  LegacyVolumeViewport3D,
+  VolumeViewport3D,
+  PlanarViewport,
   Types,
 } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   getRenderingEngine,
   eventTarget,
+  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { Enums as toolsEnums } from '@cornerstonejs/tools';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
   addManipulationBindings,
   getLocalUrl,
   addToggleButtonToToolbar,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 import vtkCellPicker from '@kitware/vtk.js/Rendering/Core/CellPicker';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -55,6 +56,7 @@ let sphereActor = undefined;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'CT_DISPLAY_SET_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
@@ -70,7 +72,7 @@ const newToolGroupId = 'NEW_TOOL_GROUP_ID';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Crosshairs with 3D Volume',
-  'Here we demonstrate crosshairs linking three orthogonal views of the same data with a 3D volume rendering. You can select the blend mode that will be used if you modify the slab thickness of the crosshairs by dragging the control points.'
+  'Move the crosshairs in any plane. Reset Camera keeps the selected point. Reset Crosshairs moves the linked slices to the center of the volume.'
 );
 
 const size = '400px';
@@ -151,8 +153,10 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     viewportIds.forEach((viewportId) => {
-      const viewport = renderingEngine.getViewport(viewportId);
-      viewport.resetCamera();
+      const viewport = renderingEngine.getViewport<
+        PlanarViewport | VolumeViewport3D
+      >(viewportId);
+      viewport.resetViewState();
       viewport.render();
     });
   },
@@ -195,10 +199,8 @@ function setCrossHairPosition(pickedPoint) {
   crosshairTool.setToolCenter(pickedPoint, true);
 }
 
-function addSphere(viewport, point) {
+function addSphere(viewport: VolumeViewport3D, point) {
   if (!sphereActor) {
-    const randomUID = 'sphere_' + crypto.randomUUID();
-
     const sphereSource = vtkSphereSource.newInstance();
     sphereSource.setCenter(point);
     sphereSource.setRadius(5);
@@ -207,9 +209,10 @@ function addSphere(viewport, point) {
     sphereActor = vtkActor.newInstance();
     sphereActor.setMapper(sphereMapper);
     sphereActor.getProperty().setColor(0.0, 0.0, 1.0);
-    viewport.addActor({ actor: sphereActor, uid: randomUID });
+    viewport.getRenderer().addActor(sphereActor);
   } else {
-    sphereActor.getMapper().getInputConnection().filter.setCenter(point);
+    const sphereSource = sphereActor.getMapper().getInputConnection().filter;
+    sphereSource.setCenter(point);
   }
   viewport.render();
 }
@@ -264,6 +267,13 @@ function getReferenceLineSlabThicknessControlsOn(viewportId) {
   return index !== -1;
 }
 
+/**
+ * The blend mode that a slab of the viewports is drawn with. The crosshairs
+ * keep a blend mode that a display set names, so the example sets the choice
+ * on the display set of each viewport.
+ */
+let slabBlendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
+
 const blendModeOptions = {
   MIP: 'Maximum Intensity Projection',
   MINIP: 'Minimum Intensity Projection',
@@ -295,36 +305,20 @@ addDropdownToToolbar({
         throw new Error('undefined orientation option');
     }
 
+    slabBlendMode = blendModeToUse;
+
     const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
 
-    const crosshairsInstance = toolGroup.getToolInstance(
-      CrosshairsTool.toolName
-    );
-    const oldConfiguration = crosshairsInstance.configuration;
-
-    crosshairsInstance.configuration = {
-      ...oldConfiguration,
-      slabThicknessBlendMode: blendModeToUse,
-    };
-
-    // Update the blendMode for actors to instantly reflect the change
+    // Update the blendMode of the display sets to instantly reflect the change
     toolGroup.viewportsInfo.forEach(({ viewportId, renderingEngineId }) => {
       const renderingEngine = getRenderingEngine(renderingEngineId);
-      const viewport = renderingEngine.getViewport(
-        viewportId
-      ) as Types.IVolumeViewport;
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      viewport.setBlendMode(blendModeToUse);
+      viewport.setDisplaySetAppearance(displaySetId, {
+        blendMode: slabBlendMode,
+      });
       viewport.render();
     });
-
-    // Also update the 3D volume viewport
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport3D = renderingEngine.getViewport(
-      viewportId4
-    ) as Types.IVolumeViewport;
-    viewport3D.setBlendMode(blendModeToUse);
-    viewport3D.render();
   },
 });
 
@@ -395,6 +389,11 @@ async function run() {
   });
   volume.load();
 
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
@@ -402,7 +401,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -411,7 +410,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -420,7 +419,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -440,22 +439,24 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  // Set the volume to load
-  volume.load();
+  // Set the display set on the viewports
+  await Promise.all([
+    ...[viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId,
-        callback: setCtTransferFunctionForVolumeActor,
-      },
-    ],
-    viewportIds
-  );
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
+        ...ctPresentation(),
+        blendMode: slabBlendMode,
+      });
+    }),
+    renderingEngine
+      .getViewport<VolumeViewport3D>(viewportId4)
+      .setDisplaySets({ displaySetId }),
+  ]);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   addManipulationBindings(toolGroup);
 
@@ -471,51 +472,50 @@ async function run() {
   // These viewports could use different tool groups. See the PET-CT example
   // for a more complicated used case.
 
-  const isMobile = window.matchMedia('(any-pointer:coarse)').matches;
-
   toolGroup.addTool(CrosshairsTool.toolName, {
     getReferenceLineColor,
     getReferenceLineControllable,
     getReferenceLineDraggableRotatable,
     getReferenceLineSlabThicknessControlsOn,
-    mobile: {
-      enabled: isMobile,
-      opacity: 0.8,
-      handleRadius: 9,
-    },
   });
 
   toolGroup.setToolActive(CrosshairsTool.toolName, {
     bindings: [{ mouseButton: MouseBindings.Primary }],
   });
 
+  addButtonToToolbar({
+    title: 'Reset Crosshairs',
+    onClick: () => {
+      const crosshairs = toolGroup.getToolInstance(CrosshairsTool.toolName);
+      // Use the geometry of the data so this also works after pan and zoom.
+      const [nx, ny, nz] = volume.dimensions;
+      const center = utilities.transformIndexToWorld(volume.imageData, [
+        (nx - 1) / 2,
+        (ny - 1) / 2,
+        (nz - 1) / 2,
+      ]);
+      crosshairs.setToolCenter(center);
+    },
+  });
+
   setUpSynchronizers();
 
   const picker = vtkCellPicker.newInstance({ opacityThreshold: 0.0001 });
-  picker.setPickFromList(1);
+  picker.setPickFromList(true);
   picker.setTolerance(0);
   picker.initializePickList();
   // Render the image
-  const viewport = renderingEngine.getViewport(
-    viewportId4
-  ) as LegacyVolumeViewport3D;
+  const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
   renderingEngine.renderViewports(viewportIds);
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    [viewportId4]
-  ).then(() => {
-    viewport.setProperties({
-      preset: 'CT-Bone',
-    });
-    const defaultActor = viewport.getDefaultActor();
-    if (defaultActor?.actor) {
-      // Cast to any to avoid type errors with different actor types
-      picker.addPickList(defaultActor.actor as any);
-      prepareImageDataForPicking(viewport);
-    }
-    viewport.render();
+  viewport.setDisplaySetAppearance(displaySetId, {
+    preset: 'CT-Bone',
   });
+  const defaultActor = viewport.getDefaultActor();
+  if (defaultActor?.actor) {
+    picker.addPickList(defaultActor.actor as Types.VolumeActor);
+    prepareImageDataForPicking(viewport);
+  }
+  viewport.render();
 
   // Add right-click event handler to element4 for picking coordinates
   element4.addEventListener('mousedown', (evt) => {
@@ -526,19 +526,17 @@ async function run() {
 
       // Get the rendering engine and viewport
       const renderingEngine = getRenderingEngine(renderingEngineId);
-      const viewport = renderingEngine.getViewport(
-        viewportId4
-      ) as LegacyVolumeViewport3D;
+      const viewport =
+        renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
 
       // Get canvas coordinates relative to the element
       const rect = element4.getBoundingClientRect();
       const x = evt.clientX - rect.left;
       const y = evt.clientY - rect.top;
 
-      const displayCoords = viewport.getVtkDisplayCoords([x, y]);
       // Use the picker to get the 3D coordinates
       picker.pick(
-        [displayCoords[0], displayCoords[1], 0],
+        utilities.getVtkDisplayCoords(viewport, [x, y]),
         viewport.getRenderer()
       );
 
@@ -563,9 +561,7 @@ eventTarget.addEventListener(
   (evt) => {
     const { toolCenter } = evt.detail;
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId4
-    ) as LegacyVolumeViewport3D;
+    const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
     if (sphereActor) {
       addSphere(viewport, toolCenter);
     }
@@ -580,8 +576,8 @@ eventTarget.addEventListener(
  * @param viewport
  * @returns
  */
-function prepareImageDataForPicking(viewport: BaseVolumeViewport) {
-  const volumeActor = viewport.getDefaultActor()?.actor;
+function prepareImageDataForPicking(viewport: VolumeViewport3D) {
+  const volumeActor = viewport.getDefaultActor()?.actor as Types.VolumeActor;
   if (!volumeActor) {
     return;
   }

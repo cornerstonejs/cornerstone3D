@@ -20,9 +20,9 @@ import {
 const EXAMPLE = 'volumeProgressive';
 const CT_VOLUME_ID = 'cornerstoneStreamingImageVolume:CT_VOLUME_ID';
 const CT_VIEWPORT_IDS = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_SAGITTAL_STACK_3',
+  'CT_SAGITTAL',
+  'CT_CORONAL',
+  'CT_AXIAL',
   'CT_VOLUME_3D',
 ];
 const MEGABYTE = 1024 ** 2;
@@ -37,6 +37,7 @@ const LOAD_TIMEOUT = 300_000;
 type CornerstoneGlobal = {
   getGpuMemoryLimit(): { bytes: number; source: string } | undefined;
   setGpuMemoryLimit(limit: { bytes: number }): void;
+  getGpuMemoryTotal(): number;
   getGpuMemoryByKind(): { texture: number };
   getGpuMemoryHistory(): { lastFailure?: { kind: string } };
   getLastGpuMemoryFailure(): FailureDetail | undefined;
@@ -79,6 +80,7 @@ type CornerstoneGlobal = {
 
 type FailureDetail = {
   kind: string;
+  at: number;
   failedBytes: number;
   limitBytes: number;
   limitSource: string;
@@ -90,6 +92,9 @@ type TestWindow = Window & {
   cornerstone: CornerstoneGlobal;
   gpuMemoryTest: {
     failures: FailureDetail[];
+    timeouts: FailureDetail[];
+    /** The extension that lost the context, which can give it back. */
+    lostContext?: { restoreContext(): void };
     webglEvents: Record<string, unknown>[];
     pagesMessages: { type: string; pageId: string }[];
     availableAt?: number;
@@ -244,12 +249,15 @@ async function catchPendingRecord(
         if (lose) {
           const [engine] = testWindow.cornerstone.getRenderingEngines();
           const pool = engine.contextPool;
-
-          pool.contexts[pool.viewportToContext.get('CT_VOLUME_3D')]
+          const extension = pool.contexts[
+            pool.viewportToContext.get('CT_VOLUME_3D')
+          ]
             .getOpenGLRenderWindow()
             .getContext()
-            .getExtension('WEBGL_lose_context')
-            .loseContext();
+            .getExtension('WEBGL_lose_context');
+
+          testWindow.gpuMemoryTest.lostContext = extension;
+          extension.loseContext();
         }
       };
     },
@@ -342,30 +350,41 @@ async function readSettledFrames(page: Page) {
   throw new Error('The CT viewports kept changing');
 }
 
-/** Collects the `GPU_MEMORY_FAILURE` events of the page. */
+/**
+ * Collects the `GPU_MEMORY_FAILURE` and `WEBGL_CONTEXT_RESTORE_TIMEOUT` events
+ * of the page.
+ */
 async function recordFailures(page: Page): Promise<void> {
   await page.evaluate(() => {
     const testWindow = window as unknown as TestWindow;
     const cs = testWindow.cornerstone;
+    const { Events } = cs.Enums;
+    const record = (list: FailureDetail[]) => (event: Event) => {
+      const detail = (event as CustomEvent<FailureDetail>).detail;
+
+      list.push({
+        kind: detail.kind,
+        at: detail.at,
+        failedBytes: detail.failedBytes,
+        limitBytes: detail.limitBytes,
+        limitSource: detail.limitSource,
+        suggestedBytes: detail.suggestedBytes,
+        mustReload: detail.mustReload,
+      });
+    };
 
     testWindow.gpuMemoryTest = {
       ...testWindow.gpuMemoryTest,
       failures: [],
+      timeouts: [],
     };
     cs.eventTarget.addEventListener(
-      cs.Enums.Events.GPU_MEMORY_FAILURE,
-      (event) => {
-        const detail = (event as CustomEvent<FailureDetail>).detail;
-
-        testWindow.gpuMemoryTest.failures.push({
-          kind: detail.kind,
-          failedBytes: detail.failedBytes,
-          limitBytes: detail.limitBytes,
-          limitSource: detail.limitSource,
-          suggestedBytes: detail.suggestedBytes,
-          mustReload: detail.mustReload,
-        });
-      }
+      Events.GPU_MEMORY_FAILURE,
+      record(testWindow.gpuMemoryTest.failures)
+    );
+    cs.eventTarget.addEventListener(
+      Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+      record(testWindow.gpuMemoryTest.timeouts)
     );
   });
 }
@@ -405,7 +424,9 @@ test.describe('GPU memory limits and failures', () => {
   }) => {
     test.setTimeout(LOAD_TIMEOUT + 90_000);
 
-    await openExample(page);
+    // Exercise four users of the same volume texture. Slice-first planar
+    // views can display a 2D image without acquiring that texture.
+    await openExample(page, '?textureMode=3d');
     await clickLinear(page);
     await waitForLinearLoad(page);
 
@@ -417,12 +438,19 @@ test.describe('GPU memory limits and failures', () => {
     expect(full.textureBytes).toBeGreaterThan(0);
     expect(full.dimensions).toEqual(CT_VIEWPORT_IDS.map(() => [512, 512, 174]));
 
+    // Empty pool slots no longer allocate a WebGL context. The full CT can
+    // now fit in 256 MiB. Require an actual budget shortfall for this test.
+    const reducedBudget = 128 * MEGABYTE;
+    const used = await page.evaluate(() =>
+      (window as unknown as TestWindow).cornerstone.getGpuMemoryTotal()
+    );
+    expect(used).toBeGreaterThan(reducedBudget);
     await page.evaluate(
       (bytes) =>
         (window as unknown as TestWindow).cornerstone.setGpuMemoryLimit({
           bytes,
         }),
-      256 * MEGABYTE
+      reducedBudget
     );
 
     await expect
@@ -464,9 +492,11 @@ test.describe('GPU memory limits and failures', () => {
   });
 
   /**
-   * GPULIM-U-15, GPULIM-U-8: a context lost during a large upload reports a
-   * failure with a suggested limit; the user takes it in the popup, and the
-   * limit stays after the page reloads.
+   * GPULIM-U-15, GPULIM-U-17, GPULIM-U-8: a context lost during a large upload
+   * reports a failure with a suggested limit, once. Its restore times out, so
+   * the popup offers Reload; the context comes back later after all, so the
+   * popup takes Reload back. The user takes the suggested limit in the
+   * popup, and the limit stays after the page reloads.
    */
   test('a context loss during a large upload reports a failure, and the chosen limit survives a reload', async ({
     page,
@@ -487,22 +517,67 @@ test.describe('GPU memory limits and failures', () => {
 
     await expect(popup).toBeVisible({ timeout: 20_000 });
 
-    /** One failure, however many contexts of the pool report the loss. */
-    await page.waitForTimeout(1000);
-    expect(
-      await page.evaluate(
+    /**
+     * One failure, however many contexts of the pool report the loss. The
+     * context can still come back, so no reload is needed yet.
+     */
+    const failure = {
+      kind: 'contextLost',
+      at: expect.any(Number),
+      failedBytes: totalBytes,
+      limitBytes: 2 * GIGABYTE,
+      limitSource: 'start',
+      suggestedBytes: 128 * MEGABYTE,
+    };
+    const failures = () =>
+      page.evaluate(
         () => (window as unknown as TestWindow).gpuMemoryTest.failures
-      )
-    ).toEqual([
-      {
-        kind: 'contextLost',
-        failedBytes: totalBytes,
-        limitBytes: 2 * GIGABYTE,
-        limitSource: 'start',
-        suggestedBytes: 128 * MEGABYTE,
-        mustReload: true,
-      },
-    ]);
+      );
+    const timeouts = () =>
+      page.evaluate(
+        () => (window as unknown as TestWindow).gpuMemoryTest.timeouts
+      );
+    const reload = page.getByRole('button', { name: 'Reload', exact: true });
+
+    await page.waitForTimeout(1000);
+    expect(await failures()).toEqual([{ ...failure, mustReload: false }]);
+    expect(await timeouts()).toEqual([]);
+
+    /**
+     * A context lost with `loseContext()` comes back only through
+     * `restoreContext()`. Ten seconds after the canvas fallback starts, which
+     * it does two seconds after the loss, the restore times out: the same
+     * failure says that the page must reload. It is not a second failure.
+     */
+    await expect
+      .poll(timeouts, { timeout: 30_000 })
+      .toEqual([{ ...failure, mustReload: true }]);
+
+    const [first] = await failures();
+    const [timeout] = await timeouts();
+
+    expect(timeout.at).toBe(first.at);
+    expect(await failures()).toHaveLength(1);
+    await expect(reload).toBeVisible();
+
+    /** The context comes back after all: the popup takes Reload back. */
+    await page.evaluate(() =>
+      (
+        window as unknown as TestWindow
+      ).gpuMemoryTest.lostContext.restoreContext()
+    );
+    await expect(reload).toBeHidden({ timeout: 10_000 });
+    expect(
+      await page.evaluate(() => {
+        const waiting = (
+          window as unknown as TestWindow
+        ).cornerstone.getLastGpuMemoryFailure();
+
+        return { at: waiting?.at, mustReload: waiting?.mustReload };
+      })
+    ).toEqual({ at: first.at, mustReload: false });
+    expect(await failures()).toHaveLength(1);
+    expect(await timeouts()).toHaveLength(1);
 
     await page
       .getByRole('button', { name: 'Reload with 128 MB', exact: true })
@@ -670,8 +745,8 @@ test.describe('GPU memory limits and failures', () => {
         { type: 'alive', pageId: record.page },
       ]);
 
-    /** A crash would be counted within the wait of 300 ms for the answer. */
-    await duplicate.waitForTimeout(1000);
+    // Check beyond the two-second deadline for counting a missing reply.
+    await duplicate.waitForTimeout(2500);
     expect(
       await duplicate.evaluate(() => {
         const cs = (window as unknown as TestWindow).cornerstone;

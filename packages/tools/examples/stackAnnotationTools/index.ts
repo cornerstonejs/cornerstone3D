@@ -1,8 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -41,11 +42,12 @@ const { ViewportType, Events } = Enums;
 const { MouseBindings } = csToolsEnums;
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'CT_STACK';
+const displaySetId = 'stackAnnotationTools:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Annotation Tools Stack',
-  'Annotation tools for a stack viewport'
+  'Annotation tools',
+  'Draw measurements on the acquired images and scroll to other slices.'
 );
 
 const content = document.getElementById('content');
@@ -81,16 +83,17 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
   // Get the stack viewport
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   if (!viewport) {
     return;
   }
 
-  const { flipHorizontal, flipVertical } = viewport.getCamera();
-  const { rotation } = viewport.getViewPresentation();
+  const {
+    rotation = 0,
+    flipHorizontal = false,
+    flipVertical = false,
+  } = viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -99,17 +102,6 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
 // ============================= //
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
-
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
 
 const toolsNames = [
   LengthTool.toolName,
@@ -158,12 +150,10 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = <Types.IStackViewport>(
-      renderingEngine.getViewport(viewportId)
-    );
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { flipHorizontal } = viewport.getCamera();
-    viewport.setCamera({ flipHorizontal: !flipHorizontal });
+    const { flipHorizontal = false } = viewport.getViewState();
+    viewport.setViewState({ flipHorizontal: !flipHorizontal });
 
     viewport.render();
   },
@@ -176,13 +166,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = <Types.IStackViewport>(
-      renderingEngine.getViewport(viewportId)
-    );
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { flipVertical } = viewport.getCamera();
+    const { flipVertical = false } = viewport.getViewState();
 
-    viewport.setCamera({ flipVertical: !flipVertical });
+    viewport.setViewState({ flipVertical: !flipVertical });
 
     viewport.render();
   },
@@ -195,13 +183,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = <Types.IStackViewport>(
-      renderingEngine.getViewport(viewportId)
-    );
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { rotation } = viewport.getViewPresentation();
-    viewport.setViewPresentation({ rotation: rotation + 90 });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
+    viewport.setViewFraming({ rotation: rotation + 90 });
     viewport.render();
   },
 });
@@ -211,20 +197,12 @@ addButtonToToolbar({
  */
 async function run() {
   // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
-  const defaultToolStyles =
-    cornerstoneTools.annotation.config.style.getDefaultToolStyles();
-
-  defaultToolStyles.global.showHandlesAlways = true;
-  defaultToolStyles.global.showGrabCursor = true;
-
-  cornerstoneTools.annotation.config.style.setDefaultToolStyles(
-    defaultToolStyles
-  );
+  cornerstoneTools.annotation.setDefaultStyle({
+    showHandlesAlways: true,
+    showGrabCursor: true,
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(LengthTool);
@@ -302,7 +280,7 @@ async function run() {
   // Create a stack viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -315,15 +293,20 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a stack containing a single image
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  viewport.setStack(stack);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: stack,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

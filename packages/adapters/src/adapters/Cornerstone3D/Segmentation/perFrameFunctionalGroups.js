@@ -39,9 +39,11 @@ export function getReferencedFrameNumber(imageId, metadata) {
       ? Number(providerFrame)
       : utilities.FrameRange.imageIdToFrameStart(imageId);
 
-  // A scheme with no frame in the imageId: the frame module, for a multi-frame
-  // instance. The instance NumberOfFrames comes first, because OHIF's frame
-  // module reports numberOfFrames 1 for a naturalized instance.
+  // A multi-frame instance: the frame module, else the `frame=N` of a local
+  // imageId, which the default providers have no frame module for. A file with
+  // one frame has no frame number, whatever its imageId says. The instance
+  // NumberOfFrames comes first, because OHIF's frame module reports
+  // numberOfFrames 1 for a naturalized instance.
   if (!Number.isFinite(frameNumber)) {
     const frameModule = metadata?.get?.(MetadataModules.FRAME_MODULE, imageId);
     const numberOfFrames =
@@ -49,7 +51,10 @@ export function getReferencedFrameNumber(imageId, metadata) {
       frameModule?.numberOfFrames;
 
     if (Number(numberOfFrames) > 1) {
-      frameNumber = Number(frameModule?.frameNumber);
+      frameNumber = Number(
+        frameModule?.frameNumber ??
+          metadataUtilities.getUriModule(imageId)?.frameNumber
+      );
     }
   }
 

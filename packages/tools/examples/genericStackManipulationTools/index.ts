@@ -3,7 +3,7 @@ import {
   eventTarget,
   RenderingEngine,
   Enums,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -12,8 +12,6 @@ import {
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import { KeyboardBindings } from '../../src/enums';
-import { StackScrollOutOfBoundsEvent } from 'core/src/types/EventTypes';
 
 console.warn(
   'Click on index.ts to open source code for this example --------->'
@@ -30,10 +28,10 @@ const {
 } = cornerstoneTools;
 
 const { ViewportType } = Enums;
-const { MouseBindings } = csToolsEnums;
+const { KeyboardBindings, MouseBindings } = csToolsEnums;
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
-const dataId = 'stack-manipulation-tools-next:primary';
+const displaySetId = 'stack-manipulation-tools-next:primary';
 const leftClickTools = [
   WindowLevelTool.toolName,
   PlanarRotateTool.toolName,
@@ -43,8 +41,8 @@ const defaultLeftClickTool = leftClickTools[0];
 let currentLeftClickTool = leftClickTools[0];
 
 setTitleAndDescription(
-  'Basic Stack Manipulation',
-  'Manipulation tools for a stack viewport'
+  'Navigate a planar viewport',
+  'Pan, zoom, adjust the window and scroll through acquired images.'
 );
 
 const content = document.getElementById('content');
@@ -110,14 +108,14 @@ function updateLastEvents(number, eventName, detail) {
 
 let eventNumber = 1;
 
-const { STACK_SCROLL_OUT_OF_BOUNDS } = Enums.Events;
+const { SCROLL_OUT_OF_BOUNDS } = Enums.Events;
 
-eventTarget.addEventListener(STACK_SCROLL_OUT_OF_BOUNDS, ((
-  evt: StackScrollOutOfBoundsEvent
+eventTarget.addEventListener(SCROLL_OUT_OF_BOUNDS, ((
+  evt: Types.EventTypes.ScrollOutOfBoundsEvent
 ) => {
   updateLastEvents(
     eventNumber,
-    STACK_SCROLL_OUT_OF_BOUNDS,
+    SCROLL_OUT_OF_BOUNDS,
     JSON.stringify(evt.detail)
   );
   eventNumber++;
@@ -194,7 +192,7 @@ async function run() {
   const viewportId = 'CT_STACK';
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: [0.2, 0, 0.2] as Types.Point3,
@@ -205,13 +203,12 @@ async function run() {
 
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(dataId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
   });
 
   await viewport.setDisplaySets({
-    displaySetId: dataId,
+    displaySetId: displaySetId,
     options: {},
   });
 

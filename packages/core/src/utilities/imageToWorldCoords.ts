@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import { get } from '../metaData';
 import type { Point2, Point3 } from '../types';
+import { getImageFrame } from './imageFrame';
 
 /**
  * Given the imageId and a 2d coordinates on the image space with [0,0] being the top left corner
@@ -21,37 +22,24 @@ export default function imageToWorldCoords(
     throw new Error(`No imagePlaneModule found for imageId: ${imageId}`);
   }
 
-  const {
-    columnCosines,
-    rowCosines,
-    imagePositionPatient: origin,
-  } = imagePlaneModule;
-
-  let { columnPixelSpacing, rowPixelSpacing } = imagePlaneModule;
-  // Use ||= to convert null and 0 as well as undefined to 1
-  columnPixelSpacing ||= 1;
-  rowPixelSpacing ||= 1;
-
-  // calculate the image coordinates in the world space
-  const imageCoordsInWorld = vec3.create();
-
-  // move from origin in the direction of the row cosines with the amount of
-  // row pixel spacing times the first element of the image coordinates vector
+  const { pixelSpacing, rowPixelSpacing, columnPixelSpacing } =
+    imagePlaneModule;
+  // The plane that the image is drawn in, also when its metadata is not valid.
+  const { columnCosines, rowCosines, origin } = getImageFrame(imagePlaneModule);
+  const world: Point3 = [0, 0, 0];
+  // The horizontal coordinate counts columns and the vertical counts rows.
+  // SCOORD (0.5, 0.5) is the centre of the first pixel.
   vec3.scaleAndAdd(
-    imageCoordsInWorld,
+    world,
     origin,
     rowCosines,
-    // to accommodate the [0,0] being on the top left corner of the top left pixel
-    // but the origin is at the center of the top left pixel
-    rowPixelSpacing * (imageCoords[0] - 0.5)
+    (columnPixelSpacing || pixelSpacing?.[1] || 1) * (imageCoords[0] - 0.5)
   );
-
   vec3.scaleAndAdd(
-    imageCoordsInWorld,
-    imageCoordsInWorld,
+    world,
+    world,
     columnCosines,
-    columnPixelSpacing * (imageCoords[1] - 0.5)
+    (rowPixelSpacing || pixelSpacing?.[0] || 1) * (imageCoords[1] - 0.5)
   );
-
-  return Array.from(imageCoordsInWorld) as Point3;
+  return world;
 }

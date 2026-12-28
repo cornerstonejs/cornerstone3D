@@ -1,3 +1,4 @@
+import { metaData } from '@cornerstonejs/core';
 import CircleROITool from '../src/tools/annotation/CircleROITool';
 import { MINIMUM_AREA_ANNOTATION_DIMENSION } from '../src/utilities/areaAnnotationShapeUtils';
 
@@ -126,6 +127,87 @@ describe('Circle ROI voxel sampling', () => {
 
     expect(indicesOf(fromAllHandles).length).toBeGreaterThan(0);
     expect(indicesOf(fromTwoHandles)).toEqual(indicesOf(fromAllHandles));
+  });
+
+  describe('a circle from an SR', () => {
+    // A circle hydrated from an SR has no recorded normal, and its plane
+    // restriction holds one in-plane direction, which gives no plane alone.
+    // Its referenced image gives the plane.
+    const orientations = {
+      'sr:axial': [1, 0, 0, 0, 1, 0],
+      'sr:sagittal': [0, 1, 0, 0, 0, -1],
+    };
+    const imagePlaneProvider = (type, imageId) =>
+      type === 'imagePlaneModule' && orientations[imageId]
+        ? { imageOrientationPatient: orientations[imageId] }
+        : undefined;
+
+    beforeAll(() => metaData.addProvider(imagePlaneProvider, 10000));
+    afterAll(() => metaData.removeProvider(imagePlaneProvider));
+
+    const srCircle = (inPlaneVector1, referencedImageId) => ({
+      ...createAnnotation([
+        [20, 20, 0],
+        [20, 15, 0],
+      ]),
+      metadata: {
+        referencedImageId,
+        ...(inPlaneVector1 && {
+          planeRestriction: { inPlaneVector1, inPlaneVector2: null },
+        }),
+      },
+    });
+
+    const sample = (annotation) => {
+      const statsCallback = jest.fn();
+      createTool(statsCallback)._calculateCachedStats(
+        annotation,
+        createViewport(),
+        {},
+        {}
+      );
+      return statsCallback.mock.calls.map(([{ pointIJK }]) =>
+        pointIJK.join(',')
+      );
+    };
+
+    it('takes its plane from its referenced image', () => {
+      const fromDrawn = sample(createAnnotation());
+
+      expect(fromDrawn.length).toBeGreaterThan(0);
+      expect(sample(srCircle([0, -1, 0], 'sr:axial'))).toEqual(fromDrawn);
+    });
+
+    it('takes its plane from its referenced image with no plane restriction', () => {
+      // The adapter's SCOORD output carries a referenced image, and no plane
+      // restriction at all.
+      expect(sample(srCircle(undefined, 'sr:axial'))).toEqual(
+        sample(createAnnotation())
+      );
+      expect(sample(srCircle(undefined))).toEqual([]);
+    });
+
+    it('does not take its plane from the statistics target', () => {
+      // The target is axial, and its normal is perpendicular to the in-plane
+      // direction, but the circle was drawn on a sagittal image. Its disc is
+      // in the plane x = 20, which crosses this one-slice target in a line.
+      const indices = sample(srCircle([0, -1, 0], 'sr:sagittal'));
+
+      expect(indices.length).toBeGreaterThan(0);
+      expect(indices).not.toEqual(sample(createAnnotation()));
+      for (const index of indices) {
+        expect(index.split(',')[0]).toBe('20');
+      }
+    });
+
+    it('reports no voxels without a referenced image plane', () => {
+      expect(sample(srCircle([0, -1, 0]))).toEqual([]);
+      expect(sample(srCircle([0, -1, 0], 'sr:unknown'))).toEqual([]);
+    });
+
+    it('reports no voxels for a direction that leaves the image plane', () => {
+      expect(sample(srCircle([0, -1, 1], 'sr:axial'))).toEqual([]);
+    });
   });
 
   it.each([

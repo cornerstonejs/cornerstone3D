@@ -4,8 +4,8 @@ import {
   Enums,
   cache,
   getRenderingEngine,
-  utilities,
   eventTarget,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -51,8 +51,8 @@ const ptSeriesInstanceUID =
 const ctVolumeId = 'cornerstoneStreamingImageVolume:WC_MIP_CT';
 const ptVolumeId = 'cornerstoneStreamingImageVolume:WC_MIP_PT';
 
-const ctMprDataId = 'worldCrosshairMip:ct-mpr';
-const ptMipDataId = 'worldCrosshairMip:pt-mip';
+const ctMprDisplaySetId = 'worldCrosshairMip:ct-mpr';
+const ptMipDisplaySetId = 'worldCrosshairMip:pt-mip';
 
 const ptVoiRange = { lower: 0, upper: 5 };
 
@@ -95,7 +95,7 @@ const viewportIds = viewportSpecs.map(({ viewportId }) => viewportId);
 // ======== Set up page ======== //
 setTitleAndDescription(
   'World Crosshair on MIP',
-  'The WorldCrosshairTool running on native PLANAR_NEXT viewports including a PET maximum intensity projection (full-volume slab). Clicking the MIP snaps the reference point to the hottest voxel along the line of sight - the lesion the projection actually shows - and the CT viewports jump to that anatomy. Inside the slab the MIP marker renders solid instead of dashed.'
+  'The WorldCrosshairTool running on native PLANAR viewports including a PET maximum intensity projection (full-volume slab). Clicking the MIP snaps the reference point to the hottest voxel along the line of sight - the lesion the projection actually shows - and the CT viewports jump to that anatomy. Inside the slab the MIP marker renders solid instead of dashed.'
 );
 
 const size = '380px';
@@ -229,7 +229,7 @@ async function run() {
   viewportSpecs.forEach((spec, index) => {
     renderingEngine.enableElement({
       viewportId: spec.viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: elements[index],
       defaultOptions: {
         orientation: spec.orientation,
@@ -239,17 +239,13 @@ async function run() {
   });
 
   // One shared CT MPR display set and one PT MIP display set.
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctMprDataId, {
+  displaySetRegistry.add(ctMprDisplaySetId, {
     imageIds: ctImageIds,
-    kind: 'planar',
     volumeId: ctVolumeId,
-    initialImageIdIndex: Math.floor(ctImageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptMipDataId, {
+  displaySetRegistry.add(ptMipDisplaySetId, {
     imageIds: ptImageIds,
-    kind: 'planar',
     volumeId: ptVolumeId,
-    initialImageIdIndex: Math.floor(ptImageIds.length / 2),
   });
 
   function getViewport(viewportId: string): PlanarViewport {
@@ -261,8 +257,13 @@ async function run() {
   await Promise.all(
     viewportSpecs.map((spec) =>
       getViewport(spec.viewportId).setDisplaySets({
-        displaySetId: spec.isMip ? ptMipDataId : ctMprDataId,
-        options: { orientation: spec.orientation },
+        displaySetId: spec.isMip ? ptMipDisplaySetId : ctMprDisplaySetId,
+        options: {
+          orientation: spec.orientation,
+          initialImageIdIndex: Math.floor(
+            (spec.isMip ? ptImageIds : ctImageIds).length / 2
+          ),
+        },
       })
     )
   );
@@ -272,14 +273,14 @@ async function run() {
     if (spec.isMip) {
       // The MIP: maximum intensity blending through a slab covering the
       // whole PT volume, displayed as classic inverted-gray PET.
-      viewport.setDisplaySetPresentation(ptMipDataId, {
+      viewport.setDisplaySetAppearance(ptMipDisplaySetId, {
         voiRange: ptVoiRange,
         invert: true,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
         slabThickness: computeFullVolumeSlabThickness(ptVolumeId),
       });
     } else {
-      viewport.setDisplaySetPresentation(ctMprDataId, {
+      viewport.setDisplaySetAppearance(ctMprDisplaySetId, {
         voiRange: ctVoiRange,
       });
     }

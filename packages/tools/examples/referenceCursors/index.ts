@@ -1,5 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
-import { RenderingEngine, volumeLoader, Enums } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  volumeLoader,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -29,13 +34,15 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const volumeDisplaySetId = 'referenceCursors:volume';
+const stackDisplaySetId = 'referenceCursors:stack';
 
 const initialDisableCursor = false;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Cursor crosshair syncing example',
-  'This example shows how to sync the crosshair cursors between 3 viewports (2 Stack viewports and 1 Volume viewport with a slightly different orientation). To disable other cursors, set disableCursor to on and then disable and reactivate the tool.'
+  'Synchronize reference cursors',
+  'Follow a point in two source views and an oblique reconstruction. To hide other cursors, switch on disableCursor, disable the tool and activate it again.'
 );
 
 const size = '512px';
@@ -204,12 +211,12 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
-  const viewportIds = ['CT_AXIAL_VOLUME', 'CT_AXIAL_STACK', 'CT_AXIAL_STACK2'];
+  const viewportIds = ['CT_OBLIQUE', 'CT_ACQUISITION', 'CT_ACQUISITION_2'];
 
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -218,7 +225,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -226,7 +233,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[2],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -246,30 +253,49 @@ async function run() {
     imageIds: smallVolumeImageIds,
   });
 
-  const volumeViewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportIds[0])
+  const obliqueViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[0]
   );
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportIds[1])
-  );
-
-  const stackViewport2 = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportIds[2])
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[1]
   );
 
-  // Set the stack on the stackViewport
-  stackViewport.setStack(smallStackImageIds);
-  stackViewport2.setStack(smallStackImageIds);
+  const acquisitionViewport2 = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[2]
+  );
+
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: smallStackImageIds,
+  });
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds: smallVolumeImageIds,
+    volumeId,
+  });
+
+  // Show the images in both acquisition viewports
+  await Promise.all([
+    acquisitionViewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    }),
+    acquisitionViewport2.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    }),
+  ]);
 
   // Set the volume to load
   volume.load();
 
   // Set the volume on the viewport
-  volumeViewport.setVolumes([{ volumeId }]).then(() => {
-    volumeViewport.setCamera({
+  await obliqueViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  obliqueViewport.setViewState({
+    orientation: {
       viewPlaneNormal: [0, 0.1, -1],
-      viewUp: [0, 1, 0],
-    });
+      viewUp: [0, 1, 0.1],
+    },
   });
 
   // As the Stack Scroll mouse wheel is a tool using the `mouseWheelCallback`

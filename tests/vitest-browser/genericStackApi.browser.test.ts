@@ -3,7 +3,6 @@ import { page } from 'vitest/browser';
 import {
   cache,
   Enums,
-  getConfiguration,
   getRenderingEngine,
   imageLoader,
   init,
@@ -13,13 +12,14 @@ import {
   utilities,
   type IImage,
   type Types,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 
 const { Events, InterpolationType, OrientationAxis, ViewportType } = Enums;
 
 const renderingEngineId = 'vitest-next-stack-rendering-engine';
 const viewportId = 'vitest-next-stack-viewport';
-const stackDataId = 'vitest-next-stack:primary';
+const stackDisplaySetId = 'vitest-next-stack:primary';
 const baselineName = 'next_imageURI_64_64_20_5_1_1_0_nearest';
 
 const imageInfo = {
@@ -33,8 +33,6 @@ const imageInfo = {
   ySpacing: 1,
   sliceIndex: 0,
 };
-
-let previousUseGenericViewport: boolean | undefined;
 
 function encodeImageIdInfo(info: typeof imageInfo) {
   return `fakeImageLoader:${encodeURIComponent(JSON.stringify(info))}`;
@@ -71,14 +69,7 @@ function fakeImageLoader(imageId: string) {
     throw new Error(`Unsupported fake imageId: ${imageId}`);
   }
 
-  const {
-    rows,
-    columns,
-    barStart,
-    barWidth,
-    xSpacing,
-    ySpacing,
-  } = info;
+  const { rows, columns, barStart, barWidth, xSpacing, ySpacing } = info;
 
   const pixelData = new Uint8Array(rows * columns);
   const imageVoxelManager = utilities.VoxelManager.createImageVoxelManager({
@@ -180,20 +171,14 @@ function fakeMetaDataProvider(type: string, imageId: string) {
 
 function waitForImageRendered(element: HTMLDivElement) {
   return new Promise<void>((resolve) => {
-    element.addEventListener(
-      Events.IMAGE_RENDERED,
-      () => resolve(),
-      { once: true }
-    );
+    element.addEventListener(Events.IMAGE_RENDERED, () => resolve(), {
+      once: true,
+    });
   });
 }
 
 async function renderNextStackViewport() {
   init();
-
-  const renderingConfig = getConfiguration().rendering;
-  previousUseGenericViewport = renderingConfig.useGenericViewport;
-  renderingConfig.useGenericViewport = true;
 
   imageLoader.registerImageLoader('fakeImageLoader', fakeImageLoader);
   metaData.addProvider(fakeMetaDataProvider, 10000);
@@ -207,31 +192,29 @@ async function renderNextStackViewport() {
 
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
-      renderMode: 'vtkImage',
+      orientation: OrientationAxis.ACQUISITION,
+      renderMode: 'vtkFrame',
     },
   });
 
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
   const imageId = encodeImageIdInfo(imageInfo);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDataId, {
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: [imageId],
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   await viewport.setDisplaySets({
-    displaySetId: stackDataId,
+    displaySetId: stackDisplaySetId,
     options: {
-      renderMode: 'vtkImage',
+      renderMode: 'vtkFrame',
     },
   });
 
-  viewport.setDisplaySetPresentation(stackDataId, {
+  viewport.setDisplaySetAppearance(stackDisplaySetId, {
     interpolationType: InterpolationType.NEAREST,
   });
 
@@ -248,22 +231,47 @@ afterEach(() => {
   cache.purgeCache();
   metaData.removeProvider(fakeMetaDataProvider);
   imageLoader.unregisterAllImageLoaders();
-  utilities.genericViewportDisplaySetMetadataProvider.clear?.();
-
-  if (previousUseGenericViewport !== undefined) {
-    getConfiguration().rendering.useGenericViewport = previousUseGenericViewport;
-  }
+  displaySetRegistry.clear?.();
 
   document.body.innerHTML = '';
 });
 
-test('renders a fake-image stack with the Next stack API and matches the screenshot baseline', async () => {
+test('renders the full nearest-neighbor bar at the native pixel density', async () => {
   const { viewport } = await renderNextStackViewport();
   const canvas = viewport.getCanvas();
 
-  expect(getConfiguration().rendering.useGenericViewport).toBe(true);
-  expect(viewport.type).toBe(ViewportType.PLANAR_NEXT);
+  expect(viewport.type).toBe(ViewportType.PLANAR);
   expect(viewport.constructor.name).toBe('PlanarViewport');
+
+  // The reference screenshot is at 1x. Check the actual backing pixels
+  // at every scale without resampling a high-density canvas down to 1x.
+  const { width, height } = canvas;
+  expect(width).toBe(Math.ceil(400 * window.devicePixelRatio));
+  expect(height).toBe(Math.ceil(400 * window.devicePixelRatio));
+  const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+  const { columns, barStart, barWidth } = imageInfo;
+  let differences = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const column = Math.floor(((x + 0.5) * columns) / width);
+      // Center 40, width 400 maps the zero background to 102.
+      const gray =
+        column >= barStart && column < barStart + barWidth ? 255 : 102;
+      const i = (y * width + x) * 4;
+      if (
+        data[i] !== gray ||
+        data[i + 1] !== gray ||
+        data[i + 2] !== gray ||
+        data[i + 3] !== 255
+      ) {
+        differences++;
+      }
+    }
+  }
+  expect(differences).toBe(0);
+  if (window.devicePixelRatio !== 1) {
+    return;
+  }
 
   await expect
     .element(page.elementLocator(canvas))

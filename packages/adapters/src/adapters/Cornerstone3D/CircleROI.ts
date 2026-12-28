@@ -1,7 +1,7 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord, toNumericValue } from '../helpers';
+import { toScoord } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -19,18 +19,13 @@ class CircleROI extends BaseAdapter3D {
     sopInstanceUIDToImageIdMap,
     metadata
   ) {
-    const {
-      state,
-      NUMGroup,
-      worldCoords,
-      statsTargetId,
-      ReferencedFrameNumber,
-    } = MeasurementReport.getSetupMeasurementData(
-      MeasurementGroup,
-      sopInstanceUIDToImageIdMap,
-      metadata,
-      this.toolType
-    );
+    const { state, worldCoords, statsTargetId, ReferencedFrameNumber } =
+      MeasurementReport.getSetupMeasurementData(
+        MeasurementGroup,
+        sopInstanceUIDToImageIdMap,
+        metadata,
+        this.toolType
+      );
     const allNUMGroups = extractAllNUMGroups(MeasurementGroup, statsTargetId);
     const measurementNUMGroups = allNUMGroups[statsTargetId] || {};
     state.annotation.data = {
@@ -45,18 +40,22 @@ class CircleROI extends BaseAdapter3D {
       const metrics = restoreAdditionalMetrics(measurementNUMGroups);
       // The tool recomputes its stats only when the units are missing, so a
       // restored radius is shown as is. SRs written before the radius was
-      // stored carry only the perimeter, which gives it.
-      const radius = metrics.radius ?? (metrics.perimeter ?? 0) / (2 * Math.PI);
+      // stored carry only the perimeter, which gives it. Values the SR does
+      // not hold stay absent, so they are not written back as zeros.
+      const radius =
+        metrics.radius ??
+        (metrics.perimeter === undefined
+          ? undefined
+          : metrics.perimeter / (2 * Math.PI));
       state.annotation.data.cachedStats = {
-        [statsTargetId]: {
-          area: NUMGroup
-            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
-            : 0,
-          perimeter: 0,
-          ...metrics,
-          radius,
-          radiusUnit: metrics.radiusUnit ?? metrics.unit,
-        },
+        [statsTargetId]:
+          radius === undefined
+            ? metrics
+            : {
+                ...metrics,
+                radius,
+                radiusUnit: metrics.radiusUnit ?? metrics.unit,
+              },
       };
     }
 
@@ -94,7 +93,8 @@ class CircleROI extends BaseAdapter3D {
       radiusUnit,
       areaUnit,
     } = super.getCachedStats(cachedStats, metadata);
-    const perimeter = 2 * Math.PI * radius;
+    // A null radius would give a perimeter of 0, a value nobody measured
+    const perimeter = radius == null ? undefined : 2 * Math.PI * radius;
 
     return {
       area,

@@ -2,6 +2,7 @@ import { normalizers, utilities, derivations } from '@dcmjs-org/dcmjs';
 import { DicomMetaDictionary } from '@dcmjs-org/core';
 
 import { toArray, codeMeaningEquals } from '../helpers';
+import { getReferencedFrameNumber } from '../helpers/getReferencedFrameNumber';
 import { getWriterHeader } from '../../utilities/getWriterHeader';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -157,7 +158,9 @@ export default class MeasurementReport {
     // Loop through each image in the toolData
     Object.keys(toolState).forEach((imageId) => {
       const sopCommonModule = metadataProvider.get('sopCommonModule', imageId);
-      const frameNumber = metadataProvider.get('frameNumber', imageId);
+      const frameNumber =
+        metadataProvider.get('frameNumber', imageId) ??
+        getReferencedFrameNumber(metadataProvider, imageId);
       const toolData = toolState[imageId];
       const toolTypes = Object.keys(toolData);
 

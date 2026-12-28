@@ -33,29 +33,33 @@
  * Some codecs can decode to partial resolution.
  */
 
-import type { LegacyVolumeViewport3D, Types } from '@cornerstonejs/core';
+import type {
+  VolumeViewport3D,
+  PlanarViewport,
+  Types,
+} from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   cache,
   utilities,
   ProgressiveRetrieveImages,
   eventTarget,
   imageLoadPoolManager,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
   getLocalUrl,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 // This is for debugging purposes
 console.warn(
@@ -82,7 +86,7 @@ const { ViewportType, InterpolationType, Events, RequestType } = Enums;
 const volumeLoaderScheme = 'decimatedVolumeLoader'; // Loader id which defines which volume loader to use
 
 // Retrive configuration
-const config = {};
+const config: Types.IRetrieveConfiguration = {};
 
 // Function to generate a unique volume ID each time
 function generateVolumeId(): string {
@@ -95,9 +99,9 @@ function generateVolumeId(): string {
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const toolGroupIdVRT = 'MY_TOOLGROUP_VRT_ID';
 
-const viewportId1 = 'CT_VOLUME_AXIAL';
-const viewportId2 = 'CT_STACK_AXIAL';
-const viewportId3 = 'CT_VOLUME_SAGITTAL';
+const viewportId1 = 'CT_AXIAL';
+const viewportId2 = 'CT_ACQUISITION';
+const viewportId3 = 'CT_SAGITTAL';
 const viewportId4 = 'CT_3D_VOLUME'; // New 3D volume viewport
 const viewportIds = [viewportId1, viewportId2, viewportId3, viewportId4];
 
@@ -272,9 +276,11 @@ content.append(instructions);
 async function run() {
   // Force consistent GPU rendering across different hardware
   await initDemo({
-    rendering: {
-      preferSizeOverAccuracy: false, // Use full precision for consistency
-      strictZSpacingForVolumeViewport: true, // Strict Z spacing calculation
+    core: {
+      rendering: {
+        preferSizeOverAccuracy: false,
+        strictSliceSpacing: true,
+      },
     },
   });
 
@@ -311,10 +317,10 @@ async function run() {
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const orthographicViewports = [
+  const planarViewportInputs = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -323,7 +329,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -332,7 +338,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -341,7 +347,7 @@ async function run() {
     },
   ];
   const viewportInputArray = [
-    ...orthographicViewports,
+    ...planarViewportInputs,
     {
       viewportId: viewportId4,
       type: ViewportType.VOLUME_3D,
@@ -421,18 +427,17 @@ async function run() {
 
       // Reset camera for 3D viewport now that volume data is loaded
       try {
-        const vrtViewport = renderingEngine.getViewport(
-          viewportId4
-        ) as LegacyVolumeViewport3D;
+        const vrtViewport =
+          renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
         if (
           vrtViewport &&
           volume.voxelManager &&
-          volume.voxelManager.scalarData
+          volume.voxelManager.getScalarDataLength()
         ) {
           console.log(
             '🔄 Resetting 3D viewport camera after volume load completion'
           );
-          vrtViewport.resetCamera();
+          vrtViewport.resetViewState();
         }
       } catch (error) {
         console.warn('⚠️ Failed to reset 3D viewport camera:', error);
@@ -455,30 +460,44 @@ async function run() {
       imageIdsCount: volume?.imageIds?.length,
     });
 
-    // Set volumes for orthographic and 3D viewports (excluding stack viewport)
-    const volumeViewportIds = viewportIds.filter((id) => id !== viewportId2);
-    await setVolumesForViewports(
-      renderingEngine,
-      [
-        {
-          volumeId: currentVolumeId,
-          callback: setCtTransferFunctionForVolumeActor,
-        },
-      ],
-      volumeViewportIds
+    // Show the decimated volume in every viewport but the acquisition viewport
+    const decimatedViewportIds = viewportIds.filter((id) => id !== viewportId2);
+    displaySetRegistry.add(currentVolumeId, {
+      imageIds: volume.imageIds,
+      volumeId: currentVolumeId,
+    });
+    const planarViewports = decimatedViewportIds
+      .filter((id) => id !== viewportId4)
+      .map((id) => renderingEngine.getViewport<PlanarViewport>(id));
+    const vrtViewport =
+      renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
+    await Promise.all([
+      ...planarViewports.map((viewport) =>
+        viewport.setDisplaySets({
+          displaySetId: currentVolumeId,
+        })
+      ),
+      vrtViewport.setDisplaySets({ displaySetId: currentVolumeId }),
+    ]);
+    planarViewports.forEach((viewport) =>
+      viewport.setDisplaySetAppearance(currentVolumeId, ctPresentation())
     );
+    vrtViewport.setDisplaySetAppearance(currentVolumeId, ctPresentation());
 
-    // Set up the stack viewport separately with axial images
-    const stackViewport = renderingEngine.getViewport(
-      viewportId2
-    ) as Types.IStackViewport;
+    // Show the original axial images in the acquisition viewport
+    const acquisitionViewport =
+      renderingEngine.getViewport<PlanarViewport>(viewportId2);
     const centerSliceIndex = Math.floor(imageIds.length / 2);
-    await stackViewport.setStack(imageIds, centerSliceIndex); // Start at center slice
+    const stackDisplaySetId = `${currentVolumeId}:stack`;
+    displaySetRegistry.add(stackDisplaySetId, {
+      imageIds,
+    });
+    await acquisitionViewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: centerSliceIndex },
+    }); // Start at center slice
 
-    const vrtViewport = renderingEngine.getViewport(
-      viewportId4
-    ) as LegacyVolumeViewport3D;
-    vrtViewport.setProperties({
+    vrtViewport.setDisplaySetAppearance(currentVolumeId, {
       preset: 'CT-Bone',
       interpolationType: Enums.InterpolationType.NEAREST,
       // Not seeing a difference between LINEAR and NEAREST.
@@ -541,11 +560,11 @@ async function run() {
     Events.IMAGE_CACHE_IMAGE_ADDED,
     volumeCacheImageAdded
   );
-  eventTarget.addEventListener(Events.STACK_NEW_IMAGE, stackNewImage);
+  eventTarget.addEventListener(Events.NEW_IMAGE, stackNewImage);
 
   // Tool group for orthographic viewports
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-  orthographicViewports.forEach((vp) => {
+  planarViewportInputs.forEach((vp) => {
     toolGroup.addViewport(vp.viewportId, renderingEngineId);
   });
   toolGroup.addTool(StackScrollTool.toolName, {

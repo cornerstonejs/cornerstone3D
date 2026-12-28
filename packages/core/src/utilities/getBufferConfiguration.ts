@@ -18,6 +18,9 @@ function getConstructorFromType(
   switch (bufferType) {
     case 'Float32Array':
       return Float32Array;
+    case 'Float64Array':
+      // A texture holds 32 bit floats at most.
+      return isVolumeBuffer ? Float32Array : Float64Array;
     case 'Uint8Array':
       return Uint8Array;
     case 'Uint32Array':
@@ -35,7 +38,7 @@ function getConstructorFromType(
     default:
       if (bufferType) {
         throw new Error(
-          'TargetBuffer should be Float32Array, Uint8Array, Uint16Array, Int16Array, or Uint32Array'
+          'TargetBuffer should be Float32Array, Float64Array, Uint8Array, Uint16Array, Int16Array, or Uint32Array'
         );
       } else {
         return Float32Array;

@@ -26,10 +26,12 @@ export default function addToggleButtonToToolbar({
 
   setBackgroundColor();
 
-  button.id = id;
+  if (id) button.id = id;
+  button.setAttribute('aria-pressed', String(toggle));
   button.innerHTML = title;
   button.onclick = () => {
     toggle = !toggle;
+    button.setAttribute('aria-pressed', String(toggle));
     setBackgroundColor();
     onClick.call(button, toggle);
   };

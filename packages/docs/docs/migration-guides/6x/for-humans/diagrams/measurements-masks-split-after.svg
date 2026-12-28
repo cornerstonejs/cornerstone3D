@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="380" viewBox="0 0 680 380" role="img" aria-labelledby="mms-after-title mms-after-desc">
+  <title id="mms-after-title">6.0: one scope for measurements and masks</title>
+  <desc id="mms-after-desc">The same three viewports, CT, PET and CT + PET, share one frame of reference. In Cornerstone3D 6.0 a Length drawn on the CT follows its display set (displaySet: 'same'), so it shows on the CT and the CT + PET, and the PET stays clean. A mask added once shows on all three viewports. Four rule cards: the Length follows its display set; a segmentation appears in every viewport with the same frame of reference; a labelmap or contour needs no tool group and draws by scope, styled from display styles; one object API sets color, visibility and locking for annotations and segments alike.</desc>
+  <defs>
+    <radialGradient id="hot">
+      <stop offset="0" stop-color="#fff0c0"/>
+      <stop offset=".35" stop-color="#ffa050"/>
+      <stop offset=".7" stop-color="#e07830" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#e07830" stop-opacity="0"/>
+    </radialGradient>
+    <g id="ct">
+      <rect x=".5" y=".5" width="195" height="125" rx="8" fill="#05090f" stroke="#2b4566"/>
+      <path d="M34 121H162" stroke="#26313d" stroke-width="2"/>
+      <ellipse cx="98" cy="72" rx="76" ry="44" fill="#4f5a66" stroke="#a3aebb" stroke-width="2"/>
+      <ellipse cx="66" cy="68" rx="24" ry="30" fill="#0a0f15"/>
+      <ellipse cx="130" cy="68" rx="24" ry="30" fill="#0a0f15"/>
+      <path d="M58 60l-9 14M74 62l7 16M122 76l-8 10M138 76l9 9" stroke="#26313d" stroke-width="1.2" fill="none"/>
+      <ellipse cx="98" cy="76" rx="13" ry="20" fill="#87929e"/>
+      <circle cx="105" cy="51" r="5" fill="#a6b0bb"/>
+      <circle cx="98" cy="106" r="7" fill="#e8edf2"/>
+      <circle cx="136" cy="58" r="4.5" fill="#a6b0bb"/>
+    </g>
+    <g id="pet">
+      <rect x=".5" y=".5" width="195" height="125" rx="8" fill="#05090f" stroke="#2b4566"/>
+      <ellipse cx="98" cy="72" rx="76" ry="44" fill="#1b110b" stroke="#5a3418" stroke-width="1.5"/>
+      <ellipse cx="98" cy="76" rx="13" ry="18" fill="#8a4016" opacity=".6"/>
+      <circle cx="136" cy="58" r="18" fill="url(#hot)"/>
+    </g>
+    <g id="fu">
+      <use href="#ct"/>
+      <ellipse cx="98" cy="72" rx="76" ry="44" fill="#e07830" opacity=".14"/>
+      <ellipse cx="98" cy="76" rx="13" ry="18" fill="#e07830" opacity=".3"/>
+      <circle cx="136" cy="58" r="18" fill="url(#hot)" opacity=".85"/>
+    </g>
+    <g id="rl" fill="#ffe49a">
+      <path d="M122 48L150 68" stroke="#ffe49a" stroke-width="2.2"/>
+      <circle cx="122" cy="48" r="2.8"/>
+      <circle cx="150" cy="68" r="2.8"/>
+    </g>
+    <path id="mk" d="M58 44C70 40 84 46 86 62S82 94 68 94 46 84 46 70 50 47 58 44Z" fill="#26d08a" fill-opacity=".42" stroke="#7af2b3" stroke-width="1.6"/>
+    <path id="g1" d="M288 27L304 13" stroke="#ffe49a" stroke-width="2"/>
+    <path id="g2" d="M289 21c0-5 4-9 8-9s8 4 8 9-4 8-8 8-8-3-8-8z" fill="#26d08a" fill-opacity=".45" stroke="#7af2b3" stroke-width="1.5"/>
+  </defs>
+  <rect x="1" y="1" width="678" height="378" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+    <rect x="16" y="14" width="46" height="24" rx="12" fill="#0e3438" stroke="#3cc6a9"/>
+    <text x="39" y="31" font-size="14" font-weight="700" text-anchor="middle" fill="#4ee0bc">6.0</text>
+    <text x="74" y="32" font-size="17" font-weight="700">Unified scope<tspan font-size="14" font-weight="400" fill="#9cb4d2"> · CT, PET, and CT + PET share one frame of reference</tspan></text>
+
+    <use href="#ct" x="16" y="50"/>
+    <use href="#pet" x="242" y="50"/>
+    <use href="#fu" x="468" y="50"/>
+    <g font-size="13" font-weight="700">
+      <text x="26" y="69">CT</text>
+      <text x="252" y="69">PET</text>
+      <text x="478" y="69">CT + PET</text>
+    </g>
+
+    <use href="#rl" x="16" y="50"/>
+    <use href="#rl" x="468" y="50"/>
+    <use href="#mk" x="16" y="50"/>
+    <use href="#mk" x="242" y="50"/>
+    <use href="#mk" x="468" y="50"/>
+
+    <path d="M82 176V195H190M534 176V195H426M308 176V184" fill="none" stroke="#4ee0bc" stroke-width="1.5"/>
+    <g fill="#4ee0bc"><circle cx="82" cy="176" r="2.5"/><circle cx="308" cy="176" r="2.5"/><circle cx="534" cy="176" r="2.5"/></g>
+    <rect x="190" y="184" width="236" height="22" rx="11" fill="#0e3438" stroke="#3cc6a9"/>
+    <text x="308" y="199.5" font-size="13" font-weight="700" text-anchor="middle" fill="#aefce8">Added once, shown in all three</text>
+
+    <g fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5">
+      <rect x="16" y="216" width="318" height="70" rx="10"/>
+      <rect x="346" y="216" width="318" height="70" rx="10"/>
+      <rect x="16" y="294" width="318" height="70" rx="10"/>
+      <rect x="346" y="294" width="318" height="70" rx="10"/>
+    </g>
+    <use href="#g1" x="16" y="216"/>
+    <use href="#g2" x="346" y="216"/>
+    <circle cx="312" cy="314" r="8" fill="none" stroke="#7af2b3" stroke-width="1.8"/>
+    <path d="M628 314H652" stroke="#5acce6" stroke-width="1.6"/>
+    <g fill="#ffe49a"><circle cx="628" cy="314" r="3.5"/><circle cx="652" cy="314" r="3.5" fill="#26d08a"/></g>
+    <rect x="28" y="225" width="146" height="22" rx="7" fill="#0f1b2d" stroke="#3cc6a9"/>
+    <text x="101" y="240.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" text-anchor="middle" fill="#4ee0bc">displaySet: 'same'</text>
+    <g font-size="14" font-weight="700">
+      <text x="360" y="240">Same frame of reference</text>
+      <text x="30" y="318">Labelmap or Contour: no tool group</text>
+      <text x="360" y="318">One object API</text>
+    </g>
+    <g font-size="12.5" fill="#9cb4d2">
+      <text x="30" y="263">Length follows its display set:</text>
+      <text x="30" y="278">CT &amp; CT + PET, not PET</text>
+      <text x="360" y="261">Segmentation appears in all</text>
+      <text x="360" y="277">matching viewports</text>
+      <text x="30" y="339">Draws by scope, styled from display styles</text>
+      <text x="360" y="339">Same color, visibility, and locking for all</text>
+    </g>
+  </g>
+</svg>

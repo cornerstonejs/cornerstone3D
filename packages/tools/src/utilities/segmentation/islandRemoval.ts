@@ -58,7 +58,7 @@ export default class IslandRemoval {
   segmentSet: Types.RLEVoxelMap<SegmentationEnum>;
   segmentIndex: number;
   fillSegments: (index: number) => boolean;
-  previewVoxelManager: Types.VoxelManager<number>;
+  previewVoxelManager: Types.IVoxelManager<number>;
   previewSegmentIndex: number;
   /**
    * The selected points are the points that have been directly identified as
@@ -84,36 +84,22 @@ export default class IslandRemoval {
   }
 
   /**
-   * Initializes the island fill.  This is used by providing a viewport
-   * that is currently display the segment points of interest, plus a voxel manager
-   * that is either a segmentation voxel manager or a preview voxel manager, and
-   * a set of options for things like the segment indices to fill/apply to.
-   *
-   * The `floodFillSegmentIsland` is an additional initialization piece that
-   * internally records additional information on the flood fill.
-   *
-   * Returns undefined if the data is invalid for some reason.
-   *
-   * @param viewport - showing the current orientation view of an image with the
-   *        desired labelmap to have island removal applied.
-   * @param segmentationVoxels - the voxel manager for the segmentation labelmap.
-   *    * Can be a preview voxel manager or just a basic voxel manager on the segmentation, or
-   *      an RLE history voxel manager for using with undo/redo.
-   *    * May contain getPoints that is the set of starting points which mark
-   *          individual islands
-   * @param options - contains options on how to apply the island removal
-   *    * points - the selected points to start the island removal from
-   *    * segmentIndex - the segment index for the final color segmentation
-   *      * If there is no previewSegmentIndex, then the segment index will be
-   *        used for all operations, otherwise a preview will be updated, filling
-   *        it with the preview segment index.
-   *    * previewSegmentIndex - the preview segment index.
-   *      * Allows for showing a preview of the changes.
-   *      * Omit to perform non-preview displays of segmentation voxels.
-   *      * Should be 255 typically
-   *
+   * Process one label in the supplied voxel manager. For a binary prediction
+   * pass its own manager with label 1. Existing labels are never hole fill.
+   * Returns true when the mask and seeds can be processed.
    */
-  initialize(viewport, segmentationVoxels, options) {
+  initialize(
+    viewport: Types.IViewport,
+    segmentationVoxels: Types.IVoxelManager<number>,
+    options: {
+      segmentIndex?: number;
+      /** Optional seed voxels in IJK. Defaults to the manager's recorded points. */
+      points?: Types.Point3[];
+      /** @deprecated Only for a caller-supplied buffer with a second label.
+       * Tools keep previews separate and do not need a reserved value. */
+      previewSegmentIndex?: number;
+    } = {}
+  ) {
     const hasSource = !!segmentationVoxels.sourceVoxelManager;
     const segmentationVoxelManager = hasSource
       ? segmentationVoxels.sourceVoxelManager
@@ -122,7 +108,7 @@ export default class IslandRemoval {
       ? segmentationVoxels
       : VoxelManager.createRLEHistoryVoxelManager(segmentationVoxelManager);
 
-    const { segmentIndex = 1, previewSegmentIndex = 1 } = options;
+    const { segmentIndex = 1, previewSegmentIndex = segmentIndex } = options;
     const clickedPoints =
       options.points || segmentationVoxelManager.getPoints();
     if (!clickedPoints?.length) {
@@ -133,10 +119,14 @@ export default class IslandRemoval {
     // fails.
     const boundsIJK = segmentationVoxelManager
       .getBoundsIJK()
-      .map((bound, i) => [
-        Math.min(bound[0], ...clickedPoints.map((point) => point[i])),
-        Math.max(bound[1], ...clickedPoints.map((point) => point[i])),
-      ]) as Types.BoundsIJK;
+      .map((b) => [...b]) as Types.BoundsIJK;
+    // Whole-body segmentation can have more seeds than a JS call can take.
+    for (const point of clickedPoints) {
+      for (let i = 0; i < 3; i++) {
+        boundsIJK[i][0] = Math.min(boundsIJK[i][0], point[i]);
+        boundsIJK[i][1] = Math.max(boundsIJK[i][1], point[i]);
+      }
+    }
 
     if (boundsIJK.find((it) => it[0] < 0 || it[1] > MAX_IMAGE_SIZE)) {
       // Nothing done, so just skip this
@@ -358,6 +348,9 @@ export default class IslandRemoval {
       }
       for (let iPrime = rle.start; iPrime < rle.end; iPrime++) {
         const clearPoint = toIJK(segmentSet.toIJK(baseIndex + iPrime));
+        if (previewVoxelManager.sourceVoxelManager.getAtIJKPoint(clearPoint)) {
+          continue;
+        }
         previewVoxelManager.setAtIJKPoint(clearPoint, previewSegmentIndex);
         this.onInternalPointFilled(clearPoint);
       }

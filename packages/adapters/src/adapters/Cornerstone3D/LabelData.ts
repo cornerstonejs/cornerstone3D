@@ -20,11 +20,21 @@ export default class LabelData {
   protected tid300Item;
   protected annotation: Types.Annotation;
   public ReferencedSOPSequence;
+  /**
+   * True when the shape is a SCOORD3D, so the text position is one too.
+   * An annotation with no referencedImageId gets a SCOORD3D position anyway.
+   */
+  protected is3DMeasurement: boolean;
 
-  constructor(tid300Item, annotation: Types.Annotation) {
+  constructor(
+    tid300Item,
+    annotation: Types.Annotation,
+    is3DMeasurement: boolean = false
+  ) {
     this.tid300Item = tid300Item;
     this.annotation = annotation;
     this.ReferencedSOPSequence = tid300Item.ReferencedSOPSequence;
+    this.is3DMeasurement = is3DMeasurement;
   }
 
   /**
@@ -137,7 +147,10 @@ export default class LabelData {
     const { textBox } = annotation.data.handles;
     const { referencedImageId, FrameOfReferenceUID: frameOfReferenceUID } =
       annotation.metadata;
-    const is3DMeasurement = !referencedImageId;
+    // A SCOORD3D needs a frame of reference, so without one an annotation
+    // that has an image keeps the SCOORD position it had before.
+    const is3DMeasurement =
+      (this.is3DMeasurement && !!frameOfReferenceUID) || !referencedImageId;
     const { x, y, z } = toScoord(
       { is3DMeasurement, referencedImageId },
       textBox.worldPosition
@@ -161,6 +174,11 @@ export default class LabelData {
           graphicType,
           graphicData: [x, y],
         });
+
+    // A SCOORD3D takes no SELECTED FROM child (PS3.3 Table A.35.13-2)
+    if (is3DMeasurement) {
+      return scoord;
+    }
 
     // Required by TID 1501
     scoord.ContentSequence = [

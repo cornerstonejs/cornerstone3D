@@ -20,6 +20,11 @@ export function areViewReferencesEqual(
     return false;
   }
 
+  if (
+    a.displaySetId !== b.displaySetId ||
+    a.dimensionGroupNumber !== b.dimensionGroupNumber
+  )
+    return false;
   if (a.referencedImageId !== b.referencedImageId) {
     return false;
   }
@@ -38,5 +43,14 @@ export function areViewReferencesEqual(
     }
   }
 
+  // An image ID alone cannot identify an oblique or image-less slice.
+  if (a.cameraFocalPoint && b.cameraFocalPoint) {
+    const distance = a.viewPlaneNormal.reduce(
+      (sum, n, i) => sum + n * (a.cameraFocalPoint[i] - b.cameraFocalPoint[i]),
+      0
+    );
+    if (Math.abs(distance) > 1e-3) return false;
+  } else if (!a.referencedImageId && a.sliceIndex !== b.sliceIndex)
+    return false;
   return true;
 }

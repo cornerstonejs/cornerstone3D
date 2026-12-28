@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "@cornerstonejs/tools/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DNextLabelmap: the module is deleted, a 3D viewport shows segmentations only as surfaces: choose 'Surface' there with mask.display.forViewport(viewport).setRepresentation('Surface')"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "@cornerstonejs/tools/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap: the module is deleted, a 3D viewport shows segmentations only as surfaces: choose 'Surface' there with mask.display.forViewport(viewport).setRepresentation('Surface')"
+      },
+      "count": 1
+    }
+  ]
+}

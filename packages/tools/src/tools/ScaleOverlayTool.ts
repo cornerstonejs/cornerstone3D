@@ -1,5 +1,7 @@
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
 import getViewportICamera from '../utilities/getViewportICamera';
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
 import { vec3 } from 'gl-matrix';
 import {
   getEnabledElementByIds,
@@ -7,11 +9,8 @@ import {
   utilities as csUtils,
 } from '@cornerstonejs/core';
 import type { ScaleOverlayAnnotation } from '../types/ToolSpecificAnnotationTypes';
-import type { Types } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../stateManagement/annotation/annotationState';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
+import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import {
   drawLine as drawLineSvg,
   drawTextBox as drawTextBoxSvg,
@@ -19,8 +18,6 @@ import {
 import type { PublicToolProps, ToolProps, SVGDrawingHelper } from '../types';
 import type { StyleSpecifier } from '../types/AnnotationStyle';
 import { getToolGroup } from '../store/ToolGroupManager';
-
-const viewportsWithAnnotations = [];
 
 /**
  * @public
@@ -31,7 +28,8 @@ const viewportsWithAnnotations = [];
  * @extends Tools.Base.BaseTool
  */
 class ScaleOverlayTool extends AnnotationDisplayTool {
-  static toolName;
+  static annotationKind = 'toolState' as const;
+  static toolName: string;
 
   _throttledCalculateCachedStats: Function;
   editData: {
@@ -55,95 +53,35 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
   }
 
   _init = (): void => {
-    const renderingEngines = getRenderingEngines();
-    const renderingEngine = renderingEngines[0];
+    const [renderingEngine] = getRenderingEngines();
+    const panes = (getToolGroup(this.toolGroupId)?.viewportsInfo ?? [])
+      .map((info) =>
+        getEnabledElementByIds(info.viewportId, info.renderingEngineId)
+      )
+      .filter(Boolean);
 
-    if (!renderingEngine) {
+    if (!renderingEngine || !panes.length) {
       return;
     }
 
-    // get viewports with tool enabled
-    const viewportIds = getToolGroup(this.toolGroupId).viewportsInfo;
-
-    if (!viewportIds) {
-      return;
-    }
-
-    // get enabled elements
-    const enabledElements = viewportIds.map((e) =>
-      getEnabledElementByIds(e.viewportId, e.renderingEngineId)
-    );
-
-    let { viewport } = enabledElements[0];
-    const { FrameOfReferenceUID } = enabledElements[0];
-
-    // onCameraModified, configuration.viewportId is set to the active
-    // viewport Id, here we are setting the viewport variable to the
-    // viewport with the matching Id
-    if (this.configuration.viewportId) {
-      enabledElements.forEach((element) => {
-        if (element.viewport.id == this.configuration.viewportId) {
-          viewport = element.viewport;
-        }
-      });
-    }
-
-    if (!viewport) {
-      return;
-    }
-
-    const { viewUp, viewPlaneNormal } = getViewportICamera(viewport);
-
-    const viewportCanvasCornersInWorld =
-      csUtils.getViewportImageCornersInWorld(viewport);
-
-    let annotation = this.editData?.annotation;
-
-    const annotations = getAnnotations(this.getToolName(), viewport.element);
-
-    // if annotations have been created, get the annotation for the
-    // current viewport Id
-    if (annotations.length) {
-      annotation = annotations.filter(
-        (thisAnnotation) => thisAnnotation.data?.viewportId == viewport.id
-      )[0] as ScaleOverlayAnnotation;
-    }
-
-    // viewportsWithAnnotations stores which viewports have an annotation,
-    // if the viewport does not have an annotation, create a new one
-    enabledElements.forEach((element) => {
-      const { viewport } = element;
-      if (!viewportsWithAnnotations.includes(viewport.id)) {
-        const newAnnotation: ScaleOverlayAnnotation = {
-          metadata: {
-            toolName: this.getToolName(),
-            viewPlaneNormal: <Types.Point3>[...viewPlaneNormal],
-            viewUp: <Types.Point3>[...viewUp],
-            FrameOfReferenceUID,
-            referencedImageId: null,
-          },
-          data: {
-            handles: {
-              points: csUtils.getViewportImageCornersInWorld(viewport),
-            },
-            viewportId: viewport.id,
-          },
-        };
-
-        viewportsWithAnnotations.push(viewport.id);
-
-        addAnnotation(newAnnotation, viewport.element);
-        annotation = newAnnotation;
+    panes.forEach((pane) => {
+      if (!this.getScale(pane.viewport as PlanarViewport)) {
+        this.addScale(pane);
       }
     });
 
-    if (
-      this.editData?.annotation &&
-      this.editData.annotation.data.viewportId == viewport.id
-    ) {
-      this.editData.annotation.data.handles.points =
-        viewportCanvasCornersInWorld;
-      this.editData.annotation.data.viewportId = viewport.id;
+    // onCameraModified sets configuration.viewportId to the viewport that
+    // changed
+    const viewport = (
+      panes.find(
+        (pane) => pane.viewport.id === this.configuration.viewportId
+      ) ?? panes[0]
+    ).viewport as PlanarViewport;
+    const annotation = this.getScale(viewport);
+
+    if (annotation) {
+      annotation.data.handles.points =
+        csUtils.getViewportImageCornersInWorld(viewport);
     }
 
     this.editData = {
@@ -152,6 +90,88 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
       annotation,
     };
   };
+
+  /**
+   * The scale of a viewport. It lives as long as the frame of reference that it
+   * was made for, so a viewport that shows another series, or that is opened
+   * again under the id of an earlier one, gets a new one. A hidden scale counts,
+   * so that it is not made again.
+   */
+  private getScale(
+    viewport: PlanarViewport
+  ): ScaleOverlayAnnotation | undefined {
+    return getToolCandidates(this.getToolName(), viewport.element).find(
+      ({ data }) => data?.viewportId === viewport.id
+    ) as ScaleOverlayAnnotation | undefined;
+  }
+
+  private addScale({
+    viewport,
+    FrameOfReferenceUID,
+  }: Types.IEnabledElement): void {
+    const pane = viewport as PlanarViewport;
+    const points = csUtils.getViewportImageCornersInWorld(pane);
+
+    // Nothing to measure before the first image
+    if (!points.length) {
+      return;
+    }
+
+    const { viewUp, viewPlaneNormal } = getViewportICamera(pane);
+
+    addAnnotation(
+      {
+        metadata: {
+          toolName: this.getToolName(),
+          viewPlaneNormal: <Types.Point3>[...viewPlaneNormal],
+          viewUp: <Types.Point3>[...viewUp],
+          FrameOfReferenceUID,
+          referencedImageId: null,
+        },
+        data: {
+          handles: { points },
+          viewportId: pane.id,
+        },
+      } as ScaleOverlayAnnotation,
+      pane.element
+    );
+  }
+
+  /**
+   * How many millimetres one unit of the world is along the line between two
+   * points, or undefined when the image has no pixel spacing: a unit of the
+   * world is then one pixel. The world has the spacing of the file, and a
+   * calibration by the user counts on top. It can have another spacing for the
+   * rows than for the columns, so the direction of the line matters.
+   */
+  private getMillimetresPerUnit(
+    viewport: PlanarViewport,
+    [start, end]: [Types.Point3, Types.Point3]
+  ): number | undefined {
+    const image = viewport.getImageData() as Types.CPUIImageData;
+
+    if (!image) {
+      return 1;
+    }
+
+    const { hasPixelSpacing, calibration, spacing, imageData } = image;
+
+    if (hasPixelSpacing === false) {
+      return;
+    }
+
+    const scale = calibration?.scale || 1;
+    const millimetres = ScaleOverlayTool.calculateLengthInIndex(
+      {
+        scale: scale / (calibration?.columnPixelSpacing || spacing[0]),
+        scaleY: scale / (calibration?.rowPixelSpacing || spacing[1]),
+        scaleZ: scale / spacing[2],
+      },
+      [imageData.worldToIndex(start), imageData.worldToIndex(end)]
+    );
+
+    return millimetres / vec3.distance(start, end);
+  }
 
   onSetToolEnabled = (): void => {
     this._init();
@@ -162,6 +182,14 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     // that the camera was modified on
     this.configuration.viewportId = evt.detail.viewportId;
     this._init();
+  };
+
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    // The next image of a stack can have another size in millimetres
+    if (showsOtherStackImage(evt.detail)) {
+      this.configuration.viewportId = evt.detail.viewportId;
+      this._init();
+    }
   };
 
   /**
@@ -177,28 +205,31 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper
   ) {
-    if (!this.editData || !this.editData.viewport) {
-      return;
-    }
-
     const location = this.configuration.scaleLocation;
     const { viewport } = enabledElement;
 
-    const annotations = getAnnotations(this.getToolName(), viewport.element);
-    const annotation = annotations.filter(
-      (thisAnnotation) => thisAnnotation.data?.viewportId == viewport.id
-    )[0];
-    const canvas = enabledElement.viewport.canvas;
+    // A viewport can join the tool group, or get its image, after the tool was
+    // enabled
+    if (!this.getScale(viewport as PlanarViewport)) {
+      this.addScale(enabledElement);
+    }
+
+    const annotation = this.getScale(viewport as PlanarViewport);
+    const canvas = (enabledElement.viewport as PlanarViewport).canvas;
 
     const renderStatus = false;
 
-    if (!viewport || !annotation) {
+    if (
+      !annotation?.data.handles.points.length ||
+      annotation.isVisible === false
+    ) {
       return renderStatus;
     }
 
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -232,17 +263,29 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
       location
     );
 
+    const isHorizontal = location === 'top' || location === 'bottom';
+    const millimetresPerUnit = this.getMillimetresPerUnit(
+      viewport as PlanarViewport,
+      [topLeft, isHorizontal ? topRight : bottomLeft]
+    );
+    const lengthPerUnit = millimetresPerUnit ?? 1;
+
     // Computes which scale size to use, ex: 100mm, 50mm
     const scaleSize = this.computeScaleSize(
-      worldWidthViewport,
-      worldHeightViewport,
+      worldWidthViewport * lengthPerUnit,
+      worldHeightViewport * lengthPerUnit,
       location
     );
+
+    // The view is too small, or too large, for every size
+    if (!scaleSize) {
+      return renderStatus;
+    }
 
     // Applies the scale with the predetermined size to the image in
     // world coordinates, then converts them to canvas coordinates
     const canvasCoordinates = this.computeWorldScaleCoordinates(
-      scaleSize,
+      scaleSize / lengthPerUnit,
       location,
       pointSet1
     ).map((world) => viewport.worldToCanvas(world));
@@ -333,7 +376,10 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
       scaleCanvasCoordinates[0][0] + locationTextOffest[location][0],
       scaleCanvasCoordinates[0][1] + locationTextOffest[location][1],
     ];
-    const textBoxLines = this._getTextLines(scaleSize);
+    const textBoxLines = this._getTextLines(
+      scaleSize,
+      millimetresPerUnit === undefined
+    );
 
     const { tickIds, tickUIDs, tickCoordinates } = this.computeInnerScaleTicks(
       scaleSize,
@@ -381,10 +427,13 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     return renderStatus;
   }
 
-  _getTextLines(scaleSize: number): string[] | undefined {
+  _getTextLines(scaleSize: number, isInPixels = false): string[] | undefined {
     let scaleSizeDisplayValue;
     let scaleSizeUnits;
-    if (scaleSize >= 50) {
+    if (isInPixels) {
+      scaleSizeDisplayValue = scaleSize;
+      scaleSizeUnits = ' px';
+    } else if (scaleSize >= 50) {
       scaleSizeDisplayValue = scaleSize / 10; //convert to cm
       scaleSizeUnits = ' cm';
     } else {

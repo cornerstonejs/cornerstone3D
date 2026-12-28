@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="350" viewBox="0 0 680 350" role="img" aria-labelledby="dg4d-before-title dg4d-before-desc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+<title id="dg4d-before-title">5.x: the dimension group of a 4D series belongs to the shared volume, so stepping Viewport B moves Viewport A too</title>
+<desc id="dg4d-before-desc">Two volume viewports show one 4D series of chest CT. In 5.x only volume viewports handle 4D series, and the dimension group belongs to the shared volume. Stepping Viewport B to group 20 forces Viewport A to group 20 too, so both show the same smaller cavity and the two phases cannot be compared side by side. Each dimension group change re-uploads the whole 3D texture of the 64 × 64 × 60 volume to the GPU: 60 slices, 240 KiB, so 5 changes upload 300 planes.</desc>
+<defs>
+<g id="dg4d-before-ct">
+<rect width="284" height="128" rx="8" fill="#060b13"/>
+<ellipse cx="142" cy="66" rx="114" ry="53" fill="#4b5668" stroke="#6e7b8f" stroke-width="2"/>
+<ellipse cx="142" cy="20" rx="7" ry="4" fill="#c8d0dc"/>
+<ellipse cx="86" cy="62" rx="37" ry="38" fill="#0c131e"/>
+<ellipse cx="200" cy="64" rx="34" ry="36" fill="#0c131e"/>
+<circle cx="148" cy="60" r="27" fill="#8b97aa"/>
+<circle cx="142" cy="106" r="9" fill="#e3e9f1"/>
+<circle cx="160" cy="98" r="5" fill="#6e7b8f"/>
+</g>
+</defs>
+<rect x="1" y="1" width="678" height="348" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+
+<rect x="20" y="14" width="52" height="26" rx="13" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+<text x="46" y="32.5" text-anchor="middle" font-size="15" font-weight="700" fill="#f08060">5.x</text>
+<text x="86" y="33" font-size="18" font-weight="700">Shared volume · stepping Viewport B <tspan fill="#f08060">moves Viewport A too</tspan></text>
+
+<text x="22" y="73" font-size="14.5" font-weight="700">Viewport A</text>
+<rect x="156" y="54" width="148" height="26" rx="13" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+<text x="230" y="72" text-anchor="middle" font-size="14" font-weight="700" fill="#f08060">Forced: Group 20</text>
+<text x="378" y="73" font-size="14.5" font-weight="700">Viewport B</text>
+<rect x="564" y="54" width="96" height="26" rx="13" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+<text x="612" y="72" text-anchor="middle" font-size="14" font-weight="700" fill="#f08060">Group 20</text>
+
+<use href="#dg4d-before-ct" x="20" y="86"/>
+<circle cx="168" cy="146" r="7" fill="#f3f7fc"/>
+<rect x="20" y="86" width="284" height="128" rx="8" fill="none" stroke="#f08060" stroke-width="2.5"/>
+<use href="#dg4d-before-ct" x="376" y="86"/>
+<circle cx="524" cy="146" r="7" fill="#f3f7fc"/>
+<rect x="376" y="86" width="284" height="128" rx="8" fill="none" stroke="#f08060" stroke-width="2.5"/>
+
+<g fill="none" stroke="#f08060" stroke-width="2.5" stroke-linecap="round">
+<path d="M306 140h14M360 140h14"/>
+<rect x="320" y="133" width="22" height="14" rx="7"/>
+<rect x="338" y="133" width="22" height="14" rx="7"/>
+</g>
+<text x="340" y="174" text-anchor="middle" font-size="13" font-weight="700" fill="#f08060">shared</text>
+<text x="340" y="190" text-anchor="middle" font-size="13" font-weight="700" fill="#f08060">volume</text>
+
+<path d="M28 223l8.5 15h-17z" fill="#f08060"/>
+<path d="M28 228v5" stroke="#2e1c22" stroke-width="1.8"/>
+<circle cx="28" cy="235.4" r="1" fill="#2e1c22"/>
+<text x="44" y="237" font-size="14.5"><tspan font-weight="700" fill="#f08060">Cannot compare phases</tspan><tspan fill="#9cb4d2"> · volume viewports only</tspan></text>
+
+<rect x="14" y="252" width="652" height="90" rx="10" fill="#16263d" stroke="#2b4566" stroke-width="1.5"/>
+<text x="30" y="273" font-size="14"><tspan font-weight="700">GPU upload per dimension group change</tspan><tspan fill="#9cb4d2"> (64 × 64 × 60 volume)</tspan></text>
+<g stroke="#c95d44" stroke-linejoin="round">
+<path d="M52 292l10-8v28l-10 8z" fill="#43262a"/>
+<path d="M28 292l10-8h24l-10 8z" fill="#7b4237"/>
+<path d="M28 292h24v28h-24z" fill="#5a3130"/>
+<path d="M28 297.6h24M28 303.2h24M28 308.8h24M28 314.4h24M52 297.6l10-8M52 303.2l10-8M52 308.8l10-8M52 314.4l10-8" fill="none" stroke-opacity=".6"/>
+<path d="M28 292l10-8h24v28l-10 8h-24zM52 292l10-8M52 292v28" fill="none" stroke="#f08060" stroke-width="1.4"/>
+</g>
+<rect x="76" y="284" width="420" height="20" rx="5" fill="#f08060"/>
+<text x="508" y="299.5" font-size="15" font-weight="700" fill="#f08060">60 slices · 240 KiB</text>
+<text x="76" y="329" font-size="13.5"><tspan fill="#9cb4d2">whole 3D texture per change · </tspan><tspan font-weight="700" fill="#f5a48c">5 changes upload 300 planes</tspan></text>
+</svg>

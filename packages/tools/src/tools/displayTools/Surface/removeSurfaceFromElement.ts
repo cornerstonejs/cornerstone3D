@@ -1,5 +1,13 @@
 import { getEnabledElement } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import {
+  removeSurfaceDisplaySets,
+  showsSurfacesAsDisplaySets,
+} from './surfaceDisplaySet';
+import {
+  removeSurfaceSliceProps,
+  showsSurfacesAsSliceProps,
+} from './surfaceSliceProps';
+import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 
 /**
  * Remove the surface representation from the viewport's HTML Element.
@@ -18,19 +26,18 @@ function removeSurfaceFromElement(
 
   const { viewport } = enabledElement;
 
-  const actorEntries = (viewport as Types.IVolumeViewport).getActors();
+  if (showsSurfacesAsDisplaySets(viewport)) {
+    removeSurfaceDisplaySets(viewport, segmentationId);
 
-  const filteredSurfaceActors = actorEntries.filter(
-    (actor) =>
-      (actor as Types.ActorEntry).representationUID &&
-      typeof (actor as Types.ActorEntry).representationUID === 'string' &&
-      ((actor as Types.ActorEntry).representationUID as string).startsWith(
-        segmentationId
-      )
-  );
+    return;
+  }
 
-  // remove actors whose id has the same prefix as the segmentationId
-  viewport.removeActors(filteredSurfaceActors.map((actor) => actor.uid));
+  if (showsSurfacesAsSliceProps(viewport)) {
+    removeSurfaceSliceProps(
+      viewport,
+      getSurfaceRepresentationUID(segmentationId, '')
+    );
+  }
 }
 
 export default removeSurfaceFromElement;

@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "annotation.visibility.setAnnotationVisibility: after import use annotation.get(uid)?.display.setVisible(visible). Before import pass { visible } in the annotation options. Choose shared or per-viewport visibility explicitly"
+      },
+      "count": 1
+    }
+  ]
+}

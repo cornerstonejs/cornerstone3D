@@ -1,15 +1,16 @@
-import type { Types } from '@cornerstonejs/core';
+import { addSlabControls } from './slab';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { Types as csToolsTypes } from '@cornerstonejs/tools';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  setVolumesForViewports,
   volumeLoader,
   ProgressiveRetrieveImages,
   utilities,
   getConfiguration,
   setConfiguration,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -20,16 +21,11 @@ import {
   addSliderToToolbar,
   addToggleButtonToToolbar,
   createObliqueAngleController,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import type { ObliqueAngleController } from '../../../../utils/demo/helpers/camera/createObliqueAngleController';
 import { getStringUrlParam } from '../../../../utils/demo/helpers/exampleParameters';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
 
 const {
   ToolGroupManager,
@@ -65,36 +61,21 @@ const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
+const displaySetId = 'labelmapSegmentationTools:ct';
 const renderingEngineId = 'myRenderingEngine';
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
 const viewportId3 = 'CT_CORONAL';
 const viewportIds = [viewportId1, viewportId2, viewportId3];
-// const volumeId = encodeVolumeIdInfo({
-//   loader: 'fakeVolumeLoader',
-//   name: 'volumeURI',
-//   rows: 100,
-//   columns: 100,
-//   slices: 10,
-//   xSpacing: 1,
-//   ySpacing: 1,
-//   zSpacing: 1,
-// });
-
-// ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic manual labelmap Segmentation tools',
-  'Here we demonstrate manual segmentation tools. The crosshairs rotate the ' +
-    'planes, and the "Axial Oblique Angle" slider tilts the axial plane by an ' +
-    'exact angle. Use the crosshairs or the slider to make a plane oblique, ' +
-    'then paint on that plane to test the shape of the brush on a rotated image.'
+  'Advanced labelmap editing',
+  'Rotate a plane with the crosshairs or tilt it by an exact angle. Paint a stroke, then vary the axial slab from 0 to 4 to 20 mm and back. The readout shows how the image and mask are drawn. The mask, other planes and undo history stay in place.'
 );
 
 const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 viewportGrid.style.flexWrap = 'wrap';
@@ -176,7 +157,10 @@ const optionsValues = [
 
 // ============================= //
 addDropdownToToolbar({
-  options: { values: optionsValues, defaultValue: BrushTool.toolName },
+  options: {
+    values: optionsValues,
+    defaultValue: brushInstanceNames.CircularBrush,
+  },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
     const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
@@ -188,17 +172,9 @@ addDropdownToToolbar({
       toolGroup.setToolDisabled(toolName);
     }
 
-    if (brushValues.includes(name)) {
-      toolGroup.setToolActive(name, {
-        bindings: [{ mouseButton: MouseBindings.Primary }],
-      });
-    } else {
-      const toolName = name;
-
-      toolGroup.setToolActive(toolName, {
-        bindings: [{ mouseButton: MouseBindings.Primary }],
-      });
-    }
+    toolGroup.setToolActive(name, {
+      bindings: [{ mouseButton: MouseBindings.Primary }],
+    });
   },
 });
 
@@ -359,13 +335,14 @@ addToggleButtonToToolbar({
   },
 });
 
-// EXPERIMENTAL, and for https://github.com/cornerstonejs/cornerstone3D/issues/2912.
-// The slice step decides how far the viewport moves between two slices. The
-// default 'l2' measure is smaller than the width of one voxel on an oblique
-// plane, so two adjacent slices show some of the same voxels, and one brush
-// stroke appears on the next slice and on the previous slice. The 'l1' measure
-// is the width of one voxel along the normal, so each slice shows a new set of
-// voxels. The two measures are equal at an angle of 0 degrees.
+// For https://github.com/cornerstonejs/cornerstone3D/issues/2912. The slice
+// step decides how far the viewport moves between two slices. The default 'l1'
+// measure is the width of one voxel along the normal, so each slice of an
+// oblique plane shows a new set of voxels, and one brush stroke shows on one
+// slice only. The 'l2' measure is smaller than the width of one voxel on an
+// oblique plane, so two adjacent slices show some of the same voxels, and one
+// brush stroke appears on the next slice and on the previous slice. The two
+// measures are equal at an angle of 0 degrees.
 //
 // Paint a stroke, then step one slice, to compare the two measures. Toggle this
 // button before you paint, because the button changes the step and not the
@@ -373,7 +350,7 @@ addToggleButtonToToolbar({
 addToggleButtonToToolbar({
   id: 'sliceStepMeasure',
   title: 'Slice step: voxel width (L1)',
-  defaultToggle: false,
+  defaultToggle: true,
   onClick: (toggle) => {
     const configuration = getConfiguration();
 
@@ -392,8 +369,8 @@ addToggleButtonToToolbar({
     // measure takes effect at once and the current position is kept.
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    renderingEngine?.getViewports().forEach((viewport) => {
-      (viewport as Types.IVolumeViewport).scroll?.(0);
+    viewportIds.forEach((viewportId) => {
+      renderingEngine?.getViewport<PlanarViewport>(viewportId)?.scroll(0);
     });
   },
 });
@@ -436,15 +413,11 @@ addButtonToToolbar({
     }
 
     viewportIds.forEach((viewportId) => {
-      const viewport = renderingEngine.getViewport(
-        viewportId
-      ) as Types.IVolumeViewport;
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      viewport.resetCamera({
+      viewport.resetViewState({
         resetPan: true,
         resetZoom: true,
-        resetToCenter: true,
-        resetRotation: true,
       });
     });
 
@@ -460,7 +433,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -485,6 +458,15 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo({
     tools: {
+      // These are the built-in defaults. An app can omit them or set them once at startup.
+      // Cornerstone also checks the frame of reference automatically.
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
       segmentation: {
         overwriteMode:
           overwriteMode === 'all' ||
@@ -513,7 +495,6 @@ async function run() {
   cornerstoneTools.addTool(BrushTool);
   cornerstoneTools.addTool(CrosshairsTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -651,7 +632,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -660,7 +641,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -669,7 +650,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -688,35 +669,41 @@ async function run() {
   // volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    [viewportId1, viewportId2, viewportId3]
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+    })
   );
 
   // The crosshairs tool needs the viewports of the tool group and a camera for
-  // each viewport, so this call must come after setVolumesForViewports.
+  // each viewport, so this call must come after the viewports show the volume.
   setCrosshairsEnabled(true);
 
   // Capture the camera of the axial viewport. The "Axial Oblique Angle" slider
   // rotates this camera, and the "Reset Cameras" button restores it.
   axialOblique = createObliqueAngleController(
-    renderingEngine.getViewport(viewportId1) as Types.IVolumeViewport
+    renderingEngine.getViewport<PlanarViewport>(viewportId1)
   );
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
+  addSlabControls(
+    renderingEngine.getViewport<PlanarViewport>(viewportId1),
+    displaySetId,
+    segmentationId
+  );
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  addButtonToToolbar({ title: 'Undo', onClick: () => history.undo() });
+  addButtonToToolbar({ title: 'Redo', onClick: () => history.redo() });
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
-
-  // Render the image
   renderingEngine.render();
 }
 

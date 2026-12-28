@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "18",
+        "rule": "segmentation.helpers.getLabelValueForSegment: it no longer throws when a mask has no free label. It gives the segment index then, which the mask images cannot store. Delete the layer that the application adds for that case: segmentation.addSegment and the edits add one. Then read labelmapId and labelValue from segmentBindings of the labelmap"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "segmentation.helpers.getLabelValueForSegment: it no longer throws when a mask has no free label. It gives the segment index then, which the mask images cannot store. Delete the layer that the application adds for that case: segmentation.addSegment and the edits add one. Then read labelmapId and labelValue from segmentBindings of the labelmap"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "segmentation.helpers.getLabelValueForSegment: it no longer throws when a mask has no free label. It gives the segment index then, which the mask images cannot store. Delete the layer that the application adds for that case: segmentation.addSegment and the edits add one. Then read labelmapId and labelValue from segmentBindings of the labelmap"
+      },
+      "count": 1
+    }
+  ]
+}

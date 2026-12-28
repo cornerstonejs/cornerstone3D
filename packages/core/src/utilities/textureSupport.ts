@@ -1,3 +1,22 @@
+export {
+  probeTextureFormats,
+  getFormatSupportFromProbes,
+  getSignedNorm16Value,
+  getReadbackScale,
+  getNearestTolerance,
+  getLinearTolerance,
+  buildProbeSamples,
+  decodeProbePixels,
+  evaluateProbeSamples,
+  TEXTURE_PROBE_MAX_SAMPLES,
+  LINEAR_WEIGHT_STEPS,
+} from './textureFormatProbe';
+export type {
+  TextureProbeReport,
+  TextureProbeResult,
+  ProbedTextureFormat,
+  TextureProbeSample,
+} from './textureFormatProbe';
 import { createScratchContext, loseContext } from './webglScratch';
 
 /**

@@ -1,18 +1,26 @@
-import type { LegacyVolumeViewport3D, Types } from '@cornerstonejs/core';
-import * as cornerstone from '@cornerstonejs/core';
+import type {
+  VolumeViewport3D,
+  PlanarViewport,
+  Types,
+} from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  volumeLoader,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
   getLocalUrl,
   addToggleButtonToToolbar,
   addSliderToToolbar,
 } from '../../../../utils/demo/helpers';
-import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 // This is for debugging purposes
 console.warn(
@@ -31,11 +39,8 @@ const {
   OrientationControllerTool,
   StackScrollTool,
   CrosshairsTool,
-  segmentation,
 } = cornerstoneTools;
 
-const { RenderingEngine, Enums, setVolumesForViewports, volumeLoader } =
-  cornerstone;
 const { MouseBindings, KeyboardBindings } = csToolsEnums;
 const { ViewportType } = Enums;
 
@@ -43,7 +48,7 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
-const segmentationId = 'CROP_SEGMENTATION_ID';
+const displaySetId = 'volumeCroppingTool:ct';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const toolGroupIdVRT = 'MY_TOOLGROUP_VRT_ID';
 
@@ -82,9 +87,9 @@ if (toolbar) {
   toolbar.appendChild(controlRow);
 }
 
-// Add dropdown to toolbar to select number of orthographic viewports (reloads page with URL param)
+// Add dropdown to toolbar to select number of planar viewports (reloads page with URL param)
 addDropdownToToolbar({
-  labelText: 'Number of Orthographic Viewports:',
+  labelText: 'Number of Planar Viewports:',
   options: {
     values: [1, 2, 3],
     defaultValue: getNumViewportsFromUrl(),
@@ -102,7 +107,7 @@ const renderingEngineId = 'myRenderingEngine';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Volume Cropping and Orientation Controller',
-  'Demonstrates the volume cropping and the orientation controller tools in a volume3d viewport along with the volume cropping control tool in 1 to 3 orthographic viewports.'
+  'Demonstrates the volume cropping and the orientation controller tools in a volume3d viewport along with the volume cropping control tool in 1 to 3 planar viewports.'
 );
 
 const size = '400px';
@@ -167,11 +172,10 @@ content.appendChild(viewportGrid);
 const instructions = document.createElement('p');
 instructions.innerText = `
   Basic controls:
-  - Click/Drag the spheres in 3D or reference lines in the orthographic viewports.
+  - Click/Drag the spheres in 3D or reference lines in the planar viewports.
   - Rotate, pan or zoom the 3D viewport using the mouse.
-  - Use the scroll wheel to scroll through the slices in the orthographic viewports.
+  - Use the scroll wheel to scroll through the slices in the planar viewports.
   - Toggle the clipping planes, handles, and rotate clipping planes on drag.
-  - With the clipping planes on, toggle the disjoint segmentation: the volume shows inside the crop box and the segmentation shows only outside it.
   - Click on the faces/edges/corners of the beveled cube orientation widget to change the orientation.
   URL params: numViewports=1|2|3
   `;
@@ -264,21 +268,6 @@ addToggleButtonToToolbar({
   },
 });
 
-addToggleButtonToToolbar({
-  title: 'Toggle Disjoint Segmentation',
-  defaultToggle: false,
-  container: planesRow,
-  onClick: () => {
-    const croppingTool =
-      cornerstoneTools.ToolGroupManager.getToolGroup(
-        toolGroupIdVRT
-      )?.getToolInstance('VolumeCropping');
-    croppingTool?.setDisjointSegmentation(
-      !croppingTool.getDisjointSegmentation()
-    );
-  },
-});
-
 const viewportColors = {
   [viewportId1]: 'rgb(200, 0, 0)',
   [viewportId2]: 'rgb(0, 200, 0)',
@@ -325,7 +314,7 @@ const orientationAppearancePresets: Record<
 };
 
 /**
- * Get the number of orthographic viewports from the URL (?numViewports=1|2|3)
+ * Get the number of planar viewports from the URL (?numViewports=1|2|3)
  */
 function getNumViewportsFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -338,7 +327,7 @@ function getNumViewportsFromUrl() {
 }
 
 /**
- * Runs the demo with a configurable number of orthographic viewports
+ * Runs the demo with a configurable number of planar viewports
  */
 async function run(numViewports = getNumViewportsFromUrl()) {
   await initDemo();
@@ -368,11 +357,11 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Only include the requested number of orthographic viewports
-  const orthographicViewports = [
+  // Only include the requested number of planar viewports
+  const planarViewportInputs = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -381,7 +370,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -390,7 +379,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -399,7 +388,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     },
   ].slice(0, numViewports);
 
-  // Show/hide orthographic viewport elements based on numViewports
+  // Show/hide planar viewport elements based on numViewports
   [element1, element2, element3].forEach((el, idx) => {
     if (idx < numViewports) {
       el.style.display = 'block';
@@ -411,7 +400,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   // Always set viewport4 (3D viewport) orientation to CORONAL
   const viewportInputArray = [
-    ...orthographicViewports,
+    ...planarViewportInputs,
     {
       viewportId: viewportId4,
       type: ViewportType.VOLUME_3D,
@@ -425,33 +414,42 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  await volume.load();
+  volume.load();
 
   // Only set volumes for the active viewport IDs
   const activeViewportIds = [
-    ...orthographicViewports.map((vp) => vp.viewportId),
+    ...planarViewportInputs.map((vp) => vp.viewportId),
     viewportId4,
   ];
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId,
-        callback: setCtTransferFunctionForVolumeActor,
-      },
-    ],
-    activeViewportIds
-  );
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  // Tool group for orthographic viewports
+  await Promise.all([
+    ...planarViewportInputs.map(async ({ viewportId }) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+    }),
+    renderingEngine
+      .getViewport<VolumeViewport3D>(viewportId4)
+      .setDisplaySets({ displaySetId }),
+  ]);
+
+  // Tool group for planar viewports
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-  orthographicViewports.forEach((vp) => {
+  planarViewportInputs.forEach((vp) => {
     toolGroup.addViewport(vp.viewportId, renderingEngineId);
   });
 
   toolGroup.addTool(VolumeCroppingControlTool.toolName, {
     getReferenceLineColor,
     viewportIndicators: true,
+    // The crop box is a tool of the 3D viewport, in another tool group.
+    sourceToolGroupId: toolGroupIdVRT,
   });
   toolGroup.setToolActive(VolumeCroppingControlTool.toolName, {
     bindings: [
@@ -691,25 +689,16 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     },
   });
 
-  const viewport = renderingEngine.getViewport(
-    viewportId4
-  ) as LegacyVolumeViewport3D;
+  const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
 
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    [viewportId4],
-    true
-  );
-
-  viewport.setProperties({
+  viewport.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Bone',
   });
 
   toolGroupVRT.addViewport(viewportId4, renderingEngineId);
 
-  viewport.resetCamera();
-  viewport.setZoom(1.2);
+  viewport.resetViewState();
+  viewport.setViewFraming({ zoom: 1.2 });
 
   // Force VTK pipeline to size and render (workaround for volume not showing until interaction)
   renderingEngine.resize(true, true);
@@ -744,31 +733,6 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     croppingTool.setHandlesVisible(false);
   }
   updateRotateHintVisibility();
-
-  // A labelmap that crosses the +X face of the initial crop box, to show the disjoint segmentation
-  await volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
-    volumeId: segmentationId,
-  });
-  fillVolumeLabelmapWithMockData({
-    volumeId: segmentationId,
-    cornerstone,
-    centerOffset: [volume.dimensions[0] * 0.3, 0, 0],
-  });
-  segmentation.addSegmentations([
-    {
-      segmentationId,
-      representation: {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        data: { volumeId: segmentationId },
-      },
-    },
-  ]);
-  await segmentation.addLabelmapRepresentationToViewportMap(
-    Object.fromEntries(
-      activeViewportIds.map((id) => [id, [{ segmentationId }]])
-    )
-  );
-
   // Clipping off on load; user enables via Toggle Clipping Planes button
   renderingEngine.renderViewports(activeViewportIds);
 }

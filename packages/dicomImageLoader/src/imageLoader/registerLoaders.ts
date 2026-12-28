@@ -22,7 +22,7 @@ function registerLoaders(options?: {
   cache.purgeCache();
   dataSetCacheManager.purge();
   wadorsMetaDataManager.purge();
-  utilities.clearCacheData();
+  utilities.clearCacheData({ preserveDisplaySets: true });
 
   wadorsRegister(options);
   wadouriRegister(options);

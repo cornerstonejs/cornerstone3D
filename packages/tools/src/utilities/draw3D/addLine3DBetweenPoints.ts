@@ -3,10 +3,17 @@ import vtkPoints from '@kitware/vtk.js/Common/Core/Points';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
-import type { Types } from '@cornerstonejs/core';
+import type {
+  Types,
+  PlanarViewport,
+  VolumeViewport3D,
+} from '@cornerstonejs/core';
+import { addToolProp } from './toolProps';
 
 /**
- * Add a 3D line between two points in the viewport
+ * Add a 3D line between two points in the viewport. On a direct next 3D
+ * viewport the line goes to the vtk.js renderer and belongs to the caller,
+ * who keeps the returned actor and removes it from the renderer.
  * @param viewport - The viewport to add the line to
  * @param point1 - First point [x, y, z]
  * @param point2 - Second point [x, y, z]
@@ -16,7 +23,7 @@ import type { Types } from '@cornerstonejs/core';
  * @returns Object with actor and source
  */
 export function addLine3DBetweenPoints(
-  viewport: Types.IVolumeViewport,
+  viewport: PlanarViewport | VolumeViewport3D,
   point1: Types.Point3,
   point2: Types.Point3,
   color: [number, number, number] = [0.7, 0.7, 0.7],
@@ -53,6 +60,6 @@ export function addLine3DBetweenPoints(
   actor.getProperty().setDiffuse(0.0); // No diffuse
   actor.getProperty().setSpecular(0.0); // No specular
   actor.setVisibility(showHandles);
-  viewport.addActor({ actor, uid });
+  addToolProp(viewport, actor, uid);
   return { actor, source: polyData };
 }

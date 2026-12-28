@@ -52,3 +52,31 @@ export function trimToNativeFrame(
 
   return pixelData.subarray(0, expected);
 }
+
+/**
+ * Drops the pad byte a native (uncompressed) frame may carry.
+ *
+ * Pixel Data is padded to an even length (PS3.5 7.1.1), so a frame of odd
+ * length, such as 8 bit RGB with an odd number of pixels, can arrive one byte
+ * longer than its pixels. Handed on, that byte counts as a sample: a color
+ * frame then has a length that is no multiple of its samples per pixel, and a
+ * grayscale frame gets a minimum of 0.
+ *
+ * A single-channel frame must have at least its declared number of samples.
+ * Color can be subsampled, as in YBR_FULL_422. A one-bit frame can already
+ * be unpacked by the legacy WADO-URI loader.
+ */
+export function dropNativePadding(
+  imageFrame: Types.IImageFrame,
+  pixelData: ByteArray
+): ByteArray {
+  const expected = nativeFrameLength(imageFrame);
+
+  if (imageFrame.samplesPerPixel === 1 && pixelData.length < expected) {
+    return trimToNativeFrame(imageFrame, pixelData, 'Native frame');
+  }
+
+  return imageFrame.bitsAllocated !== 1 && pixelData.length > expected
+    ? pixelData.subarray(0, expected)
+    : pixelData;
+}

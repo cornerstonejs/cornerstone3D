@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -28,8 +28,8 @@ const viewportIds = {
   PET_SAGITTAL_CPU: 'PET_SAGITTAL_CPU',
 } as const;
 
-const petStackDataId = 'pet-planar-backend-grid:stack';
-const petVolumeDataId = 'pet-planar-backend-grid:volume';
+const petStackDisplaySetId = 'pet-planar-backend-grid:stack';
+const petVolumeDisplaySetId = 'pet-planar-backend-grid:volume';
 
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const petVolumeId = `${volumeLoaderScheme}:PET_PLANAR_BACKEND_GRID_VOLUME`;
@@ -42,7 +42,7 @@ const ptSeriesInstanceUID =
 
 type ViewportSpec = {
   viewportId: string;
-  dataId: string;
+  displaySetId: string;
   label: string;
   renderBackend: 'gpu' | 'cpu';
   orientation?: typeof OrientationAxis.SAGITTAL;
@@ -51,26 +51,26 @@ type ViewportSpec = {
 const viewportSpecs: ViewportSpec[] = [
   {
     viewportId: viewportIds.PET_STACK_GPU,
-    dataId: petStackDataId,
+    displaySetId: petStackDisplaySetId,
     label: 'PET Stack - GPU',
     renderBackend: 'gpu',
   },
   {
     viewportId: viewportIds.PET_SAGITTAL_GPU,
-    dataId: petVolumeDataId,
+    displaySetId: petVolumeDisplaySetId,
     label: 'PET Sagittal - GPU',
     renderBackend: 'gpu',
     orientation: OrientationAxis.SAGITTAL,
   },
   {
     viewportId: viewportIds.PET_STACK_CPU,
-    dataId: petStackDataId,
+    displaySetId: petStackDisplaySetId,
     label: 'PET Stack - CPU',
     renderBackend: 'cpu',
   },
   {
     viewportId: viewportIds.PET_SAGITTAL_CPU,
-    dataId: petVolumeDataId,
+    displaySetId: petVolumeDisplaySetId,
     label: 'PET Sagittal - CPU',
     renderBackend: 'cpu',
     orientation: OrientationAxis.SAGITTAL,
@@ -79,7 +79,7 @@ const viewportSpecs: ViewportSpec[] = [
 
 setTitleAndDescription(
   'PET Planar Render Backend Grid',
-  'Four PET Planar GenericViewport viewports. Top row is pinned to GPU rendering, bottom row is pinned to CPU rendering; left column is stack-like PET and right column is sagittal PET volume slicing.'
+  'Four PET PlanarViewport viewports. Top row is pinned to GPU rendering, bottom row is pinned to CPU rendering; left column shows PET on its acquisition plane and right column a sagittal reformat of the PET volume.'
 );
 
 const content = document.getElementById('content');
@@ -133,9 +133,7 @@ function describeViewport(spec: ViewportSpec): string {
     return `${spec.viewportId}: not mounted`;
   }
 
-  return `${spec.viewportId}: requested=${spec.renderBackend} actual=${viewport.getDisplaySetRenderMode(
-    spec.dataId
-  )} slice=${viewport.getCurrentImageIdIndex()}`;
+  return `${spec.viewportId}: requested=${spec.renderBackend} actual=${viewport._debug.renderModes[spec.displaySetId]} slice=${viewport.getCurrentImageIdIndex()}`;
 }
 
 function updateStatusPanel(): void {
@@ -151,7 +149,7 @@ function renderAllViewports(): void {
 }
 
 addButtonToToolbar({
-  title: 'Next Stack Image',
+  title: 'Next Acquisition Image',
   onClick: () => {
     for (const viewportId of [
       viewportIds.PET_STACK_GPU,
@@ -202,7 +200,7 @@ async function run() {
   renderingEngine.setViewports(
     viewportSpecs.map((spec) => ({
       viewportId: spec.viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: viewportElements.get(spec.viewportId),
       defaultOptions: {
         background: [0, 0, 0] as Types.Point3,
@@ -210,15 +208,11 @@ async function run() {
     }))
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(petStackDataId, {
+  displaySetRegistry.add(petStackDisplaySetId, {
     imageIds: petImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(petImageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(petVolumeDataId, {
+  displaySetRegistry.add(petVolumeDisplaySetId, {
     imageIds: petImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(petImageIds.length / 2),
     volumeId: petVolumeId,
   });
 
@@ -227,9 +221,10 @@ async function run() {
       const viewport = getViewport(spec.viewportId);
 
       await viewport.setDisplaySets({
-        displaySetId: spec.dataId,
+        displaySetId: spec.displaySetId,
         options: {
           renderBackend: spec.renderBackend,
+          initialImageIdIndex: Math.floor(petImageIds.length / 2),
           ...(spec.orientation ? { orientation: spec.orientation } : {}),
         },
       });

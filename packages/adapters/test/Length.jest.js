@@ -80,8 +80,6 @@ describe('Length', () => {
     expect(tidArgs.point1).toEqual({ x: 0, y: 1, z: 2 });
     expect(tidArgs.point2).toEqual({ x: 10, y: 5, z: 11 });
   });
-
-  it('Must convert tid1501 to tool data scoord', () => {});
 });
 
 describe('Length measurement unit', () => {

@@ -39,7 +39,7 @@ export function addMockContourSegmentation({
     });
 
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
-    const camera = viewport.getCamera();
+    const camera = viewport.getResolvedView()?.toICamera();
     const contourSegmentationAnnotation = {
       annotationUID: csUtils.uuidv4(),
       data: {
@@ -74,13 +74,6 @@ export function addMockContourSegmentation({
       annotationGroupSelector
     );
 
-    cstUtils.contourSegmentation.addContourSegmentationAnnotation(
-      contourSegmentationAnnotation
-    );
-
-    cstUtils.triggerAnnotationRenderForViewportIds(
-      viewport.getRenderingEngine(),
-      [viewport.id]
-    );
+    cstUtils.triggerAnnotationRender(viewport);
   });
 }

@@ -6,7 +6,9 @@ interface AddUShapeModeDropdownToToolbarOptions {
   toolNames: string[];
   renderingEngineId: string;
   viewportIds: string[];
-  getRenderingEngine: (id: string) => { renderViewports: (ids: string[]) => void };
+  getRenderingEngine: (id: string) => {
+    renderViewports: (ids: string[]) => void;
+  };
 }
 
 /**
@@ -25,8 +27,6 @@ export default function addUShapeModeDropdownToToolbar(
     getRenderingEngine,
   } = options;
 
-  const defaultFrameOfReferenceSpecificAnnotationManager =
-    annotation.state.getAnnotationManager();
   const { selection } = annotation;
 
   addDropdownToToolbar({
@@ -59,15 +59,13 @@ export default function addUShapeModeDropdownToToolbar(
 
       if (annotationUIDs && annotationUIDs.length) {
         const annotationUID = annotationUIDs[0];
-        const ann =
-          defaultFrameOfReferenceSpecificAnnotationManager.getAnnotation(
-            annotationUID
-          );
+        const ann = annotation.state.getAnnotation(annotationUID);
 
         if (ann?.data && 'openUShapeContourVectorToPeak' in ann.data) {
           ann.data.openUShapeContourVectorToPeak = null;
-          (ann.data as { isOpenUShapeContour?: boolean | string }).isOpenUShapeContour =
-            mode;
+          (
+            ann.data as { isOpenUShapeContour?: boolean | string }
+          ).isOpenUShapeContour = mode;
 
           const renderingEngine = getRenderingEngine(renderingEngineId);
           if (renderingEngine) {

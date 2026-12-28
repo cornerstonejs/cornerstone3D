@@ -1,4 +1,4 @@
-import { computeContourData } from './Contour/contourComputationStrategies';
+import { computeContourCuts } from './Contour/contourComputationStrategies';
 import { computeLabelmapData } from './Labelmap/labelmapComputationStrategies';
 import { computeSurfaceData } from './Surface/surfaceComputationStrategies';
 import { canComputeRequestedRepresentation } from './canComputeRequestedRepresentation';
@@ -11,7 +11,8 @@ import {
 } from './registerPolySegWorker';
 import { clipAndCacheSurfacesForViewport } from './utilities/clipAndCacheSurfacesForViewport';
 import { extractContourData } from './Contour/utils/extractContourData';
-import { createAndAddContourSegmentationsFromClippedSurfaces } from './Contour/utils/createAndAddContourSegmentationsFromClippedSurfaces';
+import { convertContourToSurface } from './Surface/convertContourToSurface';
+import { createContourAnnotations } from './Contour/utils/createContourAnnotations';
 
 function init(options?: PolySegInitOptions) {
   // register the worker if it hasn't been registered yet
@@ -21,7 +22,7 @@ function init(options?: PolySegInitOptions) {
 export {
   canComputeRequestedRepresentation,
   // computes
-  computeContourData,
+  computeContourCuts,
   computeLabelmapData,
   computeSurfaceData,
   // updates
@@ -30,5 +31,6 @@ export {
   init,
   clipAndCacheSurfacesForViewport,
   extractContourData,
-  createAndAddContourSegmentationsFromClippedSurfaces,
+  createContourAnnotations,
+  convertContourToSurface,
 };

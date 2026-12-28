@@ -1,19 +1,19 @@
 import type { Types } from '@cornerstonejs/core';
-import {
-  Enums as CoreEnums,
-  eventTarget,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 
 import type { LabelmapRepresentation } from '../../../types/SegmentationStateTypes';
 
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
-import { getPolySeg } from '../../../config';
-import { computeAndAddRepresentation } from '../../../utilities/segmentation/computeAndAddRepresentation';
-import { triggerSegmentationDataModified } from '../../../stateManagement/segmentation/triggerSegmentationEvents';
-import { defaultSegmentationStateManager } from '../../../stateManagement/segmentation/SegmentationStateManager';
+import {
+  generatedLabelmapFor,
+  usesGeneratedLabelmap,
+} from '../../../stateManagement/segmentation/generatedLabelmaps';
+import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
+import { removeRetiredMaskVolumes } from '../../../stateManagement/segmentation/labelmapModel/maskImageLifetime';
+import onLabelmapSegmentationDataModified from '../../../eventListeners/segmentation/labelmap/onLabelmapSegmentationDataModified';
+import type { SegmentationDataModifiedEventType } from '../../../types/EventTypes';
 import {
   removeLabelmapRepresentationFromViewport,
   resolveLabelmapRenderPlan,
@@ -29,9 +29,6 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 );
 
 export { MAX_NUMBER_COLORS };
-const unsupportedImageMapperStates = new Map<string, string>();
-
-let polySegConversionInProgress = false;
 
 /**
  * For each viewport, and for each segmentation, set the segmentation for the viewport's enabled element
@@ -42,19 +39,15 @@ let polySegConversionInProgress = false;
  * @param renderImmediate - If true, there will be a render call after the labelmap is removed
  */
 function removeRepresentation(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   renderImmediate = false
 ): void {
-  clearUnsupportedImageMapperError(viewportId, segmentationId);
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-  // Clean up the cache for this segmentation
-
-  if (!enabledElement) {
-    return;
-  }
-
-  const { viewport } = enabledElement;
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+  if (!viewport) return;
 
   removeLabelmapRepresentationFromViewport(viewport, segmentationId);
 
@@ -71,11 +64,12 @@ function removeRepresentation(
  * @param enabledElement - The cornerstone enabled element
  * @param segmentationId - The id of the segmentation to be rendered.
  * @param configuration - The configuration object for the labelmap.
+ * @returns 'pending' when a conversion runs, which renders the viewport again.
  */
 async function render(
   viewport: Types.IViewport,
   representation: LabelmapRepresentation
-): Promise<void> {
+): Promise<void | 'pending'> {
   const { segmentationId } = representation;
 
   const segmentation = getSegmentation(segmentationId);
@@ -91,64 +85,24 @@ async function render(
   let labelmapData =
     segmentation.representationData[SegmentationRepresentations.Labelmap];
 
-  let labelmapActorEntries = getLabelmapActorEntries(
-    viewport.id,
-    segmentationId
-  );
+  let labelmapActorEntries = getLabelmapActorEntries(viewport, segmentationId);
+  let pending: 'pending' | undefined;
 
-  if (
-    !labelmapData &&
-    getPolySeg()?.canComputeRequestedRepresentation(
+  if (usesGeneratedLabelmap(segmentation)) {
+    const result = generatedLabelmapFor(
       segmentationId,
-      SegmentationRepresentations.Labelmap
-    ) &&
-    !polySegConversionInProgress
-  ) {
-    // meaning the requested segmentation representationUID does not have
-    // labelmap data, BUT we might be able to request a conversion from
-    // another representation to labelmap
-    // we need to check if we can request polySEG to convert the other
-    // underlying representations to Surface
-    polySegConversionInProgress = true;
-
-    const polySeg = getPolySeg();
-
-    labelmapData = await computeAndAddRepresentation(
-      segmentationId,
-      SegmentationRepresentations.Labelmap,
-      () =>
-        polySeg.computeLabelmapData(segmentationId, {
-          viewport: viewport as Types.IVolumeViewport | Types.IStackViewport,
-        }),
-      () => {
-        defaultSegmentationStateManager.processLabelmapRepresentationAddition(
-          viewport.id,
-          segmentationId
-        );
-
-        /// need to figure out how to trigger the labelmap update properly
-        setTimeout(() => {
-          triggerSegmentationDataModified(segmentationId);
-        }, 0);
-      }
+      viewport,
+      (viewports, replaced) =>
+        onLabelmapGenerated(segmentationId, viewports, replaced)
     );
-
-    if (!labelmapData) {
-      throw new Error(
-        `No labelmap data found for segmentationId ${segmentationId}.`
-      );
+    pending = result.pending ? 'pending' : undefined;
+    labelmapData = result.data;
+    if (!labelmapData && labelmapActorEntries?.length) {
+      // The actors show another phase.
+      removeRepresentation(viewport, segmentationId, true);
     }
-
-    polySegConversionInProgress = false;
-  } else if (!labelmapData && !getPolySeg()) {
-    cs3dLogger.debug(
-      `No labelmap data found for segmentationId ${segmentationId} and PolySeg add-on is not configured. Unable to convert from other representations to labelmap. Please register PolySeg using cornerstoneTools.init({ addons: { polySeg } }) to enable automatic conversion.`
-    );
   }
-
-  if (!labelmapData) {
-    return;
-  }
+  if (!labelmapData) return pending;
 
   const renderPlan = resolveLabelmapRenderPlan({
     viewport,
@@ -161,32 +115,41 @@ async function render(
       renderPlan.remove();
     }
 
-    if (renderPlan.unsupportedStateKey) {
-      reportUnsupportedImageMapperError(
-        viewport.id,
-        segmentationId,
-        renderPlan.unsupportedStateKey
-      );
-    }
-
     return;
   }
-
-  clearUnsupportedImageMapperError(viewport.id, segmentationId);
 
   labelmapActorEntries = await renderPlan.reconcile({
     actorEntries: labelmapActorEntries,
     labelMapData: labelmapData,
   });
 
+  // The volume of a labelmap that this one replaced has no actor now.
+  removeRetiredMaskVolumes();
+
   if (!labelmapActorEntries?.length) {
-    return;
+    return pending;
   }
 
   for (const labelmapActorEntry of labelmapActorEntries) {
     // call the function to set the color and opacity
-    setLabelmapColorAndOpacity(viewport.id, labelmapActorEntry, representation);
+    setLabelmapColorAndOpacity(viewport, labelmapActorEntry, representation);
   }
+  return pending;
+}
+
+function onLabelmapGenerated(
+  segmentationId: string,
+  viewports: Types.IViewport[],
+  replaced: boolean
+): void {
+  if (replaced) {
+    // The actors are there already. Refresh them as after a brush stroke, but
+    // tell no application of an edit.
+    onLabelmapSegmentationDataModified({
+      detail: { segmentationId },
+    } as SegmentationDataModifiedEventType);
+  }
+  viewports.forEach(triggerSegmentationRender);
 }
 
 /**
@@ -199,51 +162,6 @@ function getUpdateFunction(
   _viewport: Types.IViewport
 ): (segmentationId: string) => Promise<void> | null {
   return;
-}
-
-function getUnsupportedImageMapperStateKey(
-  viewportId: string,
-  segmentationId: string
-): string {
-  return `${viewportId}:${segmentationId}`;
-}
-
-function clearUnsupportedImageMapperError(
-  viewportId: string,
-  segmentationId: string
-): void {
-  unsupportedImageMapperStates.delete(
-    getUnsupportedImageMapperStateKey(viewportId, segmentationId)
-  );
-}
-
-function reportUnsupportedImageMapperError(
-  viewportId: string,
-  segmentationId: string,
-  stateKey: string
-): void {
-  const cacheKey = getUnsupportedImageMapperStateKey(
-    viewportId,
-    segmentationId
-  );
-  const previousStateKey = unsupportedImageMapperStates.get(cacheKey);
-
-  if (previousStateKey === stateKey) {
-    return;
-  }
-
-  unsupportedImageMapperStates.set(cacheKey, stateKey);
-
-  eventTarget.dispatchEvent(
-    new CustomEvent(CoreEnums.Events.ERROR_EVENT, {
-      detail: {
-        type: 'Segmentation',
-        message:
-          'Labelmap image-mapper rendering is only supported on legacy orthographic single-slice volume viewports.',
-      },
-      cancelable: true,
-    })
-  );
 }
 
 export default {

@@ -1,0 +1,591 @@
+{
+  "source": "0fdf4f40e089f57e5ff9927a099a58465891ea90",
+  "version": "@icr/polyseg-wasm 0.4.0",
+  "module": {
+    "ICRPolySeg.js": "96d7ac36836ca120c0b56412212222796edd9eec61b3e4d06c4d70d470830a3b",
+    "ICRPolySeg.wasm": "773044bc11ea721d0f10d377a0d35a1d70af8fed3a480af2e83bc1a2a1b95f8c",
+    "index.js": "7cf183f885fe7ba20ec371000c01f5e85b9bb8521f99afeb411620f31794a751"
+  },
+  "inputs": {
+    "Trans.dat": "d85ac2ed13da748613dc05e420f528d49509a0997817bba622d9a358f1819eb3",
+    "Saggital.dat": "f1f3aa7f9d8c8da2f3e4eac22097ec6a1fe3b8baa5f8afe5ef0add69e35a372d",
+    "coronal.dat": "dc1272dfbeb24f38ffec365b9b21e524cf8c7414d1ae12f53bac13501b627640",
+    "mixed.dat": "a0ca1c3fd3a556aef4f05527a7a2efa502a9e5146f1f1bb761cd20e28849fa7b",
+    "BODY.dat": "fc241bd72584c9e482ec2f104030bd59b290190ea54d5869e970a50727d27805",
+    "body.nii.gz": "3267f26991bf980c6ebf83ba1f642e6b658211d56cae0735762eb061105bbc19",
+    "segmentator.nii.gz": "06e4c441e6116b545133ce722add32a65cb2bc14a05a635c0f806829064ede71",
+    "lungs.nii.gz": "a5b6035c493bf351caf70aa798b98a1cdc9963cbc6919d092c7275bc96f9cdf2"
+  },
+  "outputs": {
+    "Trans.dat": {
+      "convertContourRoiToSurface": {
+        "points": 1719,
+        "cells": 3426,
+        "hashes": [
+          "d3398cee406823152896f4b7759e8e0272ad61ac1be43aee7704737935123a4a",
+          "75087a67969275ec3e15d790f6ea25410bf1ca48fe75c8aaaf571a2b1677e7bb"
+        ]
+      },
+      "convertContourRoiToLabelmap": {
+        "dimensions": [262, 315, 194],
+        "filled": 8758812,
+        "hashes": [
+          "94a4320a3b561edb44d55446fd32010f69aba3d9db80562da6af50c75aff0143"
+        ],
+        "spacing": [
+          0.13037224113941193, 0.13037224113941193, 0.13037224113941193
+        ],
+        "origin": [-22.68000030517578, -150.4199981689453, -460],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertLabelmapToSurface": {
+        "points": 356494,
+        "cells": 712984,
+        "hashes": [
+          "7ccc101da76d984889a58360c73525773db92f60f4057c786188aa1a6674742d",
+          "4bf02afb116499d8746754a57c6949ecab85d9bd3615af7bc4f9cd02f33b8c38"
+        ]
+      },
+      "convertSurfaceToLabelmap": {
+        "dimensions": [262, 315, 194],
+        "filled": 8758812,
+        "hashes": [
+          "94a4320a3b561edb44d55446fd32010f69aba3d9db80562da6af50c75aff0143"
+        ],
+        "spacing": [
+          0.13037224113941193, 0.13037224113941193, 0.13037224113941193
+        ],
+        "origin": [-22.68000030517578, -150.4199981689453, -460],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertContourRoiToRibbon": {
+        "points": 3700,
+        "cells": 3284,
+        "hashes": [
+          "5024aefb6d6565fd8c667128a3eec4f53be22d71bb5c933a243e2eca0c7fd5b8",
+          "519374eb3ca8ab0c354fa2a6c959d4b71fb23a8988c27351173220207b897351"
+        ]
+      },
+      "convertRibbonToLabelmap": {
+        "dimensions": [262, 315, 194],
+        "filled": 8901814,
+        "hashes": [
+          "b9070a3b0a4303536c09075f03b7c1cfbeb9f0b647e5c7b6982dfd92c2b4b750"
+        ],
+        "spacing": [
+          0.13037224113941193, 0.13037224113941193, 0.13037224113941193
+        ],
+        "origin": [-22.68000030517578, -150.4199981689453, -460],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToSurface": {
+        "points": 1719,
+        "cells": 3426,
+        "hashes": [
+          "d3398cee406823152896f4b7759e8e0272ad61ac1be43aee7704737935123a4a",
+          "75087a67969275ec3e15d790f6ea25410bf1ca48fe75c8aaaf571a2b1677e7bb"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 356494,
+        "cells": 712984,
+        "hashes": [
+          "7ccc101da76d984889a58360c73525773db92f60f4057c786188aa1a6674742d",
+          "4bf02afb116499d8746754a57c6949ecab85d9bd3615af7bc4f9cd02f33b8c38"
+        ]
+      },
+      "worker.convertSurfaceToVolumeLabelmap": {
+        "dimensions": [262, 315, 194],
+        "filled": 8758812,
+        "hashes": [
+          "94a4320a3b561edb44d55446fd32010f69aba3d9db80562da6af50c75aff0143"
+        ],
+        "spacing": [
+          0.13037224113941193, 0.13037224113941193, 0.13037224113941193
+        ],
+        "origin": [-22.68000030517578, -150.4199981689453, -460],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToVolumeLabelmap": {
+        "dimensions": [262, 315, 194],
+        "filled": 928332,
+        "hashes": [
+          "a0c118c55028128022a3fbfe80ca54399dd9e4836b6838413d67bc7a12822d5b"
+        ],
+        "spacing": [
+          0.13037224113941193, 0.13037224113941193, 0.13037224113941193
+        ],
+        "origin": [-22.68000030517578, -150.4199981689453, -460],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      }
+    },
+    "Saggital.dat": {
+      "convertContourRoiToSurface": {
+        "points": 1366,
+        "cells": 2731,
+        "hashes": [
+          "8caaf5538d699f00a36689b0b76d110a3601d9e9b9b3bbddb78d54255459e2bf",
+          "d492053a6f442f50e8e3fdf1fca29df92f7f22d7181c8c0b65cfed489483ddc4"
+        ]
+      },
+      "convertContourRoiToLabelmap": {
+        "dimensions": [249, 203, 316],
+        "filled": 7412960,
+        "hashes": [
+          "4737fe3011f249410c8ed3baf2286c3993f972c86c4debcc90e586774731bdd1"
+        ],
+        "spacing": [
+          0.12715746462345123, 0.12715746462345123, 0.12715746462345123
+        ],
+        "origin": [-21.479999542236328, -148.52999877929688, -443.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertLabelmapToSurface": {
+        "points": 306410,
+        "cells": 612404,
+        "hashes": [
+          "d54536f2010d8e88ada1491533dcc19bac9e544487762f9345a99a5baeeb05b8",
+          "7629c7da1ba6834370ffcae6ccd6d44b790f469f69e2d6084680fb5560a428f8"
+        ]
+      },
+      "convertSurfaceToLabelmap": {
+        "dimensions": [249, 203, 316],
+        "filled": 7412960,
+        "hashes": [
+          "4737fe3011f249410c8ed3baf2286c3993f972c86c4debcc90e586774731bdd1"
+        ],
+        "spacing": [
+          0.12715746462345123, 0.12715746462345123, 0.12715746462345123
+        ],
+        "origin": [-21.479999542236328, -148.52999877929688, -443.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertContourRoiToRibbon": {
+        "points": 3024,
+        "cells": 2660,
+        "hashes": [
+          "0ee6b144dfd62774d0daca1805614bbf8d85e3a68cc22f6611e6bbd7a422c5a6",
+          "d5f591e29ff12ffb58de8ea2dcc63f8ce2a97e02512a2db7fe881f60c42cfa37"
+        ]
+      },
+      "convertRibbonToLabelmap": {
+        "dimensions": [249, 203, 316],
+        "filled": 7488678,
+        "hashes": [
+          "ee9d772af4b82c773a46c1d00b0a24e6091ee399fb6dd4d62367a01be2a83465"
+        ],
+        "spacing": [
+          0.12715746462345123, 0.12715746462345123, 0.12715746462345123
+        ],
+        "origin": [-21.479999542236328, -148.52999877929688, -443.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToSurface": {
+        "points": 1366,
+        "cells": 2731,
+        "hashes": [
+          "8caaf5538d699f00a36689b0b76d110a3601d9e9b9b3bbddb78d54255459e2bf",
+          "d492053a6f442f50e8e3fdf1fca29df92f7f22d7181c8c0b65cfed489483ddc4"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 306410,
+        "cells": 612404,
+        "hashes": [
+          "d54536f2010d8e88ada1491533dcc19bac9e544487762f9345a99a5baeeb05b8",
+          "7629c7da1ba6834370ffcae6ccd6d44b790f469f69e2d6084680fb5560a428f8"
+        ]
+      },
+      "worker.convertSurfaceToVolumeLabelmap": {
+        "dimensions": [249, 203, 316],
+        "filled": 7412960,
+        "hashes": [
+          "4737fe3011f249410c8ed3baf2286c3993f972c86c4debcc90e586774731bdd1"
+        ],
+        "spacing": [
+          0.12715746462345123, 0.12715746462345123, 0.12715746462345123
+        ],
+        "origin": [-21.479999542236328, -148.52999877929688, -443.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToVolumeLabelmap": {
+        "dimensions": [249, 203, 316],
+        "filled": 761724,
+        "hashes": [
+          "6c12a9ff743e133287e9bcf7ab90e798d43d7361ce1fa5dd65f5293b5459aad8"
+        ],
+        "spacing": [
+          0.12715746462345123, 0.12715746462345123, 0.12715746462345123
+        ],
+        "origin": [-21.479999542236328, -148.52999877929688, -443.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      }
+    },
+    "coronal.dat": {
+      "convertContourRoiToSurface": {
+        "points": 2457,
+        "cells": 4902,
+        "hashes": [
+          "1ab57e35b36baca551eebf0c5cae89e5b89565e50065dc06a75ab1aab497652f",
+          "16dffb72a603a01f1b0de33f6ee6c0d98150bbbd31508c6b50ebbc9e2acbef63"
+        ]
+      },
+      "convertContourRoiToLabelmap": {
+        "dimensions": [218, 243, 300],
+        "filled": 6364244,
+        "hashes": [
+          "821e0c3fed5e99b1164d6ef4ae1cf142e8790316d1d5906a5d89c50bbf278ba1"
+        ],
+        "spacing": [
+          0.15470176935195923, 0.15470176935195923, 0.15470176935195923
+        ],
+        "origin": [-22.489999771118164, -154.1699981689453, -493.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertLabelmapToSurface": {
+        "points": 370539,
+        "cells": 740786,
+        "hashes": [
+          "62b6a358960de9566c0fb09d2fbe1660cad25651ae83000c4521a1d235326953",
+          "e9e3d5d3389de5e9dd23d67e7afa0f8c37431e9fe3d7b08d2d9acb82993c180d"
+        ]
+      },
+      "convertSurfaceToLabelmap": {
+        "dimensions": [218, 243, 300],
+        "filled": 6364244,
+        "hashes": [
+          "821e0c3fed5e99b1164d6ef4ae1cf142e8790316d1d5906a5d89c50bbf278ba1"
+        ],
+        "spacing": [
+          0.15470176935195923, 0.15470176935195923, 0.15470176935195923
+        ],
+        "origin": [-22.489999771118164, -154.1699981689453, -493.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertContourRoiToRibbon": {
+        "points": 5500,
+        "cells": 4644,
+        "hashes": [
+          "526837858bd12315d2b94b0a7902caff05d972f6ff03ce82aea7962606e1a18a",
+          "d636a66b8ff50344b4355c6bc9c94727575511c9e552edbd9e76487773cfe1c2"
+        ]
+      },
+      "convertRibbonToLabelmap": {
+        "dimensions": [218, 243, 300],
+        "filled": 6450509,
+        "hashes": [
+          "b2478c5b6a05645e19377853c1f66eb0efb91bb41e98e995575d9ccd727afa9f"
+        ],
+        "spacing": [
+          0.15470176935195923, 0.15470176935195923, 0.15470176935195923
+        ],
+        "origin": [-22.489999771118164, -154.1699981689453, -493.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToSurface": {
+        "points": 2457,
+        "cells": 4902,
+        "hashes": [
+          "1ab57e35b36baca551eebf0c5cae89e5b89565e50065dc06a75ab1aab497652f",
+          "16dffb72a603a01f1b0de33f6ee6c0d98150bbbd31508c6b50ebbc9e2acbef63"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 370539,
+        "cells": 740786,
+        "hashes": [
+          "62b6a358960de9566c0fb09d2fbe1660cad25651ae83000c4521a1d235326953",
+          "e9e3d5d3389de5e9dd23d67e7afa0f8c37431e9fe3d7b08d2d9acb82993c180d"
+        ]
+      },
+      "worker.convertSurfaceToVolumeLabelmap": {
+        "dimensions": [218, 243, 300],
+        "filled": 6364244,
+        "hashes": [
+          "821e0c3fed5e99b1164d6ef4ae1cf142e8790316d1d5906a5d89c50bbf278ba1"
+        ],
+        "spacing": [
+          0.15470176935195923, 0.15470176935195923, 0.15470176935195923
+        ],
+        "origin": [-22.489999771118164, -154.1699981689453, -493.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToVolumeLabelmap": {
+        "dimensions": [218, 243, 300],
+        "filled": 797716,
+        "hashes": [
+          "c114a366cdd347dcff900efe5645c32286a8c5895043d6c33962149d9ec24d08"
+        ],
+        "spacing": [
+          0.15470176935195923, 0.15470176935195923, 0.15470176935195923
+        ],
+        "origin": [-22.489999771118164, -154.1699981689453, -493.75],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      }
+    },
+    "mixed.dat": {
+      "convertContourRoiToSurface": {
+        "points": 1265,
+        "cells": 2510,
+        "hashes": [
+          "5890c825b78fcc110e6379297672e9b9491474a135ac9e2690514c2410da67d7",
+          "70d01b6a9f00b82a90751756810427bbc14bd748b0c3cc767de073c38d2a6782"
+        ]
+      },
+      "convertContourRoiToLabelmap": {
+        "dimensions": [277, 296, 195],
+        "filled": 3484268,
+        "hashes": [
+          "2c3fd6a62d5fa12deafffd5faa8546be5bac110f4b0496fad4330b97a39e6aea"
+        ],
+        "spacing": [
+          0.12986038625240326, 0.12986038625240326, 0.12986038625240326
+        ],
+        "origin": [-23.75, -156.33999633789062, -511.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertLabelmapToSurface": {
+        "points": 305316,
+        "cells": 610644,
+        "hashes": [
+          "30018d9bf37d5f701e28232a83b726fd8bae1cffa5b984d5b33c2b9bc33aa31a",
+          "739bbefef9714035969e3e984b0899a06cba94edd0d3e5a769a2ae9d675cc007"
+        ]
+      },
+      "convertSurfaceToLabelmap": {
+        "dimensions": [277, 296, 195],
+        "filled": 3484268,
+        "hashes": [
+          "2c3fd6a62d5fa12deafffd5faa8546be5bac110f4b0496fad4330b97a39e6aea"
+        ],
+        "spacing": [
+          0.12986038625240326, 0.12986038625240326, 0.12986038625240326
+        ],
+        "origin": [-23.75, -156.33999633789062, -511.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertContourRoiToRibbon": {
+        "points": 3064,
+        "cells": 2464,
+        "hashes": [
+          "db33731a337d2703b345e399de2497b2fca4b4b00f78464e46de77e886bd5ba2",
+          "7fc34c7d84a3339071922a1a3eb91df8a0560b8ed334e9c1857bcf5be6f7db29"
+        ]
+      },
+      "convertRibbonToLabelmap": {
+        "dimensions": [277, 296, 195],
+        "filled": 3495612,
+        "hashes": [
+          "88fc076b2080d34fb005917f5c2f7599f5c1c2a3db51c3ee4ff6c5754e57b017"
+        ],
+        "spacing": [
+          0.12986038625240326, 0.12986038625240326, 0.12986038625240326
+        ],
+        "origin": [-23.75, -156.33999633789062, -511.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToSurface": {
+        "points": 1265,
+        "cells": 2510,
+        "hashes": [
+          "5890c825b78fcc110e6379297672e9b9491474a135ac9e2690514c2410da67d7",
+          "70d01b6a9f00b82a90751756810427bbc14bd748b0c3cc767de073c38d2a6782"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 305316,
+        "cells": 610644,
+        "hashes": [
+          "30018d9bf37d5f701e28232a83b726fd8bae1cffa5b984d5b33c2b9bc33aa31a",
+          "739bbefef9714035969e3e984b0899a06cba94edd0d3e5a769a2ae9d675cc007"
+        ]
+      },
+      "worker.convertSurfaceToVolumeLabelmap": {
+        "dimensions": [277, 296, 195],
+        "filled": 3484268,
+        "hashes": [
+          "2c3fd6a62d5fa12deafffd5faa8546be5bac110f4b0496fad4330b97a39e6aea"
+        ],
+        "spacing": [
+          0.12986038625240326, 0.12986038625240326, 0.12986038625240326
+        ],
+        "origin": [-23.75, -156.33999633789062, -511.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToVolumeLabelmap": {
+        "dimensions": [277, 296, 195],
+        "filled": 363733,
+        "hashes": [
+          "8ec32f3af5f3dcd5e359fef779a887831b6e443208cd509e7dce2acd13028fbf"
+        ],
+        "spacing": [
+          0.12986038625240326, 0.12986038625240326, 0.12986038625240326
+        ],
+        "origin": [-23.75, -156.33999633789062, -511.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      }
+    },
+    "BODY.dat": {
+      "convertContourRoiToSurface": {
+        "points": 207261,
+        "cells": 414505,
+        "hashes": [
+          "00f98fde1bb973c2753fd3b9c536f67f921a171b96c2dc9337b20477feba3869",
+          "534c5fe083a6cf84912f922213bd98638a22c5e3791dc7e3ba91636ecec526d7"
+        ]
+      },
+      "convertContourRoiToLabelmap": {
+        "dimensions": [256, 164, 380],
+        "filled": 7795521,
+        "hashes": [
+          "09ab4b1c5541f8c580b105cba7950663d35c3c09ad4052a7a49c05c65b12e956"
+        ],
+        "spacing": [1.4899877309799194, 1.4899877309799194, 1.4899877309799194],
+        "origin": [-191.97999572753906, -308.2799987792969, -706.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertLabelmapToSurface": {
+        "points": 353206,
+        "cells": 706078,
+        "hashes": [
+          "399820138a495e9951af3b17ed4297cb152375de66d91f609e470f2298434c00",
+          "ea62901581004dea174e9dd4b0aaf7e36d23ef71ddbdf73460c95cdb97dba8c9"
+        ]
+      },
+      "convertSurfaceToLabelmap": {
+        "dimensions": [256, 164, 380],
+        "filled": 7795521,
+        "hashes": [
+          "09ab4b1c5541f8c580b105cba7950663d35c3c09ad4052a7a49c05c65b12e956"
+        ],
+        "spacing": [1.4899877309799194, 1.4899877309799194, 1.4899877309799194],
+        "origin": [-191.97999572753906, -308.2799987792969, -706.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "convertContourRoiToRibbon": {
+        "points": 414828,
+        "cells": 413540,
+        "hashes": [
+          "f055116646a5772ec5ad4409190ec52ec0076019a63181ede6e7a19010812b20",
+          "6d9faa6979fcde2eef0e11031e31ffdf56951f835c334a0bfd55a1afe64b71f3"
+        ]
+      },
+      "convertRibbonToLabelmap": {
+        "dimensions": [256, 164, 380],
+        "filled": 7809954,
+        "hashes": [
+          "163225349bb71a5609cc80d6ea6f331f8e222f2074e787db38e490005ad72ac5"
+        ],
+        "spacing": [1.4899877309799194, 1.4899877309799194, 1.4899877309799194],
+        "origin": [-191.97999572753906, -308.2799987792969, -706.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToSurface": {
+        "points": 207261,
+        "cells": 414505,
+        "hashes": [
+          "00f98fde1bb973c2753fd3b9c536f67f921a171b96c2dc9337b20477feba3869",
+          "534c5fe083a6cf84912f922213bd98638a22c5e3791dc7e3ba91636ecec526d7"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 353206,
+        "cells": 706078,
+        "hashes": [
+          "399820138a495e9951af3b17ed4297cb152375de66d91f609e470f2298434c00",
+          "ea62901581004dea174e9dd4b0aaf7e36d23ef71ddbdf73460c95cdb97dba8c9"
+        ]
+      },
+      "worker.convertSurfaceToVolumeLabelmap": {
+        "dimensions": [256, 164, 380],
+        "filled": 7795521,
+        "hashes": [
+          "09ab4b1c5541f8c580b105cba7950663d35c3c09ad4052a7a49c05c65b12e956"
+        ],
+        "spacing": [1.4899877309799194, 1.4899877309799194, 1.4899877309799194],
+        "origin": [-191.97999572753906, -308.2799987792969, -706.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      },
+      "worker.convertContourToVolumeLabelmap": {
+        "dimensions": [256, 164, 380],
+        "filled": 7816916,
+        "hashes": [
+          "be96a17b9e504c70ca276c88140ac7a19d452954a8fbf9763befe97d8048c76c"
+        ],
+        "spacing": [1.4899877309799194, 1.4899877309799194, 1.4899877309799194],
+        "origin": [-191.97999572753906, -308.2799987792969, -706.25],
+        "direction": [1, 0, 0, 0, 1, 0, 0, 0, 1]
+      }
+    },
+    "body.nii.gz": {
+      "convertLabelmapToSurface": {
+        "points": 353206,
+        "cells": 706078,
+        "hashes": [
+          "715326b7adec1dd88457a4370b1625612bcea888c0db544518849fac50716d1f",
+          "ea62901581004dea174e9dd4b0aaf7e36d23ef71ddbdf73460c95cdb97dba8c9"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 353206,
+        "cells": 706078,
+        "hashes": [
+          "715326b7adec1dd88457a4370b1625612bcea888c0db544518849fac50716d1f",
+          "ea62901581004dea174e9dd4b0aaf7e36d23ef71ddbdf73460c95cdb97dba8c9"
+        ]
+      }
+    },
+    "segmentator.nii.gz": {
+      "convertLabelmapToSurface": {
+        "points": 323480,
+        "cells": 646908,
+        "hashes": [
+          "c1a9b64cc5d6fb46d0893be35df8eba08e8dfdff5a4962f02c128c91858e1fee",
+          "6efeed9dbab3eea9b9394da88e01e2d4239b790cd5b1148386bca7ebe95f6643"
+        ]
+      },
+      "convertLabelmapToSurface.single": {
+        "points": 79530,
+        "cells": 159060,
+        "hashes": [
+          "50189b97ebf6a9c857fde2b3cf04a12efce0bc89da8d2570d84cd0474e11b8b3",
+          "bb7e8630e4243e5d9410dfea632c3e09bde8d31bfa1fd9f43d9a45fa60a38bb0"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 79530,
+        "cells": 159060,
+        "hashes": [
+          "50189b97ebf6a9c857fde2b3cf04a12efce0bc89da8d2570d84cd0474e11b8b3",
+          "bb7e8630e4243e5d9410dfea632c3e09bde8d31bfa1fd9f43d9a45fa60a38bb0"
+        ]
+      }
+    },
+    "lungs.nii.gz": {
+      "convertLabelmapToSurface": {
+        "points": 701428,
+        "cells": 1402884,
+        "hashes": [
+          "4bbf381ab2d1220137bdd3e02e70ab31e6b15bb810b11c3f16a29e1d97de6787",
+          "ed4caca2165185c8d7302e96b8f98a44210cef5d7f6b0a65ad56963962e9ca75"
+        ]
+      },
+      "convertLabelmapToSurface.single": {
+        "points": 349452,
+        "cells": 698928,
+        "hashes": [
+          "c3071a0c5f03b7f2a047c8518704290c4b8ba0c137a39568cacfd8930220700b",
+          "1e5675f4a843ff0864fee9c476cd0c49dd0b15eed94ad6ebdc92aa3ad6667405"
+        ]
+      },
+      "worker.convertLabelmapToSurface": {
+        "points": 349452,
+        "cells": 698928,
+        "hashes": [
+          "c3071a0c5f03b7f2a047c8518704290c4b8ba0c137a39568cacfd8930220700b",
+          "1e5675f4a843ff0864fee9c476cd0c49dd0b15eed94ad6ebdc92aa3ad6667405"
+        ]
+      }
+    }
+  }
+}

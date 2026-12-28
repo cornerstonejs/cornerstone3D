@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "sliceFirst: migrate true to textureMode: 'auto' and false to '3d'. Use '2d' only for an explicit preference"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "setSliceFirst"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "sliceFirst: migrate true to textureMode: 'auto' and false to '3d'. Use '2d' only for an explicit preference"
+      },
+      "count": 1
+    }
+  ]
+}

@@ -1,16 +1,31 @@
-import { cache, Enums, eventTarget, type Types } from '@cornerstonejs/core';
-import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import type {
-  LabelmapToolOperationDataStack,
-  LabelmapToolOperationDataVolume,
-} from '../../../../types';
-import { getCurrentLabelmapImageIdForViewport } from '../../../../stateManagement/segmentation/segmentationState';
-import { getLabelmapActorEntry } from '../../../../stateManagement/segmentation/helpers';
 import {
-  getDynamicLabelmapTimePoint,
-  isDynamicLabelmapImageCovered,
-} from '../../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+  cache,
+  utilities,
+  Enums,
+  type VideoViewport,
+  type Types,
+  type PlanarViewport,
+} from '@cornerstonejs/core';
+import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import type { LabelmapToolOperationDataAny } from '../../../../types/LabelmapToolOperationData';
+import type { VolumePreparation } from '../BrushStrategy';
+import { frameReferenceOf } from '../../../../internal/frameStroke';
+import {
+  resolveLabelmapForSegment,
+  getLabelmapLayerImageId,
+} from '../../../../stateManagement/segmentation/labelmapModel';
+import { getIrregularLabelmapFrames } from '../../../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import { getSegmentation } from '../../../../stateManagement/segmentation/getSegmentation';
+import {
+  frameGeometry,
+  frameGrid,
+  volumeGrid,
+  resolveLabelmapGrid,
+  type LabelmapGrid,
+} from '../../../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { samePlane } from '../../../../stateManagement/segmentation/labelmapModel/labelmapReconstruction';
 import { getReferenceVolumeForSegmentationVolume } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentationVolume';
+import { getReferenceVolumeForSegmentation } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentation';
 
 /**
  * Data that brush / labelmap strategies need from the cache for one edit.
@@ -19,6 +34,8 @@ import { getReferenceVolumeForSegmentationVolume } from '../../../../utilities/s
  * `@cornerstonejs/core/node_modules/...` (TS2742).
  */
 export type StrategyData = {
+  imageId?: string;
+  volumeId?: string;
   segmentationImageData: vtkImageData;
   /**
    * Volume voxel managers still expose the recorded-write `boundsIJK` field
@@ -35,200 +52,173 @@ export type StrategyData = {
     | Types.IVoxelManager<Types.RGB>
     | undefined;
   imageData: vtkImageData | null | undefined;
+  /** The volume of `imageVoxelManager`, at the phase on display. */
+  imageVolume?: Types.IImageVolume;
+  /** See `LabelmapGrid.toShownSlice`. */
+  toShownSlice?: (point: Types.Point3) => Types.Point3;
 };
 
-/**
- * Get strategy data for volume viewport
- * @param operationData - The operation data containing volumeId and referencedVolumeId
- * @returns The strategy data for volume viewport or null if error
- */
-function getStrategyDataForVolumeViewport({
-  operationData,
-}): StrategyData | null {
-  const { volumeId } = operationData;
+type Input = LabelmapToolOperationDataAny & {
+  volumeId?: string;
+  imageId?: string;
+  referencedVolumeId?: string;
+  configuration?: { threshold?: { volumeId?: string } };
+  selection?: unknown;
+};
 
-  if (!volumeId) {
-    const event = new CustomEvent(Enums.Events.ERROR_EVENT, {
-      detail: {
-        type: 'Segmentation',
-        message: 'No volume id found for the segmentation',
-      },
-      cancelable: true,
-    });
-    eventTarget.dispatchEvent(event);
-    return null;
+type Preparation = {
+  ensureSegmentationVolumeFor3DManipulation?: (data: VolumePreparation) => void;
+  ensureImageVolumeFor3DManipulation?: (data: VolumePreparation) => void;
+};
+
+function editGrid(
+  data: Input,
+  viewport: Types.IViewport,
+  frameReference?: string
+): LabelmapGrid | undefined {
+  // Workers supply an explicit layer. A pointer gesture can split its
+  // backing layer between calls, so resolve its current binding each time.
+  const mask =
+    !data.selection &&
+    data.segmentationId &&
+    getSegmentation(data.segmentationId);
+  const layer =
+    mask &&
+    data.segmentIndex > 0 &&
+    resolveLabelmapForSegment(mask, data.segmentIndex);
+  if (frameReference) {
+    const imageId =
+      layer && getLabelmapLayerImageId(layer, { imageId: frameReference });
+    return imageId && frameGrid(imageId, viewport);
   }
-
-  const segmentationVolume = cache.getVolume(volumeId);
-  const imageVolume = getReferenceVolumeForSegmentationVolume(volumeId);
-
-  if (!segmentationVolume || !imageVolume) {
-    return null;
+  if (layer) {
+    const grid = resolveLabelmapGrid(mask, layer, viewport);
+    if (data.volumeId && !grid?.volume) return;
+    const frames =
+      layer.imageIds ?? getIrregularLabelmapFrames(layer)?.imageIds;
+    if (
+      data.imageId &&
+      grid?.imageId &&
+      frames?.includes(data.imageId) &&
+      data.imageId !== grid.imageId
+    )
+      return;
+    return grid;
   }
-
-  // The image shows a time point that the 4D labelmap does not cover.
-  const currentImageIds = (
-    imageVolume as { getCurrentDimensionGroupImageIds?: () => string[] }
-  ).getCurrentDimensionGroupImageIds?.();
-  if (
-    currentImageIds?.length &&
-    !isDynamicLabelmapImageCovered(segmentationVolume, currentImageIds[0])
-  ) {
-    return null;
-  }
-
-  const { imageData: segmentationImageData } = segmentationVolume;
-  // A 4D labelmap edits through the voxel manager of one time point, so that
-  // the undo memo restores that time point.
-  const segmentationVoxelManager =
-    getDynamicLabelmapTimePoint(segmentationVolume)?.voxelManager ??
-    segmentationVolume.voxelManager;
-  const { voxelManager: imageVoxelManager, imageData } = imageVolume;
-
-  return {
-    segmentationImageData,
-    segmentationVoxelManager,
-    segmentationScalarData: null,
-    imageScalarData: null,
-    imageVoxelManager,
-    imageData,
-  } as StrategyData;
+  if (data.volumeId)
+    return volumeGrid(cache.getVolume(data.volumeId), viewport);
+  const frame = data.imageId && cache.getImage(data.imageId);
+  if (frame?.voxelManager)
+    return {
+      imageId: data.imageId,
+      imageData: frameGeometry(frame, viewport),
+      voxelManager: frame.voxelManager as Types.IVoxelManager<number>,
+    };
 }
 
-/**
- * Get strategy data for stack viewport
- * @param operationData - The operation data containing segmentationId and imageId
- * @param viewport - The viewport instance
- * @returns The strategy data for stack viewport or null if error
- */
-function getStrategyDataForStackViewport({
-  operationData,
-  viewport,
-  strategy,
-}): StrategyData | null {
-  const { segmentationId } = operationData as LabelmapToolOperationDataStack;
-
-  let segmentationImageData;
-  let segmentationVoxelManager;
-  let getSegmentationScalarData: () => unknown;
-  let imageScalarData;
-  let imageVoxelManager;
-  let imageData;
-  if (strategy.ensureSegmentationVolumeFor3DManipulation) {
-    // Todo: I don't know how to handle this, seems like strategies cannot return anything
-    // and just manipulate the operationData?
-    strategy.ensureSegmentationVolumeFor3DManipulation({
-      operationData,
-      viewport,
-    });
-
-    segmentationVoxelManager = operationData.segmentationVoxelManager;
-    if (!segmentationVoxelManager) {
-      return null;
-    }
-    segmentationImageData = operationData.segmentationImageData;
-    getSegmentationScalarData = () => null;
-  } else {
-    const labelmapImageId = getCurrentLabelmapImageIdForViewport(
-      viewport.id,
-      segmentationId
-    );
-    if (!labelmapImageId) {
-      return null;
-    }
-    const actorEntry = getLabelmapActorEntry(
-      viewport.id,
-      segmentationId,
-      labelmapImageId
-    );
-
-    if (!actorEntry) {
-      return null;
-    }
-    const currentSegImage = cache.getImage(labelmapImageId);
-    segmentationImageData = actorEntry.actor.getMapper().getInputData();
-    segmentationVoxelManager = currentSegImage.voxelManager;
-
-    const currentSegmentationImageId = operationData.imageId;
-
-    const segmentationImage = cache.getImage(currentSegmentationImageId);
-    if (!segmentationImage) {
-      return null;
-    }
-    // A thunk, not a call: on an RLE backed labelmap image `getPixelData()`
-    // expands the whole frame, and `getStrategyData` runs on every pointer move
-    // of a brush. No caller reads `segmentationScalarData` today, so the eager
-    // call bought a full frame decode and a frame sized allocation per event.
-    // The thunk keeps the field available for a caller that does want it.
-    getSegmentationScalarData = () => segmentationImage.getPixelData?.();
-  }
-
-  if (strategy.ensureImageVolumeFor3DManipulation) {
-    strategy.ensureImageVolumeFor3DManipulation({
-      operationData,
-      viewport,
-    });
-
-    imageVoxelManager = operationData.imageVoxelManager;
-    imageScalarData = operationData.imageScalarData;
-    imageData = operationData.imageData;
-  } else {
-    const currentImageId = viewport.getCurrentImageId();
-    if (!currentImageId) {
-      return null;
-    }
-
-    const image = cache.getImage(currentImageId);
-    imageData = image ? null : viewport.getImageData();
-
-    // VERY IMPORTANT
-    // This is the pixel data of the image that is being segmented in the cache
-    // and we need to use this to for the modification
-    imageScalarData = image?.getPixelData() || imageData.getScalarData();
-    imageVoxelManager = image?.voxelManager;
-  }
-
-  return {
-    segmentationImageData,
-    get segmentationScalarData() {
-      return getSegmentationScalarData();
-    },
-    imageScalarData,
-    segmentationVoxelManager,
-    imageVoxelManager,
-    imageData,
-  } as StrategyData;
-}
-
-/**
- * Get strategy data based on viewport type
- * @param params - Object containing operationData and viewport
- * @returns The strategy data or null if error
- */
-function getStrategyData({
-  operationData,
+/** Resolve intensity separately. Geometry-only edits have no intensity dependency. */
+export function getStrategyData({
+  operationData: data,
   viewport,
   strategy,
 }: {
-  operationData:
-    | LabelmapToolOperationDataStack
-    | LabelmapToolOperationDataVolume;
-  viewport?: Types.IStackViewport | Types.IVolumeViewport;
-  strategy: unknown;
+  operationData: Input;
+  viewport?: Types.IViewport;
+  strategy: Preparation;
 }): StrategyData | null {
-  if (!operationData) {
-    return null;
+  if (!data) return null;
+  const frameReference = frameReferenceOf(data);
+  const mask = editGrid(data, viewport, frameReference);
+  if (!mask) return null;
+  const image = mask.imageId && cache.getImage(mask.imageId);
+  const sourceId =
+    data.configuration?.threshold?.volumeId ?? data.referencedVolumeId;
+  const reference = sourceId
+    ? cache.getVolume(sourceId)
+    : mask.volume &&
+      (getReferenceVolumeForSegmentationVolume(mask.volume.volumeId) ??
+        // A grid derived from individual frames may be the first volume
+        // created. Only an intensity-dependent edit needs the source grid.
+        (data.configuration?.threshold && data.segmentationId
+          ? getReferenceVolumeForSegmentation(data.segmentationId, {
+              viewport,
+              segmentIndex: data.segmentIndex,
+            })
+          : undefined));
+  const source = reference && utilities.getViewportVolume(viewport, reference);
+  let imageVoxelManager =
+    source?.voxelManager as StrategyData['imageVoxelManager'];
+  let imageData = source?.imageData;
+  let sourceFrame: Types.IImage;
+  if (!source && !sourceId) {
+    if (strategy.ensureImageVolumeFor3DManipulation && !image) {
+      const preparation: VolumePreparation = {
+        operationData: { ...data },
+        viewport: viewport as PlanarViewport,
+      };
+      strategy.ensureImageVolumeFor3DManipulation(preparation);
+      imageVoxelManager = preparation.operationData.imageVoxelManager;
+      imageData = preparation.operationData.imageData;
+    } else if (
+      viewport?.type === Enums.ViewportType.VIDEO &&
+      data.configuration?.threshold
+    ) {
+      // Video intensity belongs to the decoded frame at the current time.
+      // Both grids are expressed in video pixels. A frame can have no image
+      // loader entry, unlike a DICOM frame.
+      const frame = (viewport as VideoViewport).getImageData();
+      const [width, height] = mask.imageData.getDimensions();
+      const pixels = frame?.voxelManager;
+      if (pixels?.dimensions[0] !== width || pixels.dimensions[1] !== height)
+        return null;
+      imageVoxelManager = pixels;
+      imageData = mask.imageData;
+    } else if (image) {
+      const id =
+        frameReference ??
+        image.referencedImageId ??
+        (viewport as PlanarViewport)?.getCurrentImageId?.();
+      sourceFrame = id && cache.getImage(id);
+      if (sourceFrame) {
+        imageVoxelManager = sourceFrame.voxelManager;
+        // The mask image can show on the plane of another series, beside its own
+        // place. Its source goes with it.
+        imageData = samePlane(mask.imageId, sourceFrame.imageId)
+          ? mask.imageData
+          : frameGeometry(sourceFrame, viewport);
+      }
+    }
   }
-
   if (
-    ('volumeId' in operationData && operationData.volumeId != null) ||
-    ('referencedVolumeId' in operationData &&
-      operationData.referencedVolumeId != null)
-  ) {
-    return getStrategyDataForVolumeViewport({ operationData });
-  }
-
-  return getStrategyDataForStackViewport({ operationData, viewport, strategy });
+    (data.selection ||
+      data.configuration?.threshold ||
+      strategy.ensureImageVolumeFor3DManipulation) &&
+    !imageVoxelManager
+  )
+    return null;
+  if (
+    source?.metadata?.FrameOfReferenceUID &&
+    mask.volume?.metadata?.FrameOfReferenceUID &&
+    source.metadata.FrameOfReferenceUID !==
+      mask.volume.metadata.FrameOfReferenceUID &&
+    data.configuration?.threshold
+  )
+    return null;
+  return {
+    segmentationImageData: mask.imageData,
+    segmentationVoxelManager: mask.voxelManager,
+    // Accessing getPixelData eagerly would expand an entire RLE frame on every move.
+    get segmentationScalarData() {
+      return image?.getPixelData?.() ?? null;
+    },
+    get imageScalarData() {
+      return sourceFrame?.getPixelData?.() ?? null;
+    },
+    imageVoxelManager,
+    imageData,
+    imageVolume: source,
+    toShownSlice: mask.toShownSlice,
+    imageId: mask.imageId,
+    volumeId: mask.volume?.volumeId,
+  };
 }
-
-export { getStrategyData };

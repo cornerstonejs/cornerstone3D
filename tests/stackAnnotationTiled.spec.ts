@@ -1,14 +1,13 @@
+import { visitTiledExample } from './utils/visitTiledExample';
 import { test } from 'playwright-test-coverage';
 import {
-  visitExample,
   checkForCanvasSnapshot,
   screenShotPaths,
   simulateDrag,
 } from './utils/index';
 
-test.beforeEach(async ({ page, context }) => {
-  await context.addInitScript(() => (window.IS_TILED = true));
-  await visitExample(page, 'stackAnnotationTools', 1500);
+test.beforeEach(async ({ page }) => {
+  await visitTiledExample(page, 'stackAnnotationTools', 1500);
 });
 
 test.describe('Stack Annotation Tools - Tiled', async () => {

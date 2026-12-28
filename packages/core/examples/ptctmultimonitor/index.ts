@@ -1,20 +1,22 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setPetTransferFunctionForVolumeActor,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 const {
@@ -45,7 +47,7 @@ const SecondStudyID =
 const ThirdStudyID = `1.3.6.1.4.1.9328.50.17.15423521354819720574322014551955370036`;
 
 // Common configuration
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 const wadoRsRoot = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
 const renderingEngineId = 'myRenderingEngine';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
@@ -63,6 +65,22 @@ const volumeIds = {
   study3: {
     ct: `${volumeLoaderScheme}:CT_VOLUME_STUDY3`,
     pt: `${volumeLoaderScheme}:PT_VOLUME_STUDY3`,
+  },
+};
+
+/** The display set ids of each study. */
+const displaySetIds = {
+  study1: {
+    ct: 'ptctmultimonitor:study1:ct',
+    pt: 'ptctmultimonitor:study1:pt',
+  },
+  study2: {
+    ct: 'ptctmultimonitor:study2:ct',
+    pt: 'ptctmultimonitor:study2:pt',
+  },
+  study3: {
+    ct: 'ptctmultimonitor:study3:ct',
+    pt: 'ptctmultimonitor:study3:pt',
   },
 };
 
@@ -307,7 +325,7 @@ const resizeObserver = new ResizeObserver(() => {
   renderingEngine = getRenderingEngine(renderingEngineId);
 
   if (renderingEngine) {
-    renderingEngine.resize(true, false);
+    renderingEngine.resize(true);
   }
 });
 
@@ -575,43 +593,61 @@ function setUpSynchronizersForStudy(studyKey) {
   });
 }
 
-// Initialize camera synchronization
-function initCameraSynchronization(sViewport, tViewport) {
-  const camera = sViewport.getCamera();
-  tViewport.setCamera(camera);
+/**
+ * Puts the target viewport at the position of the source viewport along the
+ * normal: the target volume takes the point at the centre of the source and
+ * draws its slice nearest to it, as the camera position synchronizer moves
+ * the panes of its group, so a target of coarse slices does not move the
+ * panes of fine slices to the centre of its own slice. The synchronizer gives
+ * the panes of its group one parallel scale and one world point at the
+ * centre of the canvas, also to a pane that joins the group at its mount, and
+ * moves no pane along its normal for a zoom, a pan or a resize; the slice
+ * that a pane opens on is the application's to choose.
+ */
+function initCameraSynchronization(
+  sViewport: PlanarViewport,
+  tViewport: PlanarViewport
+) {
+  const point = sViewport.getResolvedView()?.toICamera().focalPoint;
+
+  if (point) {
+    tViewport.setViewState({
+      slice: { kind: 'volumePoint', sliceWorldPoint: point },
+    });
+  }
 }
 
 // Initialize camera sync for a study
 function initializeCameraSyncForStudy(studyKey) {
   const studyViewportIds = viewportIds[studyKey];
 
-  const axialCtViewport = renderingEngine.getViewport(
+  const axialCtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.CT.AXIAL
   );
-  const sagittalCtViewport = renderingEngine.getViewport(
+  const sagittalCtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.CT.SAGITTAL
   );
-  const coronalCtViewport = renderingEngine.getViewport(
+  const coronalCtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.CT.CORONAL
   );
 
-  const axialPtViewport = renderingEngine.getViewport(
+  const axialPtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.PT.AXIAL
   );
-  const sagittalPtViewport = renderingEngine.getViewport(
+  const sagittalPtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.PT.SAGITTAL
   );
-  const coronalPtViewport = renderingEngine.getViewport(
+  const coronalPtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.PT.CORONAL
   );
 
-  const axialFusionViewport = renderingEngine.getViewport(
+  const axialFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.FUSION.AXIAL
   );
-  const sagittalFusionViewport = renderingEngine.getViewport(
+  const sagittalFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.FUSION.SAGITTAL
   );
-  const coronalFusionViewport = renderingEngine.getViewport(
+  const coronalFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.FUSION.CORONAL
   );
 
@@ -652,7 +688,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
   const viewportInputArray = [
     {
       viewportId: studyViewportIds.CT.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_1_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -660,7 +696,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.CT.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_1_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -668,7 +704,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.CT.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_1_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -676,7 +712,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PT.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_2_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -685,7 +721,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PT.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_2_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -694,7 +730,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PT.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_2_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -703,7 +739,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.FUSION.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_3_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -711,7 +747,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.FUSION.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_3_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -719,7 +755,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.FUSION.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_3_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -727,7 +763,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PETMIP.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_mip,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -739,19 +775,40 @@ function createViewportInputArrayForStudy(config, studyIndex) {
   return viewportInputArray;
 }
 
+/**
+ * Shows display sets in each of the viewports, the first as the source, and
+ * sets the presentation of each.
+ */
+async function showDisplaySets(
+  entries: Array<{ displaySetId: string; presentation: object }>,
+  targetViewportIds: string[]
+) {
+  await Promise.all(
+    targetViewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets(
+        ...entries.map(({ displaySetId }) => ({ displaySetId }))
+      );
+      entries.forEach(({ displaySetId, presentation }) => {
+        viewport.setDisplaySetAppearance(displaySetId, presentation);
+      });
+    })
+  );
+}
+
 // Set up display for a study
 async function setUpDisplayForStudy(config, studyIndex) {
   const studyKey = config.studyKey;
   const studyViewportIds = viewportIds[studyKey];
-  const studyVolumeIds = volumeIds[studyKey];
+  const studyDisplaySetIds = displaySetIds[studyKey];
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.ct,
-        callback: setCtTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.ct,
+        presentation: ctPresentation(),
       },
     ],
     [
@@ -761,12 +818,11 @@ async function setUpDisplayForStudy(config, studyIndex) {
     ]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.pt,
-        callback: setPetTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.pt,
+        presentation: petPresentation(),
       },
     ],
     [
@@ -776,16 +832,15 @@ async function setUpDisplayForStudy(config, studyIndex) {
     ]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.ct,
-        callback: setCtTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.ct,
+        presentation: ctPresentation(),
       },
       {
-        volumeId: studyVolumeIds.pt,
-        callback: setPetColorMapTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.pt,
+        presentation: petColorMapPresentation(),
       },
     ],
     [
@@ -805,14 +860,15 @@ async function setUpDisplayForStudy(config, studyIndex) {
       ptVolumeDimensions[2] * ptVolumeDimensions[2]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.pt,
-        callback: setPetTransferFunctionForVolumeActor,
-        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-        slabThickness,
+        displaySetId: studyDisplaySetIds.pt,
+        presentation: {
+          ...petPresentation(),
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          slabThickness,
+        },
       },
     ],
     [studyViewportIds.PETMIP.CORONAL]
@@ -881,16 +937,18 @@ async function run() {
       { imageIds: ptImageIds }
     );
 
+    displaySetRegistry.add(displaySetIds[studyKey].ct, {
+      imageIds: ctImageIds,
+      volumeId: volumeIds[studyKey].ct,
+    });
+    displaySetRegistry.add(displaySetIds[studyKey].pt, {
+      imageIds: ptImageIds,
+      volumeId: volumeIds[studyKey].pt,
+    });
+
     // Load volumes
     volumes[studyKey].ct.load();
     volumes[studyKey].pt.load();
-  }
-
-  // Set up tool groups and synchronizers for each study
-  for (const config of studyConfigs) {
-    const studyKey = config.studyKey;
-    setUpToolGroupsForStudy(studyKey);
-    setUpSynchronizersForStudy(studyKey);
   }
 
   // Collect all viewport configurations
@@ -902,6 +960,13 @@ async function run() {
 
   // Set all viewports at once
   renderingEngine.setViewports(allViewportInputs);
+
+  // Set up tool groups and synchronizers for each study
+  for (const config of studyConfigs) {
+    const studyKey = config.studyKey;
+    setUpToolGroupsForStudy(studyKey);
+    setUpSynchronizersForStudy(studyKey);
+  }
 
   // Set up displays for all studies
   for (let i = 0; i < studyConfigs.length; i++) {

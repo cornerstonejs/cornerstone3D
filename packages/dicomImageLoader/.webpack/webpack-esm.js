@@ -37,10 +37,6 @@ const config = {
   },
   resolve: {
     extensions: ['.ts', '.js'],
-    fallback: {
-      fs: false,
-      path: false,
-    },
   },
   module: {
     noParse: [/(codecs)/],

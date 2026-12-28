@@ -10,6 +10,27 @@ import { EPSILON } from '../constants';
 import type IImage from '../types/IImage';
 import { buildMetadata } from './buildMetadata';
 import type { VOILUTFunctionType } from '../enums';
+import { getImageAxes, getImageFrame, warnOfInvalidFrame } from './imageFrame';
+
+/** @internal A referenced frame may have no usable orientation. Never
+ * manufacture an axial plane for a measurement with incomplete metadata. */
+export function imagePlaneNormal(plane?: ImagePlaneModule): Point3 | undefined {
+  if (!plane || plane.usingDefaultValues) return;
+  const orientation = plane.imageOrientationPatient;
+  const row =
+    plane.rowCosines ??
+    (orientation &&
+      ([orientation[0], orientation[1], orientation[2]] as Point3));
+  const column =
+    plane.columnCosines ??
+    (orientation &&
+      ([orientation[3], orientation[4], orientation[5]] as Point3));
+  const axes = getImageAxes(row, column);
+  if (axes.directionState === 'missing' || axes.directionState === 'unusable')
+    return;
+  const normal = vec3.cross([0, 0, 0], axes.rowCosines, axes.columnCosines);
+  return vec3.normalize(normal, normal) as Point3;
+}
 
 type ReturnImageDataMetadata = {
   imagePlaneModule: ImagePlaneModule;
@@ -48,13 +69,10 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
     calibration,
   } = buildMetadata(image);
 
-  let { rowCosines, columnCosines } = imagePlaneModule;
+  const frame = getImageFrame(imagePlaneModule);
+  const { rowCosines, columnCosines, origin } = frame;
 
-  // if null or undefined
-  if (rowCosines == null || columnCosines == null) {
-    rowCosines = [1, 0, 0] as Point3;
-    columnCosines = [0, 1, 0] as Point3;
-  }
+  warnOfInvalidFrame(image.imageId, imagePlaneModule, frame);
 
   const rowCosineVec = vec3.fromValues(
     rowCosines[0],
@@ -68,12 +86,6 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
   );
   const scanAxisNormal = vec3.create();
   vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);
-
-  let origin = imagePlaneModule.imagePositionPatient;
-  // if null or undefined
-  if (origin == null) {
-    origin = [0, 0, 0];
-  }
 
   const xSpacing =
     imagePlaneModule.columnPixelSpacing || image.columnPixelSpacing;
@@ -97,7 +109,7 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
   }
   const numberOfComponents =
     image.numberOfComponents ||
-    _getNumCompsFromPhotometricInterpretation(
+    getNumCompsFromPhotometricInterpretation(
       imagePixelModule.photometricInterpretation
     );
 
@@ -122,10 +134,11 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
 /**
  * Calculates number of components based on the dicom metadata
  *
+ * @internal
  * @param photometricInterpretation - string dicom tag
  * @returns number representing number of components
  */
-function _getNumCompsFromPhotometricInterpretation(
+export function getNumCompsFromPhotometricInterpretation(
   photometricInterpretation: string
 ): number {
   // TODO: this function will need to have more logic later

@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "getStackViewports: this pre-5.x accessor is gone. Look up the intended viewport by ID with getViewport(viewportId). A PlanarViewport can display both stacks and volumes"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "getVolumeViewports: this pre-5.x accessor is gone. Look up the intended viewport by ID with getViewport(viewportId). A PlanarViewport can display both stacks and volumes"
+      },
+      "count": 1
+    }
+  ]
+}

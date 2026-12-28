@@ -1,4 +1,4 @@
-import { getWebWorkerManager } from '@cornerstonejs/core';
+import { getWebWorkerManager, type Types } from '@cornerstonejs/core';
 import { WorkerTypes } from '../../enums';
 import { registerComputeWorker } from '../registerComputeWorker';
 import {
@@ -8,67 +8,77 @@ import {
   prepareStackDataForWorker,
 } from './utilsForWorker';
 
+export type SegmentBidirectional = {
+  segmentIndex: number;
+  majorAxis: [Types.Point3, Types.Point3];
+  minorAxis: [Types.Point3, Types.Point3];
+  maxMajor: number;
+  maxMinor: number;
+};
+
 /**
- * Get largest bidirectional measurements for segmentation
- * @param segmentationId - The segmentation ID
- * @param segmentIndices - The segment indices
- * @param mode - The computation mode
- * @returns Bidirectional measurement data
+ * Largest pair of perpendicular axes for each segment in the displayed
+ * group. With collective mode, measure the union once, using the first
+ * segment's index. Empty segments have no result.
  */
 export async function getSegmentLargestBidirectional({
   segmentationId,
   segmentIndices,
+  viewport,
   mode = 'individual',
-}) {
-  // Todo: handle the 'collective' mode where segment indices are merged together
+}: {
+  segmentationId: string;
+  segmentIndices: number | number[];
+  viewport?: Types.IViewport;
+  mode?: 'individual' | 'collective';
+}): Promise<SegmentBidirectional[]> {
   registerComputeWorker();
-
+  const tasks = getSegmentationDataForWorker(
+    segmentationId,
+    segmentIndices,
+    viewport,
+    mode
+  );
+  if (!tasks?.length) return [];
   triggerWorkerProgress(WorkerTypes.COMPUTE_LARGEST_BIDIRECTIONAL, 0);
-
-  const segData = getSegmentationDataForWorker(segmentationId, segmentIndices);
-
-  if (!segData) {
-    return;
+  try {
+    const results = await Promise.all(
+      tasks.map((task) =>
+        task.reconstructableVolume
+          ? calculateVolumeBidirectional(task)
+          : calculateStackBidirectional(task)
+      )
+    );
+    return results.flat();
+  } finally {
+    triggerWorkerProgress(WorkerTypes.COMPUTE_LARGEST_BIDIRECTIONAL, 100);
   }
-
-  const { operationData, segImageIds, reconstructableVolume, indices } =
-    segData;
-
-  const bidirectionalData = reconstructableVolume
-    ? await calculateVolumeBidirectional({
-        operationData,
-        indices,
-        mode,
-      })
-    : await calculateStackBidirectional({
-        segImageIds,
-        indices,
-        mode,
-      });
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_LARGEST_BIDIRECTIONAL, 100);
-
-  return bidirectionalData;
 }
 
 /**
  * Calculate bidirectional measurements for a volume
  * @param operationData - The operation data
  * @param indices - The segment indices
- * @param mode - The computation mode
  * @returns Bidirectional measurement data
  */
-async function calculateVolumeBidirectional({ operationData, indices, mode }) {
+async function calculateVolumeBidirectional({ operationData, indices }) {
   // Get the strategy data
   const strategyData = prepareVolumeStrategyDataForWorker(operationData);
 
+  if (!strategyData) return [];
   const { segmentationVoxelManager, segmentationImageData } = strategyData;
 
-  const segmentationScalarData =
-    segmentationVoxelManager.getCompleteScalarDataArray();
+  const slices = operationData.selection.maskedSlices(
+    segmentationVoxelManager,
+    segmentationImageData
+  );
+  if (!slices)
+    throw new Error(
+      'Incomplete labelmap data for ' + operationData.segmentationId
+    );
 
   const segmentationInfo = {
-    scalarData: segmentationScalarData,
+    slices,
     dimensions: segmentationImageData.getDimensions(),
     spacing: segmentationImageData.getSpacing(),
     origin: segmentationImageData.getOrigin(),
@@ -81,7 +91,6 @@ async function calculateVolumeBidirectional({ operationData, indices, mode }) {
     {
       segmentationInfo,
       indices,
-      mode,
     }
   );
 
@@ -92,12 +101,21 @@ async function calculateVolumeBidirectional({ operationData, indices, mode }) {
  * Calculate bidirectional measurements for a stack
  * @param segImageIds - The segmentation image IDs
  * @param indices - The segment indices
- * @param mode - The computation mode
  * @returns Bidirectional measurement data
  */
-async function calculateStackBidirectional({ segImageIds, indices, mode }) {
+async function calculateStackBidirectional({
+  segImageIds,
+  indices,
+  operationData,
+}) {
   // Get segmentation and image info for each image in the stack
   const { segmentationInfo } = prepareStackDataForWorker(segImageIds);
+  segmentationInfo.forEach((frame, i) => {
+    frame.scalarData = operationData.selection.slice(
+      frame.scalarData,
+      segImageIds[i]
+    );
+  });
 
   const bidirectionalData = await getWebWorkerManager().executeTask(
     'compute',
@@ -105,7 +123,6 @@ async function calculateStackBidirectional({ segImageIds, indices, mode }) {
     {
       segmentationInfo,
       indices,
-      mode,
       isStack: true,
     }
   );

@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation. Check the indirect segment rows, including active: false"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation. Check the indirect segment rows, including active: false"
+      },
+      "count": 1
+    }
+  ]
+}

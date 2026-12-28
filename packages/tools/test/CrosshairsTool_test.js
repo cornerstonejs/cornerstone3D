@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -10,7 +11,6 @@ const {
   metaData,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
   imageLoader,
   getEnabledElement,
 } = cornerstone3D;
@@ -38,6 +38,21 @@ const { fakeMetaDataProvider, fakeVolumeLoader, createNormalizedMouseEvent } =
 
 const renderingEngineId = utilities.uuidv4();
 
+/**
+ * The index of the point where the middle slices of the axial, sagittal and
+ * coronal views meet: each view opens on its middle slice counted along the
+ * view, `floor(N / 2)`. The sagittal normal follows i; the coronal and the
+ * axial normals point against j and k, so their middle slice counts from the
+ * last voxel plane.
+ */
+function getMiddleOfViews([columns, rows, slices]) {
+  return [
+    Math.floor(columns / 2),
+    rows - 1 - Math.floor(rows / 2),
+    slices - 1 - Math.floor(slices / 2),
+  ];
+}
+
 const viewportIds = ['VIEWPORT1', 'VIEWPORT2', 'VIEWPORT3'];
 
 const volumeId = testUtils.encodeVolumeIdInfo({
@@ -49,6 +64,34 @@ const volumeId = testUtils.encodeVolumeIdInfo({
   xSpacing: 1,
   ySpacing: 1,
 });
+
+/**
+ * A world point moved along the view normal of each viewport to the centre
+ * of the nearest slice of the volume, in steps of the spacing of the volume
+ * along that normal. A next viewport shows a volume slice on a slice centre,
+ * so the centre of the crosshairs lies on a slice centre of every viewport.
+ * The first voxel of the volume, at its origin, is a slice centre.
+ */
+function moveToSliceCentres(worldPoint, volume, viewports) {
+  return viewports.reduce(
+    (point, viewport) => {
+      const { viewPlaneNormal } = viewport.getResolvedView().toICamera();
+      const spacing = utilities.getSpacingInNormalDirection(
+        volume,
+        viewPlaneNormal
+      );
+      const distance = point.reduce(
+        (sum, value, axis) =>
+          sum + (value - volume.origin[axis]) * viewPlaneNormal[axis],
+        0
+      );
+      const step = Math.round(distance / spacing) * spacing - distance;
+
+      return point.map((value, axis) => value + step * viewPlaneNormal[axis]);
+    },
+    [...worldPoint]
+  );
+}
 
 describe('Cornerstone Tools: ', () => {
   let renderingEngine;
@@ -82,7 +125,7 @@ describe('Cornerstone Tools: ', () => {
       renderingEngine,
       [
         {
-          viewportType: ViewportType.ORTHOGRAPHIC,
+          viewportType: ViewportType.PLANAR,
           width: 512,
           height: 128,
           viewportId: viewportIds[0],
@@ -90,7 +133,7 @@ describe('Cornerstone Tools: ', () => {
           orientation: Enums.OrientationAxis.AXIAL,
         },
         {
-          viewportType: ViewportType.ORTHOGRAPHIC,
+          viewportType: ViewportType.PLANAR,
           width: 512,
           height: 128,
           viewportId: viewportIds[1],
@@ -98,7 +141,7 @@ describe('Cornerstone Tools: ', () => {
           orientation: Enums.OrientationAxis.SAGITTAL,
         },
         {
-          viewportType: ViewportType.ORTHOGRAPHIC,
+          viewportType: ViewportType.PLANAR,
           width: 512,
           height: 128,
           viewportId: viewportIds[2],
@@ -122,13 +165,11 @@ describe('Cornerstone Tools: ', () => {
       const vp = renderingEngine.getViewport(viewportIds[0]);
       const { imageData } = vp.getImageData();
 
-      const indexMiddle = imageData
-        .getDimensions()
-        .map((s) => Math.floor(s / 2));
+      const indexMiddle = getMiddleOfViews(imageData.getDimensions());
 
       const imageCenterWorld = imageData.indexToWorld(indexMiddle);
 
-      const crosshairAnnotations = annotation.state.getAnnotations(
+      const crosshairAnnotations = getToolAnnotations(
         CrosshairsTool.toolName,
         elements[0]
       );
@@ -168,9 +209,9 @@ describe('Cornerstone Tools: ', () => {
 
     try {
       createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
+        testUtils.setVolumesOnNextViewports(
           renderingEngine,
-          [{ volumeId: volumeId }],
+          [volumeId],
           viewportIds
         );
         renderingEngine.render();
@@ -180,156 +221,12 @@ describe('Cornerstone Tools: ', () => {
     }
   });
 
-  // Todo: see what is wrong here
-  // it('Should successfully jump to move the crosshairs', (done) => {
-  //   const elements = testUtils.createViewports(
-  //     renderingEngine,
-  //     [
-  //       {
-  //         viewportType: ViewportType.ORTHOGRAPHIC,
-  //         width: 512,
-  //         height: 128,
-  //         viewportId: viewportIds[0],
-  //         background: [1, 0, 1],
-  //         orientation: Enums.OrientationAxis.AXIAL,
-  //       },
-  //       {
-  //         viewportType: ViewportType.ORTHOGRAPHIC,
-  //         width: 512,
-  //         height: 128,
-  //         viewportId: viewportIds[1],
-  //         background: [1, 0, 1],
-  //         orientation: Enums.OrientationAxis.SAGITTAL,
-  //       },
-  //       {
-  //         viewportType: ViewportType.ORTHOGRAPHIC,
-  //         width: 512,
-  //         height: 128,
-  //         viewportId: viewportIds[2],
-  //         background: [1, 0, 1],
-  //         orientation: Enums.OrientationAxis.CORONAL,
-  //       },
-  //     ],
-  //     3
-  //   );
-
-  //   let canvasesRendered = 0;
-  //   let annotationRendered = 0;
-  //   let p1;
-
-  //   const crosshairsEventHandler = () => {
-  //     annotationRendered += 1;
-
-  //     if (annotationRendered !== 3) {
-  //       return;
-  //     }
-
-  //     const crosshairAnnotationsAfter = annotation.state.getAnnotations(
-  //       CrosshairsTool.toolName,
-  //       elements[0]
-  //     );
-  //     const axialCanvasToolCenter =
-  //       crosshairAnnotationsAfter[0].data.handles.toolCenter;
-
-  //     crosshairAnnotationsAfter.forEach((crosshairAnnotation) => {
-  //       expect(crosshairAnnotation.metadata.cameraFocalPoint).toBeDefined();
-  //       crosshairAnnotation.data.handles.toolCenter.forEach((p, i) => {
-  //         expect(p).toBeCloseTo(p1[i], 3);
-  //         expect(p).toBeCloseTo(axialCanvasToolCenter[i], 3);
-  //         annotation.state.removeAnnotation(crosshairAnnotation.annotationUID);
-  //       });
-  //     });
-  //     done();
-  //   };
-
-  //   const renderEventHandler = () => {
-  //     canvasesRendered += 1;
-
-  //     if (canvasesRendered !== 3) {
-  //       return;
-  //     }
-
-  //     elements.forEach((element) => {
-  //       element.addEventListener(
-  //         csToolsEvents.ANNOTATION_RENDERED,
-  //         crosshairsEventHandler
-  //       );
-  //     });
-
-  //     // Perform the jump action
-  //     const vp1 = renderingEngine.getViewport(viewportIds[0]);
-  //     const { imageData } = vp1.getImageData();
-
-  //     const crosshairAnnotations = annotation.state.getAnnotations(
-  //       CrosshairsTool.toolName,
-  //       elements[0]
-  //     );
-
-  //     const currentWorldLocation =
-  //       crosshairAnnotations[0].data.handles.toolCenter;
-  //     const currentIndexLocation = transformWorldToIndex(
-  //       imageData,
-  //       currentWorldLocation
-  //     );
-
-  //     const jumpIndexLocation = [
-  //       currentIndexLocation[0] + 20,
-  //       currentIndexLocation[1] + 20,
-  //       currentIndexLocation[2],
-  //     ];
-
-  //     const {
-  //       pageX: pageX1,
-  //       pageY: pageY1,
-  //       clientX: clientX1,
-  //       clientY: clientY1,
-  //       worldCoord: worldCoord1,
-  //     } = createNormalizedMouseEvent(
-  //       imageData,
-  //       jumpIndexLocation,
-  //       elements[0],
-  //       vp1
-  //     );
-  //     p1 = worldCoord1;
-
-  //     const mouseDownEvt = new MouseEvent('mousedown', {
-  //       target: elements[0],
-  //       buttons: 1,
-  //       pageX: pageX1,
-  //       pageY: pageY1,
-  //       clientX: clientX1,
-  //       clientY: clientY1,
-  //     });
-
-  //     const mouseUpEvt = new MouseEvent('mouseup');
-
-  //     performMouseDownAndUp(elements[0], mouseDownEvt, mouseUpEvt);
-  //   };
-
-  //   elements.forEach((element) => {
-  //     element.addEventListener(Events.IMAGE_RENDERED, renderEventHandler);
-  //   });
-
-  //   try {
-  //     createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-  //       setVolumesForViewports(
-  //         renderingEngine,
-  //         [{ volumeId: volumeId }],
-  //         viewportIds
-  //       );
-  //       renderingEngine.render();
-  //     });
-  //   } catch (e) {
-  //     done.fail(e);
-  //   }
-  // });
-
   it('Should successfully drag and move the crosshairs', (done) => {
     const elements = testUtils.createViewports(
       renderingEngine,
       [
         {
-          viewportType: ViewportType.ORTHOGRAPHIC,
+          viewportType: ViewportType.PLANAR,
           width: 512,
           height: 128,
           viewportId: viewportIds[0],
@@ -337,7 +234,7 @@ describe('Cornerstone Tools: ', () => {
           orientation: Enums.OrientationAxis.AXIAL,
         },
         {
-          viewportType: ViewportType.ORTHOGRAPHIC,
+          viewportType: ViewportType.PLANAR,
           width: 512,
           height: 128,
           viewportId: viewportIds[1],
@@ -345,7 +242,7 @@ describe('Cornerstone Tools: ', () => {
           orientation: Enums.OrientationAxis.SAGITTAL,
         },
         {
-          viewportType: ViewportType.ORTHOGRAPHIC,
+          viewportType: ViewportType.PLANAR,
           width: 512,
           height: 128,
           viewportId: viewportIds[2],
@@ -369,7 +266,7 @@ describe('Cornerstone Tools: ', () => {
       const vp1 = renderingEngine.getViewport(viewportIds[0]);
       const { imageData } = vp1.getImageData();
 
-      const crosshairAnnotations = annotation.state.getAnnotations(
+      const crosshairAnnotations = getToolAnnotations(
         CrosshairsTool.toolName,
         elements[0]
       );
@@ -411,6 +308,11 @@ describe('Cornerstone Tools: ', () => {
         elements[0],
         vp1
       );
+      const expectedCenter = moveToSliceCentres(
+        worldCoord2,
+        cache.getVolume(volumeId),
+        viewportIds.map((viewportId) => renderingEngine.getViewport(viewportId))
+      );
 
       let evt = new MouseEvent('mousedown', {
         target: elements[0],
@@ -436,14 +338,14 @@ describe('Cornerstone Tools: ', () => {
       document.dispatchEvent(evt);
 
       setTimeout(() => {
-        const crosshairAnnotationsAfter = annotation.state.getAnnotations(
+        const crosshairAnnotationsAfter = getToolAnnotations(
           CrosshairsTool.toolName,
           elements[0]
         );
         crosshairAnnotationsAfter.forEach((crosshairAnnotation) => {
           expect(crosshairAnnotation.metadata.cameraFocalPoint).toBeDefined();
           crosshairAnnotation.data.handles.toolCenter.forEach((p, i) => {
-            expect(p).toBeCloseTo(worldCoord2[i], 3);
+            expect(p).toBeCloseTo(expectedCenter[i], 3);
             annotation.state.removeAnnotation(
               crosshairAnnotation.annotationUID
             );
@@ -474,9 +376,9 @@ describe('Cornerstone Tools: ', () => {
 
     try {
       createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
+        testUtils.setVolumesOnNextViewports(
           renderingEngine,
-          [{ volumeId: volumeId }],
+          [volumeId],
           viewportIds
         );
         renderingEngine.render();

@@ -1,11 +1,5 @@
-import type {
-  InterpolationViewportData,
-  Annotation,
-  ContourSegmentationAnnotation,
-} from '../../../types';
-import { getAnnotations } from '../../../stateManagement/annotation/annotationState';
-
-const DEFAULT_CONTOUR_SEG_TOOLNAME = 'PlanarFreehandContourSegmentationTool';
+import type { InterpolationViewportData, Annotation } from '../../../types';
+import { interpolationContours } from './interpolationContours';
 
 export type FilterParam = {
   /**
@@ -39,77 +33,27 @@ export type FilterParam = {
 
 export default function getInterpolationData(
   viewportData: InterpolationViewportData,
-  filterParams = []
+  filterParams: FilterParam[] = []
 ): Map<number, Annotation[]> {
   const { viewport, sliceData, annotation } = viewportData;
   const interpolationDatas = new Map<number, Annotation[]>();
-  const { toolName, originalToolName } = annotation.metadata;
-  const testToolName = originalToolName || toolName;
-  // Get a copy of the annotations list by filtering it for only
-  // items which are originally the right tool name
-  const annotations = (
-    (getAnnotations(
-      testToolName,
-      viewport.element
-    ) as ContourSegmentationAnnotation[]) || []
-  ).filter(
-    (annotation) =>
-      !annotation.metadata.originalToolName ||
-      annotation.metadata.originalToolName === testToolName
-  );
-
-  // Then add the default contour seg tool name which has the testTool name
-  // to the segmentations list.
-  if (testToolName !== DEFAULT_CONTOUR_SEG_TOOLNAME) {
-    const modifiedAnnotations = getAnnotations(
-      DEFAULT_CONTOUR_SEG_TOOLNAME,
-      viewport.element
-    ) as ContourSegmentationAnnotation[];
-    if (modifiedAnnotations?.length) {
-      modifiedAnnotations.forEach((annotation) => {
-        const { metadata } = annotation;
-        if (
-          metadata.originalToolName === testToolName &&
-          metadata.originalToolName !== metadata.toolName
-        ) {
-          annotations.push(annotation);
-        }
-      });
-    }
-  }
-
-  if (!annotations?.length) {
-    return interpolationDatas;
-  }
-
-  for (let i = 0; i < sliceData.numberOfSlices; i++) {
-    const imageAnnotations = annotations.filter(
-      (x) => x.metadata.sliceIndex === i
-    );
-
-    if (!imageAnnotations?.length) {
+  for (const candidate of interpolationContours(viewport, annotation)) {
+    const i = candidate.metadata.sliceIndex;
+    if (!Number.isInteger(i) || i < 0 || i >= sliceData.numberOfSlices)
       continue;
-    }
-
-    const filteredInterpolatedAnnotations = imageAnnotations.filter(
-      (imageAnnotation) => {
-        return filterParams.every((x) => {
-          const parent = x.parentKey
-            ? x.parentKey(imageAnnotation)
-            : imageAnnotation;
-          const value = parent?.[x.key];
-          if (Array.isArray(value)) {
-            return value.every((item, index) => item === x.value[index]);
-          }
-          return value === x.value;
-        });
-      }
-    );
-
-    if (filteredInterpolatedAnnotations.length) {
-      interpolationDatas.set(i, filteredInterpolatedAnnotations);
-    }
+    const included = filterParams.every(({ key, value, parentKey }) => {
+      const parent = parentKey ? parentKey(candidate) : candidate;
+      const actual = parent?.[key];
+      return Array.isArray(actual)
+        ? Array.isArray(value) &&
+            actual.length === value.length &&
+            actual.every((item, j) => item === value[j])
+        : actual === value;
+    });
+    if (!included) continue;
+    const items = interpolationDatas.get(i) ?? [];
+    items.push(candidate);
+    interpolationDatas.set(i, items);
   }
-
   return interpolationDatas;
 }

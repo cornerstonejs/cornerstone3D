@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false
+  },
+  "include": [
+    "packages/*/examples/**/*",
+    "utils/demo/**/*",
+    "tests/fixtures/**/*"
+  ]
+}

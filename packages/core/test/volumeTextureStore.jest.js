@@ -1,4 +1,11 @@
-import { describe, it, expect, jest, afterEach } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  jest,
+  afterEach,
+  beforeEach,
+} from '@jest/globals';
 import volumeTextureStore, {
   VolumeTextureStore,
 } from '../src/cache/volumeTextureStore';
@@ -309,5 +316,81 @@ describe('the dirty marks of a set', () => {
     expect(dirty.length).toBe(1);
     expect(dirty[0].grid.origin).toEqual([0, 0, 0]);
     expect(marked.length).toBe(4);
+  });
+});
+
+describe('the room of the budget', () => {
+  const bytes = 64 * 64 * 16 * 4;
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  let changes;
+  const onChange = () => changes++;
+
+  beforeEach(() => {
+    changes = 0;
+    eventTarget.addEventListener(
+      Events.VOLUME_TEXTURE_LIMITS_CHANGED,
+      onChange
+    );
+  });
+
+  afterEach(() => {
+    eventTarget.removeEventListener(
+      Events.VOLUME_TEXTURE_LIMITS_CHANGED,
+      onChange
+    );
+  });
+
+  it('says whether a set fits, without a texture for the answer', async () => {
+    const { store, built, options } = makeStore();
+
+    expect(store.canHold('volume-1', 'other', 10 * bytes)).toBe(true);
+    store.provision(options());
+    store.claim('volume-1', 'full-resolution/full-extent');
+    store.setBudget(bytes);
+
+    expect(store.canHold('volume-1', 'other', 1)).toBe(false);
+    expect(
+      store.canHold('volume-1', 'full-resolution/full-extent', bytes)
+    ).toBe(true);
+
+    // A set that nobody holds makes room.
+    store.release('volume-1', 'full-resolution/full-extent');
+    expect(store.canHold('volume-1', 'other', bytes)).toBe(true);
+    expect(store.canHold('volume-1', 'other', bytes + 1)).toBe(false);
+    expect(built).toHaveLength(1);
+    expect(store.setsOfVolume('volume-1')).toHaveLength(1);
+    await tick();
+  });
+
+  it('tells once when there is room again, and only after a refusal', async () => {
+    const { store, options } = makeStore();
+    const hold = (name) => {
+      store.provision(options({ name }));
+      store.claim('volume-1', name);
+    };
+
+    store.setBudget(2 * bytes);
+    hold('a');
+    hold('b');
+    store.release('volume-1', 'a');
+    await tick();
+    expect(changes).toBe(0);
+
+    store.claim('volume-1', 'a');
+    expect(store.provision(options({ name: 'c' }))).toBeUndefined();
+    await tick();
+    expect(changes).toBe(0);
+
+    store.release('volume-1', 'a');
+    store.evict('volume-1', 'b');
+    await tick();
+    expect(changes).toBe(1);
+
+    // Nobody was refused since.
+    store.provision(options({ name: 'c' }));
+    store.claim('volume-1', 'c');
+    store.release('volume-1', 'c');
+    await tick();
+    expect(changes).toBe(1);
   });
 });

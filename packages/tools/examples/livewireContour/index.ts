@@ -1,13 +1,18 @@
-import type { Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  volumeLoader,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   createInfoSection,
-  setCtTransferFunctionForVolumeActor,
   addManipulationBindings,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 // This is for debugging purposes
@@ -25,7 +30,9 @@ const {
 const { ViewportType, Events } = Enums;
 const { MouseBindings } = csToolsEnums;
 const renderingEngineId = 'myRenderingEngine';
-const stackViewportId = 'CT_STACK';
+const acquisitionViewportId = 'CT_ACQUISITION';
+const stackDisplaySetId = 'livewireContour:stack';
+const volumeDisplaySetId = 'livewireContour:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -58,14 +65,14 @@ const createViewportElement = (id: string) => {
   return element;
 };
 
-const stackViewportElement = createViewportElement('axial-element');
-const volumeCoronalViewportElement = createViewportElement('coronal-element');
-const volumeSagittalViewportElement = createViewportElement('sagittal-element');
+const acquisitionViewportElement = createViewportElement('axial-element');
+const coronalViewportElement = createViewportElement('coronal-element');
+const sagittalViewportElement = createViewportElement('sagittal-element');
+
+cornerstoneTools.hotkeys.bind(content);
 
 createInfoSection(content)
-  .addInstruction(
-    'Viewports: Axial (Stack), Coronal (Volume), Sagittal (Volume)'
-  )
+  .addInstruction('Axial, coronal and sagittal views')
   .addInstruction('Left click to use the livewire tool')
   .addInstruction('Middle click to use the pan tool')
   .addInstruction('Right click to use the zoom tool')
@@ -74,24 +81,6 @@ createInfoSection(content)
 // ============================= //
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
-
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-stackViewportElement.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
-
-volumeCoronalViewportElement.addEventListener(
-  csToolsEnums.Events.KEY_DOWN,
-  (evt) => {
-    cancelToolDrawing(evt);
-  }
-);
 
 /**
  * Runs the demo
@@ -132,34 +121,38 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
-  const stackViewportInput = {
-    viewportId: stackViewportId,
-    type: ViewportType.STACK,
-    element: stackViewportElement,
+  // Create the acquisition viewport
+  const acquisitionViewportInput = {
+    viewportId: acquisitionViewportId,
+    type: ViewportType.PLANAR,
+    element: acquisitionViewportElement,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0.2, 0],
     },
   };
 
-  renderingEngine.enableElement(stackViewportInput);
+  renderingEngine.enableElement(acquisitionViewportInput);
 
   // Set the tool group on stack the viewport
-  toolGroup.addViewport(stackViewportId, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(stackViewportId)
+  // Get the acquisition viewport that was created
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId
   );
 
   // Define a stack containing a few images
   const stackImageIds = imageIds.slice(0, 5);
 
   // Set the stack on the viewport
-  await stackViewport.setStack(stackImageIds);
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: stackImageIds,
+  });
+
+  await acquisitionViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
 
   // Render the image
-  stackViewport.render();
+  acquisitionViewport.render();
 
   // Define a unique id for the volume
   const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
@@ -174,65 +167,73 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  // Create a volume viewport (Coronal)
-  const volumeCoronalViewportId = 'CT_CORONAL';
-  const volumeCoronalViewportInput = {
-    viewportId: volumeCoronalViewportId,
-    type: ViewportType.ORTHOGRAPHIC,
-    element: volumeCoronalViewportElement,
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  // Create the coronal viewport
+  const coronalViewportId = 'CT_CORONAL';
+  const coronalViewportInput = {
+    viewportId: coronalViewportId,
+    type: ViewportType.PLANAR,
+    element: coronalViewportElement,
     defaultOptions: {
       orientation: Enums.OrientationAxis.CORONAL,
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
 
-  renderingEngine.enableElement(volumeCoronalViewportInput);
+  renderingEngine.enableElement(coronalViewportInput);
 
   // Set the tool group on stack the viewport
-  toolGroup.addViewport(volumeCoronalViewportId, renderingEngineId);
+  toolGroup.addViewport(coronalViewportId, renderingEngineId);
 
-  // Get the volume viewport that was created
-  const volumeCoronalViewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(volumeCoronalViewportId)
-  );
+  // Get the coronal viewport that was created
+  const coronalViewport =
+    renderingEngine.getViewport<PlanarViewport>(coronalViewportId);
 
   // Set the volume on the viewport
-  await volumeCoronalViewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  await coronalViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  coronalViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   // Render the image
-  volumeCoronalViewport.render();
+  coronalViewport.render();
 
-  // Create a volume viewport (Coronal)
-  const volumeSagittalViewportId = 'CT_SAGITTAL';
-  const volumeSagittalViewportInput = {
-    viewportId: volumeSagittalViewportId,
-    type: ViewportType.ORTHOGRAPHIC,
-    element: volumeSagittalViewportElement,
+  // Create the sagittal viewport
+  const sagittalViewportId = 'CT_SAGITTAL';
+  const sagittalViewportInput = {
+    viewportId: sagittalViewportId,
+    type: ViewportType.PLANAR,
+    element: sagittalViewportElement,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
 
-  renderingEngine.enableElement(volumeSagittalViewportInput);
+  renderingEngine.enableElement(sagittalViewportInput);
 
   // Set the tool group on stack the viewport
-  toolGroup.addViewport(volumeSagittalViewportId, renderingEngineId);
+  toolGroup.addViewport(sagittalViewportId, renderingEngineId);
 
-  // Get the volume viewport that was created
-  const volumeSagittalViewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(volumeSagittalViewportId)
-  );
+  // Get the sagittal viewport that was created
+  const sagittalViewport =
+    renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
   // Set the volume on the viewport
-  await volumeSagittalViewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  await sagittalViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  sagittalViewport.setDisplaySetAppearance(
+    volumeDisplaySetId,
+    ctPresentation()
+  );
 
   // Render the image
-  volumeSagittalViewport.render();
+  sagittalViewport.render();
 }
 
 run();

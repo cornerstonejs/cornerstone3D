@@ -14,10 +14,17 @@ async function computeAndAddRepresentation<T>(
   segmentationId: string,
   type: SegmentationRepresentations,
   computeFunction: () => Promise<T>,
-  onComputationComplete?: () => void
+  onComputationComplete?: () => void,
+  current: () => boolean = () => true
 ): Promise<T> {
   // Compute the specific representation data
   const data = await computeFunction();
+  if (
+    !current() ||
+    !data ||
+    (data as { geometryIds?: Map<number, string> }).geometryIds?.size === 0
+  )
+    return;
   // Add the computed data to the system
   addRepresentationData({
     segmentationId,

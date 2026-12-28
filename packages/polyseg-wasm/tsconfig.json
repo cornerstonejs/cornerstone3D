@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist/esm",
+    "removeComments": false,
+    "strictNullChecks": true
+  },
+  "include": ["src/**/*.ts"]
+}

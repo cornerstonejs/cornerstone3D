@@ -1,24 +1,26 @@
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { CINETypes } from '../../types';
 
-const state: Record<string, CINETypes.ToolData> = {};
+// IDs are local to a rendering engine. The element also remains available to
+// stopClip during teardown, after the viewport has been disabled.
+const state = new WeakMap<
+  HTMLDivElement,
+  { owner: object; data: CINETypes.ToolData }
+>();
 
-function addToolState(element: HTMLDivElement, data: CINETypes.ToolData): void {
-  const enabledElement = getEnabledElement(element);
-  const { viewportId } = enabledElement;
-  state[viewportId] = data;
+export function addToolState(
+  element: HTMLDivElement,
+  data: CINETypes.ToolData
+) {
+  const owner = getEnabledElement(element)?.viewport;
+  if (owner) state.set(element, { owner, data });
 }
 
-function getToolState(element: HTMLDivElement): CINETypes.ToolData | undefined {
-  const enabledElement = getEnabledElement(element);
-  const { viewportId } = enabledElement;
-  return state[viewportId];
-}
-
-function getToolStateByViewportId(
-  viewportId: string
+export function getToolState(
+  element: HTMLDivElement
 ): CINETypes.ToolData | undefined {
-  return state[viewportId];
+  const entry = state.get(element);
+  if (!entry) return;
+  const owner = getEnabledElement(element)?.viewport;
+  if (!owner || owner === entry.owner) return entry.data;
 }
-
-export { addToolState, getToolState, getToolStateByViewportId };

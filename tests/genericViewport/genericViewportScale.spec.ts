@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
+  getPlainVolumeSliceRenderMode,
   screenShotPaths,
   setupRenderTracking,
   waitForRenderSettled,
@@ -11,8 +12,8 @@ import {
 
 const EXAMPLE = 'genericViewportScale';
 const RENDERING_ENGINE_ID = 'genericViewportScaleRenderingEngine';
-const STACK_VIEWPORT_ID = 'CT_STACK_GENERIC_SCALE';
-const VOLUME_VIEWPORT_ID = 'CT_VOLUME_GENERIC_SCALE';
+const ACQUISITION_VIEWPORT_ID = 'CT_ACQUISITION_GENERIC_SCALE';
+const SAGITTAL_VIEWPORT_ID = 'CT_SAGITTAL_GENERIC_SCALE';
 const STACK_DATA_ID = 'generic-viewport-scale:stack';
 const VOLUME_DATA_ID = 'generic-viewport-scale:volume';
 const SCALE_ROW = '#generic-viewport-scale-row';
@@ -42,23 +43,23 @@ test.describe('Generic viewport two-axis scale', () => {
   test('uses native PlanarViewport stack and volume render paths', async ({
     page,
   }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: RENDERING_ENGINE_ID,
-        viewportId: STACK_VIEWPORT_ID,
+        viewportId: ACQUISITION_VIEWPORT_ID,
         constructorName: 'PlanarViewport',
-        type: 'planarNext',
-        renderModesByDataId: {
-          [STACK_DATA_ID]: 'vtkImage',
+        type: 'planar',
+        renderModesByDisplaySetId: {
+          [STACK_DATA_ID]: 'vtkFrame',
         },
       },
       {
         renderingEngineId: RENDERING_ENGINE_ID,
-        viewportId: VOLUME_VIEWPORT_ID,
+        viewportId: SAGITTAL_VIEWPORT_ID,
         constructorName: 'PlanarViewport',
-        type: 'planarNext',
-        renderModesByDataId: {
-          [VOLUME_DATA_ID]: 'vtkVolumeSlice',
+        type: 'planar',
+        renderModesByDisplaySetId: {
+          [VOLUME_DATA_ID]: getPlainVolumeSliceRenderMode(),
         },
       },
     ]);
@@ -178,7 +179,9 @@ async function expectScaleState(
     await expect(page.locator(SCALE_ROW)).toContainText(expectedScale);
   }
 
-  await expect(page.locator(SCALE_ROW)).toContainText(`scaleMode: ${scaleMode}`);
+  await expect(page.locator(SCALE_ROW)).toContainText(
+    `scaleMode: ${scaleMode}`
+  );
   await expect(page.locator(SCALE_X_SLIDER)).toHaveValue(String(scaleX));
   await expect(page.locator(SCALE_Y_SLIDER)).toHaveValue(String(scaleY));
   await expect(page.locator(SCALE_X_LABEL)).toHaveText(

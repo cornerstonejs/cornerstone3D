@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 384" width="624" height="384" role="img" aria-labelledby="slice-paths-title slice-paths-desc">
+  <title id="slice-paths-title">How a planar viewport gets the slice it draws</title>
+  <desc id="slice-paths-desc">By default the series stays in memory, the WebAssembly reslicer computes the one slice on screen, and the GPU draws it from a 2D texture. This holds for a slice and for a slab up to 10 mm. A deeper slab, on a device that can hold it, sends the whole series to the GPU as a 3D texture, and the GPU projects the slab.</desc>
+  <rect width="624" height="384" rx="18" fill="#101e33"/>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="19" font-weight="600">
+    <defs>
+      <g id="slice-paths-series" fill="#1d2f47" stroke="#748eb0" stroke-width="2" stroke-linejoin="round">
+        <path d="M0 44 36 30 72 44 36 58Z"/>
+        <path d="M0 34 36 20 72 34 36 48Z"/>
+        <path d="M0 24 36 10 72 24 36 38Z"/>
+        <path d="M0 14 36 0 72 14 36 28Z"/>
+      </g>
+      <path id="slice-paths-box" d="M0 23 47 0 96 23V80L47 104 0 80Z M0 23 47 47 96 23 M47 47V104 M47 0V59 M0 80 47 58 96 80" fill="none" stroke="#748eb0" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      <path id="slice-paths-arrow" d="M0 0H26M18-8 26 0 18 8" fill="none" stroke="#b2c8e7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    </defs>
+
+    <g text-anchor="start" font-size="20">
+      <text x="24" y="40" fill="#83f3d4">Default · a slice, or a slab up to 10 mm</text>
+      <text x="24" y="222" fill="#bed1e9">A deeper slab · where the device can hold it</text>
+    </g>
+
+    <g fill="#134e4e" stroke="#52cbb3" stroke-width="2">
+      <rect x="24" y="56" width="164" height="128" rx="12"/>
+      <rect x="230" y="56" width="164" height="128" rx="12"/>
+      <rect x="436" y="56" width="164" height="128" rx="12"/>
+    </g>
+    <g fill="#263d5c">
+      <rect x="24" y="238" width="164" height="128" rx="12"/>
+      <rect x="230" y="238" width="164" height="128" rx="12"/>
+      <rect x="436" y="238" width="164" height="128" rx="12"/>
+    </g>
+
+    <use href="#slice-paths-arrow" x="197" y="120"/>
+    <use href="#slice-paths-arrow" x="403" y="120"/>
+    <use href="#slice-paths-arrow" x="197" y="302"/>
+    <use href="#slice-paths-arrow" x="403" y="302"/>
+
+    <use href="#slice-paths-series" x="70" y="70"/>
+    <g transform="translate(284 68) scale(0.58)">
+      <use href="#slice-paths-box"/>
+      <path d="M24 12 72 35V91L24 68Z" fill="#167669" stroke="#61dfca" stroke-width="3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </g>
+    <g transform="translate(492 70)">
+      <rect width="52" height="52" rx="4" fill="#167669" stroke="#61dfca" stroke-width="2"/>
+      <path d="M13 0V52M26 0V52M39 0V52M0 13H52M0 26H52M0 39H52" stroke="#61dfca" stroke-opacity=".55" stroke-width="1.5"/>
+    </g>
+    <g fill="#c3ffed">
+      <text x="106" y="154">Series</text>
+      <text x="106" y="176">in memory</text>
+      <text x="312" y="154">Reslicer cuts</text>
+      <text x="312" y="176">the slice</text>
+      <text x="518" y="154">2D texture</text>
+      <text x="518" y="176">on the GPU</text>
+    </g>
+
+    <use href="#slice-paths-series" x="70" y="252"/>
+    <g transform="translate(284 250) scale(0.58)">
+      <path d="M0 23 47 0 96 23V80L47 104 0 80Z" fill="#2b4a6b"/>
+      <path d="M0 23 47 47 96 23M47 47V104M16 15V87M31 7V95M63 7V95M79 15V87" fill="none" stroke="#9cb7db" stroke-opacity=".55" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      <path d="M0 23 47 0 96 23V80L47 104 0 80Z" fill="none" stroke="#9cb7db" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </g>
+    <g transform="translate(490 250) scale(0.58)">
+      <use href="#slice-paths-box"/>
+      <path d="M0 40 47 18 96 40V62L47 86 0 62Z" fill="#9cb7db" fill-opacity=".35"/>
+      <path d="M0 40 47 18 96 40 47 64Z" fill="#9cb7db" fill-opacity=".5" stroke="#d6e4f5" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </g>
+    <text x="106" y="336">Series</text>
+    <text x="106" y="358">in memory</text>
+    <text x="312" y="336">3D texture</text>
+    <text x="312" y="358">on the GPU</text>
+    <text x="518" y="336">GPU projects</text>
+    <text x="518" y="358">the slab</text>
+  </g>
+</svg>

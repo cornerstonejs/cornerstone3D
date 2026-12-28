@@ -1,0 +1,94 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "11",
+        "rule": "ViewportType.STACK"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "16",
+        "rule": "ViewportType.ORTHOGRAPHIC"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "31",
+        "rule": "ViewportType.PERSPECTIVE"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "36",
+        "rule": "ViewportType.ORTHOGRAPHIC: orientation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "42",
+        "rule": "'perspective'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "48",
+        "rule": "'planarNext'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "60",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "63",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "26",
+        "rule": "ViewportType.ORTHOGRAPHIC: orientation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "68",
+        "rule": "ViewportType.VOLUME_3D: two operands of one || are the same now, read what each tested in 5.x"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "74",
+        "rule": "ViewportType.ECG: two operands of one || are the same now, read what each tested in 5.x"
+      },
+      "count": 1
+    }
+  ]
+}

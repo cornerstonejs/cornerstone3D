@@ -1,10 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   init as csRenderInit,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   createImageIdsAndCacheMetaData,
@@ -34,12 +34,13 @@ const { createImageSliceSynchronizer } = synchronizers;
 const renderingEngineId = 'myRenderingEngine';
 const toolGroupId = 'STACK_TOOL_GROUP';
 const imageSliceSyncronizerId = 'IMAGE_SLICE_SYNCHRONIZER';
+const displaySetId = 'webGLContextPooling:ct';
 
 // Create viewport IDs for 8x8 grid
 const viewportIds: string[] = [];
 for (let row = 0; row < 8; row++) {
   for (let col = 0; col < 8; col++) {
-    viewportIds.push(`STACK_VIEWPORT_${row}_${col}`);
+    viewportIds.push(`VIEWPORT_${row}_${col}`);
   }
 }
 
@@ -62,8 +63,8 @@ const resizeObserver = new ResizeObserver(handleResize);
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'WebGL Context Pooling - 8x8 Grid',
-  `Demonstrates an 8x8 grid of synchronized stack viewports with configurable WebGL context pooling, use left click to scroll through the stack in all viewports. The current number of WebGL contexts is set to ${
+  'WebGL context pooling',
+  `Scroll the synchronized 8 × 8 grid with the left mouse button and compare WebGL context counts. The current number of WebGL contexts is set to ${
     localStorage.getItem('webglContextCount') || 1
   }.`
 );
@@ -241,7 +242,7 @@ async function run() {
   const viewportInputArray: Types.PublicViewportInput[] = viewportIds.map(
     (viewportId, index) => ({
       viewportId,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: viewportElements[index],
       defaultOptions: {
         background: <Types.Point3>[0.1, 0.1, 0.1],
@@ -256,15 +257,18 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId);
   });
 
-  // Get all viewports that support the stack compatibility API.
-  const stackViewports = renderingEngine
-    .getViewports()
-    .filter(utilities.viewportSupportsStackCompatibility);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  const viewports = viewportIds.map((viewportId) =>
+    renderingEngine.getViewport<PlanarViewport>(viewportId)
+  );
 
   // Set the stack on each viewport
   await Promise.all(
-    stackViewports.map(async (viewport) => {
-      await viewport.setStack(imageIds);
+    viewports.map(async (viewport) => {
+      await viewport.setDisplaySets({ displaySetId });
 
       // Update initial slice count
       updateSliceCount(
@@ -274,15 +278,13 @@ async function run() {
       );
 
       // Add event listener for stack scroll
-      viewport.element.addEventListener(Enums.Events.STACK_VIEWPORT_SCROLL, ((
-        evt: Types.EventTypes.StackViewportScrollEvent
-      ) => {
+      viewport.element.addEventListener(Enums.Events.CAMERA_MODIFIED, () => {
         updateSliceCount(
           viewport.id,
-          evt.detail.newImageIdIndex,
+          viewport.getCurrentImageIdIndex(),
           imageIds.length
         );
-      }) as EventListener);
+      });
     })
   );
 
@@ -300,7 +302,7 @@ async function run() {
   });
 
   // Enable stack prefetch for all viewports
-  stackViewports.forEach((viewport) => {
+  viewports.forEach((viewport) => {
     cornerstoneTools.utilities.stackPrefetch.enable(viewport.element);
   });
 

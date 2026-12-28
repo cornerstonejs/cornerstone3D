@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Vertex fetch probe</title>
+<style>
+  body {
+    margin: 0;
+    padding: 16px;
+    font:
+      14px/1.4 system-ui,
+      sans-serif;
+  }
+  td,
+  th {
+    border: 1px solid #888;
+    padding: 4px 8px;
+    text-align: left;
+  }
+</style>
+<h1>Vertex fetch probe</h1>
+<p>
+  Draws one full-screen quad (two triangles, six vertices) in several vertex
+  buffer layouts and checks that every pixel gets the texture coordinate of its
+  position. A driver that drops the last vertex of an interleaved buffer for an
+  attribute that does not start at byte 0 breaks layout A.
+</p>
+<p id="renderer"></p>
+<table id="table">
+  <tr>
+    <th>Layout</th>
+    <th>Result</th>
+    <th>Wrong pixels</th>
+  </tr>
+</table>
+<script type="module" src="./vertex.js"></script>

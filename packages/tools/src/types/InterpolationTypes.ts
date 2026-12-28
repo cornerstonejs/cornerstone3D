@@ -27,7 +27,13 @@ export type ImageInterpolationData = {
  * The selector object for accepting interpolation results.  This object
  * can be specified to select a sub-set of interpolation results.
  */
+export type InterpolationSource =
+  | { viewport: Types.IViewport; FrameOfReferenceUID?: never }
+  | { FrameOfReferenceUID: string; viewport?: never };
+
 export type AcceptInterpolationSelector = {
+  /** Only accept contours belonging to this interpolation. */
+  interpolationUID?: string;
   /**
    *  Specify the tool names to apply this to, defaulting to all
    *  interpolation tools registered

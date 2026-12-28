@@ -35,7 +35,8 @@ export default function getScalingParameters(
       suvlbm: scalingModules.suvlbm,
     }),
     ...(modality === 'RTDOSE' && {
-      doseGridScaling: scalingModules.DoseGridScaling,
+      doseGridScaling:
+        scalingModules.doseGridScaling ?? scalingModules.DoseGridScaling,
       doseSummation: scalingModules.DoseSummation,
       doseType: scalingModules.DoseType,
       doseUnit: scalingModules.DoseUnit,

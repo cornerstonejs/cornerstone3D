@@ -1,6 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 import { getToolGroup } from '../../store/ToolGroupManager';
-import triggerAnnotationRenderForViewportIds from '../triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../triggerAnnotationRender';
 import { getBrushToolInstances } from './getBrushToolInstances';
 
 export function setBrushThresholdForToolGroup(
@@ -42,11 +42,7 @@ export function setBrushThresholdForToolGroup(
     return;
   }
 
-  // Use helper to get array of viewportIds, or we just end up doing this mapping
-  // ourselves here.
-  const viewportIds = toolGroup.getViewportIds();
-
-  triggerAnnotationRenderForViewportIds(viewportIds);
+  triggerAnnotationRender(toolGroup.getViewportsInfo());
 }
 
 export function getBrushThresholdForToolGroup(toolGroupId: string) {

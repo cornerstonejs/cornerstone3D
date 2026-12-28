@@ -1,7 +1,8 @@
-import type { Types } from '@cornerstonejs/core';
+import type { VolumeViewport3D, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
+  CONSTANTS,
   init as csRenderInit,
 } from '@cornerstonejs/core';
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
@@ -35,8 +36,8 @@ const viewportIds = [viewportId1, viewportId2];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Manipulation Tools with Poly Data in a Volume Viewport API',
-  'Demonstrates how to interact with a Volume viewport (Pan, Zoom, Rotate) by mouse events.'
+  'Interact with a 3D mesh',
+  'Pan, zoom and rotate polygonal data with the mouse.'
 );
 
 const size = '750px';
@@ -191,9 +192,7 @@ async function run() {
 
   viewportIds.forEach((viewportId) => {
     // Get the stack viewport that was created
-    const viewport = <Types.IVolumeViewport>(
-      renderingEngine.getViewport(viewportId)
-    );
+    const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
     const actor = getSphereActor({
       center: [0, 0, 0],
@@ -204,7 +203,11 @@ async function run() {
       edgeVisibility: true,
     });
 
-    viewport.setActors([{ uid: 'spherePolyData', actor }]);
+    const { viewPlaneNormal, viewUp } = CONSTANTS.MPR_CAMERA_VALUES.sagittal;
+
+    viewport.getRenderer().addActor(actor);
+    viewport.setViewState({ viewPlaneNormal, viewUp });
+    viewport.resetViewState();
 
     // Render the image
     viewport.render();

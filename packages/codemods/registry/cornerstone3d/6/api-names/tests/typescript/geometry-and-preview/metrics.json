@@ -1,0 +1,84 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "volume.direction: Keep the third column for the slice step. For a camera normal use utilities.getAcquisitionPlaneOrientation(volume).viewPlaneNormal"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "preview.reject: Undo reopens the corrected preview. Redo rejects it again. Get a fresh handle after Undo"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "preview.reject: Undo reopens the corrected preview. Redo rejects it again. Get a fresh handle after Undo"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "31",
+        "rule": "preview.reject: Undo reopens the corrected preview. Redo rejects it again. Get a fresh handle after Undo"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "34",
+        "rule": "preview.reject: Undo reopens the corrected preview. Redo rejects it again. Get a fresh handle after Undo"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "36",
+        "rule": "preview.reject: Undo reopens the corrected preview. Redo rejects it again. Get a fresh handle after Undo"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "volumeLoader.registerUnknownVolumeLoader: Store the fallback as ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>. Check imageIds before delegating to a streaming loader"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "utilities.isRegularVolumeGrid: Check one phase at a time. A sideways jump can prevent automatic reconstruction. Keep the acquired frames available"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "utilities.VoxelManager.worldToIndexContinuous: A singular grid throws RangeError. Check spacing and direction before editing"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "volume.direction: Keep the third column for the slice step. For a camera normal use utilities.getAcquisitionPlaneOrientation(volume).viewPlaneNormal"
+      },
+      "count": 1
+    }
+  ]
+}

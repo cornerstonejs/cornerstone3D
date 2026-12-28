@@ -1,0 +1,126 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "@cornerstonejs/tools/utilities/segmentation/createLabelmapMemo: use segmentation.modifySegment(segment, 'add' | 'remove' | 'set', input, { viewport, preview }). It applies locks and overwriteMode, and the edit is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "@cornerstonejs/tools/utilities/segmentation/maskDelta: use segmentation.modifySegment(segment, 'add' | 'remove' | 'set', input, { viewport, preview }). It applies locks and overwriteMode, and the edit is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "utilities.segmentation.LabelmapMemo: use segmentation.modifySegment(segment, 'add' | 'remove' | 'set', input, { viewport, preview }). It applies locks and overwriteMode, and the edit is one undo step. Do not push a memo for it. Voxels that the application writes itself through a voxel manager take no undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "Types.SegmentMaskOptions: use Types.ModifySegmentOptions, which has no recordHistory: every edit is an undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "20",
+        "rule": "segmentation.editSegmentMask: use segmentation.modifySegment(segment, 'set', calculation, { viewport, preview }) with segment = segmentation.get(segmentationId)?.segment(segmentIndex). The calculation keeps its form. Handle a missing segment first: it throws where the old call gave false. The edit is always an undo step, and it takes voxels of other segments as overwriteMode allows"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "21",
+        "rule": "segmentation.editSegmentMask: use segmentation.modifySegment(segment, 'set', calculation, { viewport, preview }) with segment = segmentation.get(segmentationId)?.segment(segmentIndex). The calculation keeps its form. Handle a missing segment first: it throws where the old call gave false. The edit is always an undo step, and it takes voxels of other segments as overwriteMode allows"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "utilities.segmentation.LabelmapMemo: use segmentation.modifySegment(segment, 'add' | 'remove' | 'set', input, { viewport, preview }). It applies locks and overwriteMode, and the edit is one undo step. Do not push a memo for it. Voxels that the application writes itself through a voxel manager take no undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "32",
+        "rule": "segmentsLocked of a brush strategy is gone: the stroke applies the locks itself. Write voxels through memo.voxelManager or segmentationVoxelManager of the operation data"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "34",
+        "rule": "createMemo of a brush strategy is gone: the stroke has its memo already. Write voxels through memo.voxelManager or segmentationVoxelManager of the operation data"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "37",
+        "rule": "overwriteSegmentIndices of a brush strategy is gone: the stroke applies overwriteMode itself. Write voxels through memo.voxelManager or segmentationVoxelManager of the operation data"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "51",
+        "rule": "hasPreviewData: use segmentation.getPreview(viewport) to check for a draft"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "52",
+        "rule": "createMemo: a labelmap tool makes no memo. Write through the operation data of the stroke, or call segmentation.modifySegment, and the edit is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "57",
+        "rule": "createMemo: Cornerstone calls no such method now, a labelmap tool makes no memo. Write through the operation data of the stroke, or call segmentation.modifySegment, and the edit is one undo step"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "77",
+        "rule": "segmentation.overwriteMode: it holds for every edit of a segment now, also for erasers and the masks of a model. With 'visible' an eraser clears every visible editable segment under it. interpolate, thresholdVolumeByRange and modifySegment need a viewport, and throw without one"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "78",
+        "rule": "segmentation.overwriteMode: it holds for every edit of a segment now, also for erasers and the masks of a model. Check each value: with 'all' an eraser clears every editable segment under it, on every layer; with 'visible' an eraser clears every visible editable segment under it. interpolate, thresholdVolumeByRange and modifySegment need a viewport, and throw without one; with 'none' an eraser clears only the selected segment, and an edit that would overlap another segment moves its own to a layer of the library"
+      },
+      "count": 1
+    }
+  ]
+}

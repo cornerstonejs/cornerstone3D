@@ -1,3 +1,4 @@
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import {
   normalizers,
   utilities as dcmjsUtilities,
@@ -22,6 +23,7 @@ import {
 import Cornerstone3DCodingScheme from './CodingScheme';
 import { copySeriesTags } from '../helpers/copySeriesTags';
 import { toPoint3 } from '../helpers/toPoint3';
+import { getReferencedFrameNumber } from '../helpers/getReferencedFrameNumber';
 import {
   COMMENT_CODE,
   CONTROL_POINTS_CODE,
@@ -234,7 +236,11 @@ export default class MeasurementReport {
     }
 
     const tid300Measurement = new toolClass.TID300Representation(args);
-    const labelMeasurement = new LabelData(tid300Measurement, tool);
+    const labelMeasurement = new LabelData(
+      tid300Measurement,
+      tool,
+      args.use3DSpatialCoordinates
+    );
     return labelMeasurement;
   }
 
@@ -355,6 +361,7 @@ export default class MeasurementReport {
       referencedImageId
     );
 
+    const viewPlaneNormal = imagePlaneNormal(imagePlaneModule);
     const annotationUID = DicomMetaDictionary.uid();
     return {
       SCOORDGroup,
@@ -366,6 +373,9 @@ export default class MeasurementReport {
         description: undefined,
         sopInstanceUid: ReferencedSOPInstanceUID,
         annotation: {
+          // Editors can now resample the referenced frame, even when it
+          // differs from the current view. Keep the reported stats until then.
+          ...(viewPlaneNormal && { invalidated: true }),
           data: {
             annotationUID,
             cachedStats: {},
@@ -380,7 +390,8 @@ export default class MeasurementReport {
           metadata: {
             toolName: toolType,
             referencedImageId,
-            FrameOfReferenceUID: imagePlaneModule.frameOfReferenceUID,
+            FrameOfReferenceUID: imagePlaneModule?.frameOfReferenceUID,
+            ...(viewPlaneNormal && { viewPlaneNormal }),
           },
         },
       },
@@ -499,17 +510,30 @@ export default class MeasurementReport {
 
     if (commentPositionGroup) {
       state.commentPositionGroup = commentPositionGroup;
-      const textBoxCoords = scoordToWorld(
-        {
-          is3DMeasurement: !referencedImageId,
-          referencedImageId,
-        },
-        commentPositionGroup
-      );
-      state.annotation.data.handles.textBox = {
-        hasMoved: true,
-        worldPosition: textBoxCoords[0],
-      };
+      // A SCOORD position next to a SCOORD3D shape has no image to map it,
+      // and a SCOORD3D one is moved only in the annotation's frame.
+      const { ValueType, GraphicData, ReferencedFrameOfReferenceUID } =
+        commentPositionGroup;
+      const is3DMeasurement = ValueType === 'SCOORD3D';
+      const readable = is3DMeasurement
+        ? !!ReferencedFrameOfReferenceUID &&
+          ReferencedFrameOfReferenceUID ===
+            state.annotation.metadata.FrameOfReferenceUID
+        : ValueType === 'SCOORD' && !!referencedImageId;
+      if (
+        readable &&
+        GraphicData?.length === (is3DMeasurement ? 3 : 2) &&
+        Array.from(GraphicData).every(Number.isFinite)
+      ) {
+        const textBoxCoords = scoordToWorld(
+          { is3DMeasurement, referencedImageId },
+          commentPositionGroup
+        );
+        state.annotation.data.handles.textBox = {
+          hasMoved: true,
+          worldPosition: textBoxCoords[0],
+        };
+      }
     }
 
     if (controlPointsGroup) {
@@ -666,7 +690,9 @@ export default class MeasurementReport {
       derivationSourceDatasets.push(derivationSourceDataset);
     }
 
-    const frameNumber = metadataProvider.get('frameNumber', effectiveImageId);
+    const frameNumber =
+      metadataProvider.get('frameNumber', effectiveImageId) ??
+      getReferencedFrameNumber(metadataProvider, effectiveImageId);
 
     const ReferencedSOPSequence = {
       ReferencedSOPClassUID: sopClassUID,

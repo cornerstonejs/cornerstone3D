@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/core';
+import type { VolumeViewport3D, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
@@ -201,85 +201,71 @@ async function run() {
     console.log('Geometry Loaded', e);
   });
 
-  const mesh1 = await geometryLoader.loadAndCacheGeometry(
-    'mesh:https://data.kitware.com/api/v1/file/5afd92e18d777f15ebe1ad73/download',
-    {
-      type: Enums.GeometryType.MESH,
-      geometryData: {
-        id: 'mesh1',
-        format: Enums.MeshType.PLY,
-      } as Types.MeshData,
-    }
-  );
+  const meshId1 =
+    'mesh:https://data.kitware.com/api/v1/file/5afd92e18d777f15ebe1ad73/download';
 
-  const viewport1 = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportId1)
-  );
-  viewport1.setActors([
-    { uid: mesh1.id, actor: (mesh1.data as Types.IMesh).defaultActor },
-  ]);
+  await geometryLoader.loadAndCacheGeometry(meshId1, {
+    type: Enums.GeometryType.MESH,
+    geometryData: {
+      id: 'mesh1',
+      format: Enums.MeshType.PLY,
+    } as Types.MeshData,
+  });
 
-  const mesh2 = await geometryLoader.loadAndCacheGeometry(
-    'mesh:https://data.kitware.com/api/v1/file/5afd93238d777f15ebe1b113/download',
-    {
-      type: Enums.GeometryType.MESH,
-      geometryData: {
-        id: 'mesh2',
-        format: Enums.MeshType.STL,
-      } as Types.MeshData,
-    }
-  );
+  const viewport1 = renderingEngine.getViewport<VolumeViewport3D>(viewportId1);
+  await viewport1.addDisplaySet(meshId1);
+  viewport1.resetViewState();
+  viewport1.render();
 
-  const viewport2 = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportId2)
-  );
+  const meshId2 =
+    'mesh:https://data.kitware.com/api/v1/file/5afd93238d777f15ebe1b113/download';
 
-  viewport2.setActors([
-    { uid: mesh2.id, actor: (mesh2.data as Types.IMesh).defaultActor },
-  ]);
-  viewport2.resetCamera();
+  await geometryLoader.loadAndCacheGeometry(meshId2, {
+    type: Enums.GeometryType.MESH,
+    geometryData: {
+      id: 'mesh2',
+      format: Enums.MeshType.STL,
+    } as Types.MeshData,
+  });
+
+  const viewport2 = renderingEngine.getViewport<VolumeViewport3D>(viewportId2);
+
+  await viewport2.addDisplaySet(meshId2);
+  viewport2.resetViewState();
   viewport2.render();
 
-  const mesh3 = await geometryLoader.loadAndCacheGeometry(
-    'mesh:https://data.kitware.com/api/v1/file/5c3c7daf8d777f072b02eaae/download',
-    {
-      type: Enums.GeometryType.MESH,
-      geometryData: {
-        id: 'mesh3',
-        format: Enums.MeshType.OBJ,
-      } as Types.MeshData,
-    }
-  );
+  const meshId3 =
+    'mesh:https://data.kitware.com/api/v1/file/5c3c7daf8d777f072b02eaae/download';
 
-  const viewport3 = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportId3)
-  );
+  await geometryLoader.loadAndCacheGeometry(meshId3, {
+    type: Enums.GeometryType.MESH,
+    geometryData: {
+      id: 'mesh3',
+      format: Enums.MeshType.OBJ,
+    } as Types.MeshData,
+  });
 
-  viewport3.setActors([
-    { uid: mesh3.id, actor: (mesh3.data as Types.IMesh).defaultActor },
-  ]);
-  viewport3.resetCamera();
+  const viewport3 = renderingEngine.getViewport<VolumeViewport3D>(viewportId3);
+
+  await viewport3.addDisplaySet(meshId3);
+  viewport3.resetViewState();
   viewport3.render();
 
-  const mesh4 = await geometryLoader.loadAndCacheGeometry(
-    'mesh:https://data.kitware.com/api/v1/file/59de9de58d777f31ac641dc6/download',
-    {
-      type: Enums.GeometryType.MESH,
-      geometryData: {
-        id: 'mesh4',
-        format: Enums.MeshType.VTP,
-      } as Types.MeshData,
-    }
-  );
+  const meshId4 =
+    'mesh:https://data.kitware.com/api/v1/file/59de9de58d777f31ac641dc6/download';
 
-  const viewport4 = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportId4)
-  );
+  await geometryLoader.loadAndCacheGeometry(meshId4, {
+    type: Enums.GeometryType.MESH,
+    geometryData: {
+      id: 'mesh4',
+      format: Enums.MeshType.VTP,
+    } as Types.MeshData,
+  });
 
-  viewport4.setActors([
-    { uid: mesh4.id, actor: (mesh4.data as Types.IMesh).defaultActor },
-  ]);
-  viewport4.resetCamera();
+  const viewport4 = renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
+
+  await viewport4.addDisplaySet(meshId4);
+  viewport4.resetViewState();
   viewport4.render();
 }
 

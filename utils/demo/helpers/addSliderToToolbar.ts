@@ -35,8 +35,6 @@ export default function addSliderToToolbar(config: configSlider): DeleteFn {
     elLabel.id = `${config.id}-label`;
   }
 
-  elLabel.htmlFor = config.title;
-
   //
   const fnInput = (evt: Event) => {
     const selectElement = <HTMLSelectElement>evt.target;
@@ -63,9 +61,8 @@ export default function addSliderToToolbar(config: configSlider): DeleteFn {
     },
   });
 
-  if (config.id) {
-    elInput.id = config.id;
-  }
+  elInput.id = config.id || elInput.id || csUtilities.uuidv4();
+  elLabel.htmlFor = elInput.id;
 
   // Add step before setting its value to make sure it works for step different than 1.
   // Example: range (0-1), step (0.1) and value (0.5)

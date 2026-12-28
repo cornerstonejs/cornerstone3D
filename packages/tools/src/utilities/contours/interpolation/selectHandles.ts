@@ -23,77 +23,47 @@ export default function selectHandles(
   polyline: PointsArray3,
   options: SelectHandlesOptions = {}
 ): PointsArray3 {
-  const { handleCount = 12, isOpenUShapeContour } = options;
-  const handles = PointsManager.create3(handleCount) as PointsArray3;
-  handles.sources = [];
-  const { sources: destPoints } = handles;
   const { length, sources: sourcePoints = [] } = polyline;
-  // The distance used for figuring out the local angle of a line
+  const handleCount = Math.max(
+    0,
+    Math.min(length, Math.floor(options.handleCount ?? 12))
+  );
   const distance = 5;
-  if (isOpenUShapeContour) {
-    const handles = polyline.subselect(handleCount);
-    handles.push(polyline.getPoint(polyline.length - 1));
-    return handles;
-  }
-  if (length < distance * 3) {
-    return polyline.subselect(handleCount);
-  }
-  // Need to make the interval between handles long enough to allow for some
-  // variation between points in terms of the distance of a line angle, but
-  // also not too many handles either.
-  // On average, we get twice the interval between handles, so double the length here.
-  // Or, choose a longer interval if the handle count would have too many handles (too short an interval)
-  const interval = Math.floor(
-    Math.max((2 * length) / handleCount, distance * 2)
-  );
-  sourcePoints.forEach(() =>
-    destPoints.push(PointsManager.create3(handleCount))
-  );
+  const handles = PointsManager.create3(handleCount) as PointsArray3;
+  const destPoints = sourcePoints.map(() => PointsManager.create3(handleCount));
+  handles.sources = destPoints;
+  if (!handleCount) return handles;
 
-  const dotValues = createDotValues(polyline, distance);
-
-  const minimumRegions = findMinimumRegions(dotValues, handleCount);
-  const indices = [];
-  if (minimumRegions?.length > 2) {
-    let lastHandle = -1;
-    const thirdInterval = interval / 3;
-    minimumRegions.forEach((region) => {
-      const [start, , end] = region;
-      const midIndex = Math.ceil((start + end) / 2);
-      if (end - lastHandle < thirdInterval) {
-        return;
-      }
-      if (midIndex - start > 2 * thirdInterval) {
-        addInterval(indices, lastHandle, start, interval, length);
-        lastHandle = addInterval(indices, start, midIndex, interval, length);
-      } else {
-        lastHandle = addInterval(
-          indices,
-          lastHandle,
-          midIndex,
-          interval,
-          length
-        );
-      }
-      if (end - lastHandle > thirdInterval) {
-        lastHandle = addInterval(indices, lastHandle, end, interval, length);
-      }
-    });
-    const firstHandle = indices[0];
-    const lastDistance = indexValue(firstHandle + length - lastHandle, length);
-    // Check that there is enough space between the last and first handle to
-    // need an extra handle.
-    if (lastDistance > 2 * thirdInterval) {
+  const indices: number[] = [];
+  const corners =
+    !options.isOpenUShapeContour && length >= distance * 3
+      ? findCorners(createDotValues(polyline, distance), handleCount)
+      : [];
+  if (corners.length > 2) {
+    // Interpolate each gap between corners once, including the closing gap.
+    // Start with its interior handles when it needs subdivision. Otherwise
+    // finish on the first corner, without duplicating the start point.
+    const interval = Math.ceil(length / handleCount);
+    const gap = length + corners[0] - corners[corners.length - 1];
+    const start = gap > interval ? corners.length - 1 : 0;
+    for (let i = start; i < start + corners.length; ++i) {
       addInterval(
         indices,
-        lastHandle,
-        // Don't add a point too close to the first handle
-        firstHandle - thirdInterval,
+        corners[i % corners.length],
+        corners[(i + 1) % corners.length],
         interval,
         length
       );
     }
+  } else if (options.isOpenUShapeContour || length < distance * 3) {
+    for (let i = 0; i < handleCount; i++) {
+      indices.push(Math.floor((i * length) / handleCount));
+    }
+    if (options.isOpenUShapeContour && handleCount < length) {
+      indices.push(length - 1);
+    }
   } else {
+    // Keep the existing sampling positions for smooth closed contours.
     const interval = Math.floor(length / handleCount);
     addInterval(indices, -1, length - interval, interval, length);
   }
@@ -133,65 +103,51 @@ export function createDotValues(
     const nextPoint = polyline.getPoint((i + distance) % length);
     vec3.sub(prevVec3, point, prevPoint);
     vec3.sub(nextVec3, nextPoint, point);
-    const dot =
-      vec3.dot(prevVec3, nextVec3) / (vec3.len(prevVec3) * vec3.len(nextVec3));
-    dotValues[i] = dot;
+    const product = vec3.len(prevVec3) * vec3.len(nextVec3);
+    dotValues[i] = product ? vec3.dot(prevVec3, nextVec3) / product : 1;
   }
 
   return dotValues;
 }
 
-/**
- * Finds minimum regions in the dot products.  These are detected as
- * center points of the dot values regions having a minimum value - that is,
- * where the direction of the line is changing fastest.
- */
-function findMinimumRegions(dotValues, handleCount) {
-  const { max, deviation } = getStats(dotValues);
-  const { length } = dotValues;
-  // Fallback for very uniform ojects.
-  if (deviation < 0.01 || length < handleCount * 3) {
-    return [];
-  }
-
-  const inflection = [];
-  let pair = null;
-  let minValue;
-  let minIndex = 0;
-
-  for (let i = 0; i < length; i++) {
-    const dot = dotValues[i];
-    if (dot < max - deviation) {
-      if (pair) {
-        pair[2] = i;
-        if (dot < minValue) {
-          minValue = dot;
-          minIndex = i;
-        }
-        pair[1] = minIndex;
-      } else {
-        minValue = dot;
-        minIndex = i;
-        pair = [i, i, i];
+// A corner can straddle index zero. Start on a straight section so the
+// sharpest turn in each contiguous region is considered exactly once.
+function findCorners(dots: Float32Array, count: number): number[] {
+  const { max, deviation } = getStats(dots);
+  const { length } = dots;
+  if (deviation < 0.01 || length < count * 3) return [];
+  const threshold = max - deviation;
+  const start = dots.findIndex((dot) => dot >= threshold);
+  const spacing = (2 * length) / (3 * count);
+  const corners: number[] = [];
+  let sharpest = -1;
+  for (let i = 1; i <= length; ++i) {
+    const index = (start + i) % length;
+    if (dots[index] < threshold) {
+      if (sharpest < 0 || dots[index] < dots[sharpest]) sharpest = index;
+    } else if (sharpest >= 0) {
+      const last = corners.length - 1;
+      if (last < 0 || indexValue(sharpest - corners[last], length) >= spacing) {
+        corners.push(sharpest);
+      } else if (dots[sharpest] < dots[corners[last]]) {
+        corners[last] = sharpest;
       }
-    } else {
-      if (pair) {
-        inflection.push(pair);
-        pair = null;
-      }
+      sharpest = -1;
     }
   }
-  if (pair) {
-    if (inflection[0][0] === 0) {
-      inflection[0][0] = pair[0];
-    } else {
-      pair[1] = minIndex;
-      pair[2] = length - 1;
-      inflection.push(pair);
+  if (corners.length > 1) {
+    const first = corners[0];
+    const last = corners[corners.length - 1];
+    if (indexValue(first - last, length) < spacing) {
+      if (dots[last] < dots[first]) corners.shift();
+      else corners.pop();
     }
   }
-
-  return inflection;
+  // Only the final turn can precede the straight section where we began.
+  if (corners.length > 1 && corners[corners.length - 1] < start) {
+    corners.unshift(corners.pop());
+  }
+  return corners;
 }
 
 /**

@@ -107,7 +107,8 @@ export const forModality =
  */
 export const forId =
   (id: string): MeasurementTargetPredicate =>
-  ({ displaySetUID, referencedId, targetId }) =>
+  ({ displaySetId, displaySetUID, referencedId, targetId }) =>
+    displaySetId?.includes(id) ||
     displaySetUID?.includes(id) ||
     referencedId?.includes(id) ||
     targetId.includes(id);

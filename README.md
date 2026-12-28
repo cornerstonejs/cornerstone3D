@@ -203,7 +203,7 @@ Start with:
 ```bash
 ./scripts/run-karma.sh
 ./scripts/run-playwright.sh
-yarn test:vitest:browser
+pnpm test:vitest:browser
 ```
 
 Detailed usage, wrapper flags, report output, and baseline management live in the contributor docs:
@@ -211,7 +211,7 @@ Detailed usage, wrapper flags, report output, and baseline management live in th
 - [Writing Karma Tests](https://www.cornerstonejs.org/docs/contribute/karma-tests)
 - [Writing Playwright Tests](https://www.cornerstonejs.org/docs/contribute/playwright-tests)
 
-Vitest browser-mode tests currently live only in-repo. Use `yarn test:vitest:browser`, `yarn test:vitest:browser:update`, and `yarn test:vitest:browser:ui`. The test files are matched from `tests/vitest-browser/**/*.browser.test.ts`.
+Vitest browser-mode tests currently live only in-repo. Use `pnpm test:vitest:browser`, `pnpm test:vitest:browser:update`, and `pnpm test:vitest:browser:ui`. The test files are matched from `tests/vitest-browser/**/*.browser.test.ts`.
 
 ### License
 

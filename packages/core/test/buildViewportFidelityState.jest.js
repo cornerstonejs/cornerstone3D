@@ -110,6 +110,22 @@ describe('buildViewportFidelityState (FIDELITY-EVENT-5)', () => {
     expect(state.progressive.loadedFraction).toBeCloseTo(0.9);
   });
 
+  it('reports a coarser sample that stays as a performance target', () => {
+    const state = buildViewportFidelityState([
+      line({ standingReduction: true }),
+    ]);
+
+    expect(state).toMatchObject({
+      shownState: 'lossy',
+      lossy: true,
+      cause: 'performanceTarget',
+      transient: false,
+    });
+    expect(fidelityDetailsTextOf(state)).toBe(
+      'Detail is reduced to keep the display fast.\nWaiting will not improve the image.'
+    );
+  });
+
   it('reports a load that shows replicated or lossy data as a lossy incompleteLoad', () => {
     const state = buildViewportFidelityState([
       line({

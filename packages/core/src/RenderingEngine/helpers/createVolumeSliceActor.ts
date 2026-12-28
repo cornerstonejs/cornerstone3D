@@ -4,11 +4,7 @@ import type { ResolveVolumeTextureOptions } from './resolveVolumeTexture';
 import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { vtkSharedImageResliceMapper } from '../vtkClasses';
 import type { ImageActor } from '../../types/IActor';
-import type { VoiModifiedEventDetail } from '../../types/EventTypes';
 import { loadVolume } from '../../loaders/volumeLoader';
-import triggerEvent from '../../utilities/triggerEvent';
-import { Events } from '../../enums';
-import setDefaultVolumeVOI from './setDefaultVolumeVOI';
 
 interface CreateVolumeSliceActorOptions extends ResolveVolumeTextureOptions {
   volumeId: string;
@@ -21,11 +17,15 @@ interface CreateVolumeSliceActorOptions extends ResolveVolumeTextureOptions {
   }) => void;
 }
 
+/**
+ * Makes the vtk.js slice actor of a volume, with its reslice mapper on the
+ * texture of the volume. It sets no window: the planar volume slice path
+ * applies the default window of the volume from its canonical middle image
+ * (`getPlanarVolumeDefaults`), so the mount does not wait for that image.
+ */
 async function createVolumeSliceActor(
   props: CreateVolumeSliceActorOptions,
-  element: HTMLDivElement,
-  viewportId: string,
-  suppressEvents = false
+  viewportId: string
 ): Promise<{ actor: ImageActor; slicePlane: vtkPlane }> {
   const { volumeId, callback } = props;
   const imageVolume = await loadVolume(volumeId);
@@ -91,54 +91,11 @@ async function createVolumeSliceActor(
   const imageProperty = actor.getProperty();
   imageProperty.set({ viewportId }, true);
 
-  await setDefaultVolumeVOI(actor, imageVolume);
-
-  const defaultWindow = imageProperty.getColorWindow?.();
-  const defaultLevel = imageProperty.getColorLevel?.();
-
-  if (defaultWindow === 255 && defaultLevel === 127.5) {
-    const scalarRange = imageVolume.voxelManager?.getRange?.();
-
-    if (scalarRange?.length === 2) {
-      imageProperty.setColorWindow(scalarRange[1] - scalarRange[0]);
-      imageProperty.setColorLevel((scalarRange[1] + scalarRange[0]) / 2);
-    }
-  }
-
   if (callback) {
     callback({ volumeActor: actor, volumeId });
   }
 
-  if (!suppressEvents) {
-    triggerVOIModified(element, viewportId, actor, volumeId);
-  }
-
   return { actor, slicePlane };
-}
-
-function triggerVOIModified(
-  element: HTMLDivElement,
-  viewportId: string,
-  actor: ImageActor,
-  volumeId: string
-) {
-  const transferFunction = actor.getProperty().getRGBTransferFunction(0);
-
-  if (!transferFunction) {
-    return;
-  }
-
-  const voiRange = transferFunction.getRange();
-  const voiModifiedEventDetail: VoiModifiedEventDetail = {
-    viewportId,
-    range: {
-      lower: voiRange[0],
-      upper: voiRange[1],
-    },
-    volumeId,
-  };
-
-  triggerEvent(element, Events.VOI_MODIFIED, voiModifiedEventDetail);
 }
 
 export default createVolumeSliceActor;

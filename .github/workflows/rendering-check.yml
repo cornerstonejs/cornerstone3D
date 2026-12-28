@@ -1,0 +1,62 @@
+# Advisory. Leave this workflow outside branch protection requirements.
+# Runs the rendering check page (live-examples/renderingCheck.html) in
+# headless Chromium with fixed inputs, through tests/renderingCheck: every
+# test must render, and the zip that the page saves must hold what its report
+# names. A pull request that touches rendering runs the light tests. The
+# schedule and a manual run run every test of the page. GitHub runs a
+# schedule only from the default branch, so the weekly run starts once this
+# file is on main.
+name: Rendering check page
+on:
+  pull_request:
+    paths:
+      - 'packages/core/**'
+      - 'packages/tools/**'
+      - 'packages/dicomImageLoader/**'
+      - 'packages/metadata/**'
+      - 'packages/utils/**'
+      - 'utils/demo/**'
+      - 'utils/ExampleRunner/**'
+      - 'tests/renderingCheck/**'
+      - 'playwright.config.ts'
+      - 'scripts/run-playwright.sh'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/rendering-check.yml'
+  schedule:
+    # Mondays, 05:23 UTC.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rendering-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: Rendering check page (${{ github.event_name == 'pull_request' && 'light tests' || 'every test' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 100 }}
+    env:
+      RENDERING_CHECK_SCENARIOS: ${{ github.event_name == 'pull_request' && 'light' || 'all' }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # The page loads public test data from the examples' DICOMweb server. A
+      # retry absorbs a dropped request; a test that fails twice fails.
+      - name: Run the rendering check page
+        run: ./scripts/run-playwright.sh --check --retries=1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
+        with:
+          name: rendering-check-${{ env.RENDERING_CHECK_SCENARIOS }}
+          path: reports/rendering-check-playwright/
+          retention-days: 7
+          overwrite: true

@@ -1,126 +1,122 @@
-import type { Page, Locator } from '@playwright/test';
-import { test, expect } from 'playwright-test-coverage';
+import type { Page } from '@playwright/test';
+import { expect, test } from 'playwright-test-coverage';
 import {
   checkForCanvasSnapshot,
-  visitExample,
-  screenShotPaths,
   getVisibleViewportCanvas,
+  isCompatibilityMode,
+  screenShotPaths,
+  simulateDrag,
+  visitExample,
+  waitForViewportsRendered,
 } from './utils/index';
 
-test.skip('Rendering Pipelines for GPU', async () => {
-  test.beforeEach(async ({ page }) => {
-    await visitExample(page, 'renderingPipelines');
-  });
+const paths = screenShotPaths.renderingPipelines;
 
-  const renderingOptions = [
-    { name: 'Prefer size over accuracy', key: 'preferSizeOverAccuracy' },
-    { name: 'Use norm 16 texture', key: 'norm16Texture' },
-  ];
-
-  for (const option of renderingOptions) {
-    test(`should correctly display data with ${option.name}`, async ({
-      page,
-    }) => {
-      await selectRenderingOption(page, option.name);
-
-      // Wait 5 seconds for rendering to complete
-      await page.waitForTimeout(5000);
-
-      const viewportCount = 2;
-
-      for (let i = 0; i < viewportCount; i++) {
-        await checkForCanvasSnapshot(
-          page,
-          '',
-          screenShotPaths.renderingPipelines[`${option.key}${i + 1}`],
-          i
-        );
-      }
-    });
-
-    test(`should correctly display data with ${option.name} with correct scalings`, async ({
-      page,
-    }) => {
-      await selectRenderingOption(page, option.name);
-      await waitForRenderingAndAddEllipse(page);
-
-      const annotation = await getAnnotation(page);
-      const scalarDataLength = await getScalarDataLength(page);
-
-      expect(scalarDataLength).not.toBe(0);
-    });
-  }
-});
-
-test.skip('Stack Viewport with CPU Rendering', () => {
-  test.beforeEach(async ({ page }) => {
-    await visitExample(page, 'renderingPipelinesCPU');
-  });
-
-  test('should correctly render using CPU and handle annotations', async ({
+for (const [option, preferSize] of [
+  ['Prefer size over accuracy', true],
+  ['Use norm 16 texture', false],
+] as const) {
+  test(`the volume preserves CT values and both views with ${option}`, async ({
     page,
   }) => {
-    // Switch to CPU rendering
-    await selectRenderingOption(page, 'CPU Rendering');
-    await page.waitForTimeout(1000); // Wait for re-rendering
+    await visitExample(page, 'renderingPipelines');
+    await changePipeline(page, option);
 
-    // Check CPU rendering
-    await checkCPURendering(page);
-
-    // Add an elliptical ROI and wait for rendering
-    await waitForRenderingAndAddEllipse(page);
-    // wait 2 seconds
-    await page.waitForTimeout(2000);
+    const data = await page.evaluate(() => {
+      const cs = window.cornerstone;
+      const [volume] = cs.cache.getVolumes();
+      return {
+        preferSize: cs.getConfiguration().rendering.preferSizeOverAccuracy,
+        layers: cs
+          .getRenderingEngines()[0]
+          .getViewports()
+          .map((viewport) => {
+            if (!(viewport instanceof cs.PlanarViewport)) {
+              throw new Error('Expected planar CT views');
+            }
+            return viewport.getRenderPlan().map((layer) => layer.draw);
+          }),
+        dimensions: volume.dimensions,
+        length: volume.voxelManager.getScalarDataLength(),
+        sample: volume.voxelManager.getAtIndex(250 * 512 + 243),
+      };
+    });
+    const draw = isCompatibilityMode() ? 'canvas' : 'webgl';
+    expect(data).toEqual({
+      preferSize,
+      layers: [[draw], [draw]],
+      dimensions: [512, 512, 135],
+      length: 512 * 512 * 135,
+      sample: 149,
+    });
+    // Both settings show the same CT. Use the same references for both.
+    await checkForCanvasSnapshot(page, '', paths.axial, 0);
+    await checkForCanvasSnapshot(page, '', paths.sagittal, 1);
+    // Keep the native layout for the screenshots. Before drawing, give
+    // the 100 px gesture the same physical extent in a narrow phone pane.
+    await page.evaluate(() => {
+      const cs = window.cornerstone;
+      const view = cs.getRenderingEngines()[0].getViewport('CT_AXIAL');
+      if (!(view instanceof cs.PlanarViewport))
+        throw new Error('Expected the axial CT');
+      const { clientWidth, clientHeight } = view.element;
+      view.setScale(512 / Math.min(clientWidth, clientHeight));
+      view.render();
+    });
+    await measureEllipse(page, { mean: -334, max: 1136 });
   });
+}
+
+test('the stack keeps its pixels and tools when switching to CPU', async ({
+  page,
+}) => {
+  await visitExample(page, 'renderingPipelinesCPU');
+  await changePipeline(page, 'CPU Rendering');
+  const mode = await page.evaluate(() => {
+    const cs = window.cornerstone;
+    const viewport = cs.getRenderingEngines()[0].getViewport('CT_STACK');
+    if (!(viewport instanceof cs.PlanarViewport)) {
+      throw new Error('Expected a planar CT view');
+    }
+    return {
+      backend: cs.getEffectiveRenderBackend(),
+      layers: viewport.getRenderPlan().map((layer) => layer.draw),
+    };
+  });
+  expect(mode).toEqual({ backend: 'cpu', layers: ['canvas'] });
+  await checkForCanvasSnapshot(page, '', paths.cpu, 0);
+  await measureEllipse(page, { mean: -283, max: 1316 });
 });
 
-async function checkCPURendering(page: Page) {
-  const isUsingCPU = await page.evaluate(() => {
-    return window.cornerstone.getShouldUseCPURendering();
-  });
-  expect(isUsingCPU).toBe(true);
-
-  await checkForCanvasSnapshot(
-    page,
-    '',
-    screenShotPaths.renderingPipelinesCPU.cpuRendering,
-    0
-  );
+async function changePipeline(page: Page, name: string) {
+  // Each change replaces the rendering engine and loads the data again.
+  await page.getByRole('combobox').selectOption(name);
+  await waitForViewportsRendered(page);
 }
 
-async function selectRenderingOption(page: Page, optionName: string) {
-  await page.getByRole('combobox').selectOption(optionName);
-}
-
-async function getCanvases(page: Page): Promise<Locator[]> {
-  return [getVisibleViewportCanvas(page, 0), getVisibleViewportCanvas(page, 1)];
-}
-
-async function waitForRenderingAndAddEllipse(page: Page) {
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(2000);
-
-  const canvas = getVisibleViewportCanvas(page, 0);
-  await canvas.click({ position: { x: 58, y: 49 } });
-  await canvas.click({ position: { x: 75, y: 63 } });
-
-  // render
-  await page.evaluate(() => {
-    window.cornerstone.getRenderingEngines()[0].render();
-  });
-}
-
-async function getAnnotation(page: Page) {
-  return page.evaluate(() => {
-    return window.cornerstoneTools.annotation.state.getAllAnnotations()[0];
-  });
-}
-
-async function getScalarDataLength(page: Page) {
-  return page.evaluate(() => {
-    const volumes = window.cornerstone.cache.getVolumes();
-    const volume = volumes[0];
-    const scalarDataLength = volume.voxelManager.getScalarDataLength();
-    return scalarDataLength;
-  });
+async function measureEllipse(
+  page: Page,
+  expected: { mean: number; max: number }
+) {
+  await simulateDrag(page, getVisibleViewportCanvas(page, 0), { steps: 6 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const records = window.cornerstoneTools.annotation.state.getAnnotations(
+          {
+            toolName: 'EllipticalROI',
+          }
+        );
+        if (records.length !== 1) return;
+        return Object.values(records[0].data.cachedStats ?? {})[0];
+      })
+    )
+    .toMatchObject({
+      Modality: 'CT',
+      min: -1024,
+      mean: expect.closeTo(expected.mean, -1),
+      max: expected.max,
+      // The drag covers 100 pixels on each axis at 0.976562 mm per pixel.
+      area: expect.closeTo(Math.PI * (100 * 0.976562) ** 2, 1),
+    });
 }

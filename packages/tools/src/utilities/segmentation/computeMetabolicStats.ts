@@ -1,116 +1,287 @@
-import { utilities, getWebWorkerManager } from '@cornerstonejs/core';
-import { triggerWorkerProgress } from './utilsForWorker';
+import {
+  cache,
+  utilities,
+  getWebWorkerManager,
+  type Types,
+} from '@cornerstonejs/core';
+import {
+  getMeasuredSpacing,
+  getReferencedImageIdsOfLabelmap,
+  getSegmentationDataForWorker,
+  getStatisticsImages,
+  getSourceSlices,
+  isPetImage,
+  isSuvImage,
+  prepareVolumeStrategyDataForWorker,
+  triggerWorkerProgress,
+} from './utilsForWorker';
+import {
+  copySlices,
+  getSliceImageIds,
+  loadImage,
+  loadSlices,
+} from './volumeSlices';
+import { sameList } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { WorkerTypes } from '../../enums';
-import type {
-  LabelmapSegmentationDataStack,
-  NamedStatistics,
-} from '../../types';
 import { registerComputeWorker } from '../registerComputeWorker';
-import createMergedLabelmapForIndex from './createMergedLabelmapForIndex';
-import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
-import { getReferenceVolumeForSegmentation } from './getReferenceVolumeForSegmentation';
+
+type Task = ReturnType<typeof getSegmentationDataForWorker>[number];
+type Mask = { id: string; task: Task };
+type Pixels = ArrayLike<number>;
+type VolumeData = ReturnType<typeof prepareVolumeStrategyDataForWorker>;
+
+/** Slices of the union with voxels of one size. */
+type Part = {
+  slices: { mask: Pixels; values: Pixels }[];
+  voxelVolume: number | undefined;
+};
+type Union = {
+  parts: Part[];
+  /** The source images under the union, as far as they are known. */
+  imageIds: string[];
+};
+
+type Grid = Pick<
+  Types.IImageVolume,
+  'dimensions' | 'origin' | 'spacing' | 'direction'
+>;
+
+function geometry(imageData: Types.IImageVolume['imageData']): Grid {
+  return {
+    dimensions: imageData.getDimensions(),
+    spacing: imageData.getSpacing(),
+    origin: imageData.getOrigin(),
+    direction: imageData.getDirection(),
+  };
+}
+
+function sameGrid(a: Grid, b: Grid) {
+  return (
+    utilities.isEqual(a.dimensions, b.dimensions) &&
+    utilities.isEqual(a.direction, b.direction) &&
+    utilities.isEqual(a.spacing, b.spacing) &&
+    utilities.isEqual(a.origin, b.origin)
+  );
+}
+
+function sameSource(a: VolumeData, b: VolumeData) {
+  const [slices, others] = [a, b].map((data) =>
+    getSliceImageIds(data.imageVolume)
+  );
+  return (
+    a.imageVoxelManager === b.imageVoxelManager ||
+    (slices.length > 0 && sameList(slices, others))
+  );
+}
+
+const missingData = (id: string) =>
+  new Error('Missing labelmap or source volume for ' + id);
+const otherSource = () =>
+  new Error(
+    'Metabolic statistics require the same source for every mask, with one image for each position'
+  );
 
 /**
- * Get the TMTV for a segmentation.
+ * The total metabolic tumor volume in mL and the total lesion glycolysis. It
+ * selects the label on its own layer in each mask. Voxels where masks overlap
+ * count once.
  *
- * @param segmentationIds - The segmentation IDs. If there are multiple, a merged
- * labelmap will get created first for that segmentIndex
- * @param segmentIndex - The segment index to get TMTV for.
- * @returns The TMTV.
+ * Each slice has the depth that `getStatistics` gives it, from the positions of
+ * the acquired images. So the total of masks that do not overlap is the sum of
+ * their volumes, also when slices are missing or unevenly spaced, or when a mask
+ * has images for some slices only.
+ *
+ * @param viewport - selects the phase of a 4D series, for the masks and the PET
+ * @returns `tlg` is the sum of value times volume, in SUV·mL for a PET. It is
+ * undefined for a PET that is not in SUV on every slice under the masks. The
+ * images state their modality and scaling, or else the volume that an
+ * application made, with `metadata.Modality` and `scaling`. For another or an
+ * unknown modality, the values have the unit that the application knows.
+ * @throws when the images state no size in mm (no pixel spacing, or a single
+ * image without a slice thickness), when an image under a mask does not load,
+ * and when the masks lie on different series or phases
  */
-async function computeMetabolicStats({
+export async function computeMetabolicStats({
   segmentationIds,
   segmentIndex,
+  viewport,
 }: {
-  segmentationIds: string[];
+  segmentationIds: readonly string[];
   segmentIndex: number;
-}): Promise<NamedStatistics | { [segmentIndex: number]: NamedStatistics }> {
-  registerComputeWorker();
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 0);
-
-  const segmentation = getSegmentation(segmentationIds[0]);
-  const { imageIds: segImageIds } = segmentation.representationData
-    .Labelmap as LabelmapSegmentationDataStack;
-
-  const isValidVolume = utilities.isValidVolume(segImageIds);
-
-  if (!isValidVolume) {
-    throw new Error('Invalid volume - TMTV cannot be calculated');
-  }
-
-  const stats = await calculateForVolume({
-    segmentationIds,
-    segmentIndex,
-  });
-
-  return stats;
-}
-
-async function calculateForVolume({ segmentationIds, segmentIndex }) {
-  // create volume from segmentationIds
-
-  const labelmapVolumes = segmentationIds.map((id) => {
-    return getOrCreateSegmentationVolume(id);
-  });
-
-  const mergedLabelmap = createMergedLabelmapForIndex(
-    labelmapVolumes,
-    segmentIndex
-  );
-
-  if (!mergedLabelmap) {
-    throw new Error('Invalid volume - TMTV cannot be calculated');
-  }
-
-  const { imageData, dimensions, direction, origin, voxelManager } =
-    mergedLabelmap;
-
-  const spacing = imageData.getSpacing();
-  const segmentationScalarData = voxelManager.getCompleteScalarDataArray();
-
-  const segmentationInfo = {
-    scalarData: segmentationScalarData,
-    dimensions,
-    spacing,
-    origin,
-    direction,
-  };
-
-  const referenceVolume = getReferenceVolumeForSegmentation(segmentationIds[0]);
-
-  const imageInfo = {
-    dimensions: referenceVolume.dimensions,
-    spacing: referenceVolume.spacing,
-    origin: referenceVolume.origin,
-    direction: referenceVolume.direction,
-    scalarData: referenceVolume.voxelManager.getCompleteScalarDataArray(),
-  };
-
+  viewport?: Types.IViewport;
+}): Promise<{ tmtv: number; tlg?: number }> {
   if (
-    imageInfo.scalarData.length === 0 ||
-    segmentationInfo.scalarData.length === 0
-  ) {
-    return {
-      [segmentIndex]: {
-        name: 'TMTV',
-        value: 0,
-      },
-    };
+    !segmentationIds.length ||
+    !Number.isSafeInteger(segmentIndex) ||
+    segmentIndex < 1
+  )
+    throw new Error('Expected a segmentation and a positive segment index');
+
+  const masks = [...new Set(segmentationIds)].map((id): Mask => {
+    const [task] =
+      getSegmentationDataForWorker(id, segmentIndex, viewport, 'individual') ??
+      [];
+    if (!task) throw missingData(id);
+    return { id, task };
+  });
+  // One mask that needs its images is enough to measure all of them that way.
+  const { parts, imageIds } = masks.every(
+    ({ id, task }) => !imagesOf(id, task, viewport)
+  )
+    ? await joinVolumes(masks, segmentIndex, viewport)
+    : await joinImages(masks, segmentIndex, viewport);
+
+  if (parts.some(({ voxelVolume }) => !voxelVolume))
+    throw new Error(
+      'Metabolic statistics require images with a pixel spacing and a slice depth in mm'
+    );
+  const isPet = imageIds.length > 0 && isPetImage(imageIds[0]);
+  const hasUnit = !isPet || imageIds.every(isSuvImage);
+
+  // This is worker input, never a registered volume. Concurrent requests can
+  // use different dimensions or phases without replacing another job's data.
+  registerComputeWorker();
+  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 0);
+  try {
+    const { tmtv, tlg } = await getWebWorkerManager().executeTask(
+      'compute',
+      'computeMetabolicStats',
+      { parts }
+    );
+    return { tmtv, tlg: hasUnit ? tlg : undefined };
+  } finally {
+    triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
   }
-  const stats = await getWebWorkerManager().executeTask(
-    'compute',
-    'computeMetabolicStats',
-    {
-      segmentationInfo,
-      imageInfo,
-    }
-  );
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
-
-  return stats;
 }
 
-export { computeMetabolicStats };
+/** The images of a mask, when they have to be measured one by one. */
+function imagesOf(
+  id: string,
+  task: Task,
+  viewport?: Types.IViewport,
+  asImages = false
+) {
+  const { segVolumeId, segImageIds, operationData } = task;
+  const references = segVolumeId
+    ? undefined
+    : (operationData.referencedImageIds ??
+      getReferencedImageIdsOfLabelmap(id, segImageIds));
+  return getStatisticsImages(task, references, viewport, asImages);
+}
+
+/** The union of masks that are volumes on the even grid of one source. */
+async function joinVolumes(
+  masks: Mask[],
+  segmentIndex: number,
+  viewport?: Types.IViewport
+): Promise<Union> {
+  const union = new Map<number, Uint8Array>();
+  let source: VolumeData;
+  let voxelVolume: number;
+  for (const { id, task } of masks) {
+    const data = prepareVolumeStrategyDataForWorker(task.operationData);
+    if (
+      !data?.segmentationVoxelManager ||
+      !data.imageVoxelManager ||
+      !data.imageData
+    )
+      throw missingData(id);
+    const grid = geometry(data.segmentationImageData);
+    if (
+      !sameGrid(grid, geometry(data.imageData)) ||
+      (source && !sameGrid(grid, geometry(source.imageData)))
+    ) {
+      throw new Error(
+        'Metabolic statistics require masks and source images on the same grid'
+      );
+    }
+    if (source && !sameSource(source, data)) throw otherSource();
+    if (!source) {
+      source = data;
+      const measured = getMeasuredSpacing(task, data, viewport);
+      const [x, y, z] = measured.spacing;
+      voxelVolume = measured.hasSize
+        ? (measured.voxelVolume ?? x * y * z)
+        : undefined;
+    }
+    const selected = task.operationData.selection.maskedSlices(
+      data.segmentationVoxelManager,
+      data.segmentationImageData
+    );
+    if (!selected) throw new Error('Incomplete data for ' + id);
+    for (const [k, pixels] of selected) {
+      if (!union.has(k)) union.set(k, new Uint8Array(pixels.length));
+      addTo(union.get(k), pixels, segmentIndex);
+    }
+  }
+  const { imageVoxelManager } = source;
+  const sliceIds = getSliceImageIds(source.imageVolume);
+  const masked = [...union.keys()].sort((a, b) => a - b);
+  const measured = await loadSlices(imageVoxelManager, sliceIds, masked);
+  if (!measured.length) return { parts: [], imageIds: [] };
+  const values = copySlices(imageVoxelManager, sliceIds, measured);
+  return {
+    parts: [
+      {
+        slices: measured.map((k) => ({
+          mask: union.get(k),
+          values: values.get(k),
+        })),
+        voxelVolume,
+      },
+    ],
+    imageIds: measured.map((k) => sliceIds[k]).filter(Boolean),
+  };
+}
+
+/** The union of masks slice by slice. The source images join them. */
+async function joinImages(
+  masks: Mask[],
+  segmentIndex: number,
+  viewport?: Types.IViewport
+): Promise<Union> {
+  const unions = new Map<string, Uint8Array>();
+  for (const { id, task } of masks) {
+    const images = imagesOf(id, task, viewport, true);
+    if (!images.imageIds.length || !images.imageIds.every(Boolean))
+      throw missingData(id);
+    images.imageIds.forEach((imageId, i) => {
+      const segImageId = images.segImageIds[i];
+      const selected = task.operationData.selection.slice(
+        cache.getImage(segImageId).getPixelData(),
+        segImageId
+      );
+      const union = unions.get(imageId) ?? new Uint8Array(selected.length);
+      if (union.length !== selected.length)
+        throw new Error('Incomplete data for ' + id);
+      addTo(union, selected, segmentIndex);
+      unions.set(imageId, union);
+    });
+  }
+  let slices = getSourceSlices(
+    masks.map(({ id }) => id),
+    [...unions.keys()],
+    viewport,
+    masks.map(({ task }) => task.reference).find(Boolean)
+  );
+  // Masks on two series or two phases can overlap without a common image.
+  if (!slices.isOneSeries()) throw otherSource();
+
+  const imageIds = [...unions.keys()].filter((imageId) =>
+    unions.get(imageId).includes(1)
+  );
+  const images = await Promise.all(imageIds.map(loadImage));
+  slices = await slices.withFiles();
+  return {
+    parts: images.map((image, i) => ({
+      slices: [{ mask: unions.get(imageIds[i]), values: image.getPixelData() }],
+      voxelVolume: slices.voxelVolumeOf(imageIds[i]),
+    })),
+    imageIds,
+  };
+}
+
+function addTo(union: Uint8Array, pixels: Pixels, segmentIndex: number) {
+  for (let i = 0; i < union.length; i++)
+    if (pixels[i] === segmentIndex) union[i] = 1;
+}

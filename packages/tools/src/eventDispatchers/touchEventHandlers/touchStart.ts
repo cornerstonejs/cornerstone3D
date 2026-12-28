@@ -1,18 +1,14 @@
+import { startHoleGesture } from '../../stateManagement/annotation/holeGesture';
+import { watchHandle } from '../../stateManagement/annotation/annotationEdit';
+import { canEditAnnotation } from '../../display/gesture';
 import { state } from '../../store/state';
 import { ToolModes } from '../../enums';
 import type { EventTypes } from '../../types';
-import type {
-  ToolAnnotationPair,
-  ToolsWithMoveableHandles,
-} from '../../types/InternalToolTypes';
 
 import {
   setAnnotationSelected,
   isAnnotationSelected,
 } from '../../stateManagement/annotation/annotationSelection';
-
-import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 
 // Util
 import filterToolsWithMoveableHandles from '../../store/filterToolsWithMoveableHandles';
@@ -88,11 +84,11 @@ export default function touchStart(evt: EventTypes.TouchStartEventType) {
   // If there are annotation tools whose handle is near the touch, select the first one
   // that isn't locked. If there's only one annotation tool, select it.
   if (annotationToolsWithMoveableHandles.length > 0) {
-    const { tool, annotation, handle } = getAnnotationForSelection(
-      annotationToolsWithMoveableHandles
-    ) as ToolsWithMoveableHandles;
+    const { tool, annotation, handle } = annotationToolsWithMoveableHandles[0];
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
+    if (!canEditAnnotation(element, annotation)) return;
+    watchHandle(element, annotation, tool);
     tool.handleSelectedCallback(evt, annotation, handle, 'Touch');
 
     return;
@@ -110,11 +106,12 @@ export default function touchStart(evt: EventTypes.TouchStartEventType) {
   // If there are annotation tools that are interactable, select the first one
   // that isn't locked. If there's only one annotation tool, select it.
   if (moveableAnnotationTools.length > 0) {
-    const { tool, annotation } = getAnnotationForSelection(
-      moveableAnnotationTools
-    );
+    const { tool, annotation } = moveableAnnotationTools[0];
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
+    if (!canEditAnnotation(element, annotation)) return;
+    if (startHoleGesture(evt, annotation, true)) return;
+    watchHandle(element, annotation, tool);
     tool.toolSelectedCallback(evt, annotation, 'Touch', canvasCoords);
 
     return;
@@ -137,26 +134,6 @@ export default function touchStart(evt: EventTypes.TouchStartEventType) {
   }
 
   // Don't stop propagation so that touchStartActivate can handle the event
-}
-
-/**
- * If there are multiple annotation tools, return the first one that isn't locked neither hidden.
- * If there's only one annotation tool, return it
- * @param annotationTools - An array of tools and annotation.
- * @returns The candidate for selection
- */
-function getAnnotationForSelection(
-  toolsWithMovableHandles: ToolAnnotationPair[]
-): ToolAnnotationPair {
-  return (
-    (toolsWithMovableHandles.length > 1 &&
-      toolsWithMovableHandles.find(
-        (item) =>
-          !isAnnotationLocked(item.annotation.annotationUID) &&
-          isAnnotationVisible(item.annotation.annotationUID)
-      )) ||
-    toolsWithMovableHandles[0]
-  );
 }
 
 /**

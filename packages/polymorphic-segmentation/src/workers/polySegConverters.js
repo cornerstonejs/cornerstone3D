@@ -1,36 +1,69 @@
-import { expose } from 'comlink';
-import { utilities } from '@cornerstonejs/core';
-import { utilities as ToolsUtilities } from '@cornerstonejs/tools';
-import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
-import vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
-import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
-import vtkContourLoopExtraction from '@kitware/vtk.js/Filters/General/ContourLoopExtraction';
-import vtkCutter from '@kitware/vtk.js/Filters/Core/Cutter';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import {
+  cutSurfaceWithParallelPlanes,
+  firstOffsetAbove,
+  getPointIdsByPosition,
+  getSliceCutPlane,
+} from '@cornerstonejs/tools/utilities/math/polyline/cutSurfaceWithParallelPlanes';
+import { expose, transfer } from 'comlink';
+import { labelArray } from './labelArray';
+import getAABB from '@cornerstonejs/tools/utilities/math/polyline/getAABB';
+import {
+  checkStandardBasis,
+  rotatePoints,
+} from '@cornerstonejs/tools/utilities/geometricSurfaceUtils';
 
-const cs3dLogger = cornerstoneUtilities.logger.polySegLog.getLogger(
-  'workers.polySegConverters'
-);
+// Each worker owns one module. Only native conversions need to load it.
+let polySegPromise;
 
-const {
-  math: {
-    polyline: { containsPoint, getAABB, projectTo2D },
-  },
-  geometricSurfaceUtils: { checkStandardBasis, rotatePoints },
-  boundingBox: { getBoundingBoxAroundShapeWorld },
-  planar: { isPlaneIntersectingAABB },
-} = ToolsUtilities;
+// Each conversion returns newly allocated arrays, independent of WASM memory.
+// Explicitly shared buffers stay shared. Plain arrays still use structured clone.
+function sendResult(result, ...arrays) {
+  const buffers = arrays
+    .map((a) => a?.buffer)
+    .filter((b) => b instanceof ArrayBuffer);
+  return transfer(result, [...new Set(buffers)]);
+}
 
-async function peerImport(moduleId) {
+async function loadPolySeg() {
+  const { default: PolySeg } = await import('@cornerstonejs/polyseg-wasm');
+  const polySeg = new PolySeg();
+  await polySeg.initialize();
+  return polySeg.instance;
+}
+
+async function withPolySeg(updateProgress, convert) {
+  const pending = (polySegPromise ??= loadPolySeg());
   try {
-    if (moduleId === '@icr/polyseg-wasm') {
-      return import('@icr/polyseg-wasm');
+    const module = await pending;
+    // Another waiter may have invalidated this instance after the shared
+    // load resolved. Only retry a conversion that has not started yet.
+    if (pending !== polySegPromise) return withPolySeg(updateProgress, convert);
+    // Native conversions are synchronous. Don't retain the first Comlink
+    // callback or send later jobs' progress to another task.
+    module.updateProgress = updateProgress;
+    try {
+      return convert(module);
+    } finally {
+      module.updateProgress = undefined;
     }
   } catch (error) {
-    cs3dLogger.warn('Error importing module:', error);
-    return null;
+    // A failed load or a native abort must allow the next task to retry.
+    if (polySegPromise === pending) {
+      polySegPromise = undefined;
+    }
+    throw error instanceof Error
+      ? error
+      : new Error('Native PolySeg conversion failed: ' + error);
   }
+}
+
+// Allocate blank labelmaps on the worker
+// only when a contour touches a grid. A supplied destination retains
+// existing values, including labels in holes and outside all outlines.
+function ensureDestination(grid, ArrayType) {
+  const [nx, ny, nz] = grid.dimensions;
+  grid.scalarData ??= new ArrayType(nx * ny * nz);
+  return grid;
 }
 
 /**
@@ -45,73 +78,18 @@ async function peerImport(moduleId) {
  */
 const polySegConverters = {
   /**
-   * The polySeg instance that is used to convert between different representations
-   */
-  polySeg: null,
-  /**
-   * Utilities to keep track of the initialization state of the polySeg instance
-   * and avoid initializing it multiple times
-   */
-  polySegInitializing: false,
-  polySegInitializingPromise: null,
-  /**
-   * This method initializes the polySeg instance and sets it to this.polySeg
-   */
-  async initializePolySeg(progressCallback) {
-    let ICRPolySeg;
-    try {
-      ICRPolySeg = (await peerImport('@icr/polyseg-wasm')).default;
-    } catch (error) {
-      cs3dLogger.error(error);
-      cs3dLogger.debug(
-        "Warning: '@icr/polyseg-wasm' module not found. Please install it separately."
-      );
-      return;
-    }
-
-    if (this.polySegInitializing) {
-      await this.polySegInitializingPromise;
-      return;
-    }
-
-    if (this.polySeg?.instance) {
-      return;
-    }
-
-    this.polySegInitializing = true;
-    // A failed initialize rejects every waiting task, and the next task tries again.
-    this.polySegInitializingPromise = (async () => {
-      try {
-        this.polySeg = new ICRPolySeg();
-        await this.polySeg.initialize({ updateProgress: progressCallback });
-      } catch (error) {
-        this.polySeg = null;
-        throw error;
-      } finally {
-        this.polySegInitializing = false;
-      }
-    })();
-
-    await this.polySegInitializingPromise;
-  },
-  /**
    * Converts a contour to a surface using the PolySeg library.
    * @param {Object} args - The arguments for the conversion.
    * @param {Array} args.polylines - The polylines representing the contour.
    * @param {Array} args.numPointsArray - The number of points in each polyline.
-   * @param {...Function} callbacks - Optional callback functions.
+   * @param {Function} progressCallback - Optional conversion progress callback.
    * @returns {Promise} - A promise that resolves to the converted surface.
    */
-  async convertContourToSurface(args, ...callbacks) {
-    const { polylines, numPointsArray } = args;
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
-    const results = await this.polySeg.instance.convertContourRoiToSurface(
-      polylines,
-      numPointsArray
+  async convertContourToSurface(args, progressCallback) {
+    const result = await withPolySeg(progressCallback, (polySeg) =>
+      polySeg.convertContourRoiToSurface(args.polylines, args.numPointsArray)
     );
-
-    return results;
+    return sendResult(result, result.points, result.polys);
   },
   /**
    * Converts a labelmap to a surface using the specified arguments.
@@ -125,36 +103,55 @@ const polySegConverters = {
    * @param {Function} progressCallback - The callback function for progress updates.
    * @returns {Promise} - A promise that resolves with the converted surface results.
    */
-  async convertLabelmapToSurface(args, ...callbacks) {
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
-
-    let results;
-    try {
-      results = this.polySeg.instance.convertLabelmapToSurface(
+  async convertLabelmapToSurface(args, progressCallback) {
+    const results = await withPolySeg(progressCallback, (polySeg) =>
+      polySeg.convertLabelmapToSurface(
         args.scalarData,
         args.dimensions,
         args.spacing,
         args.direction,
         args.origin,
         [args.segmentIndex]
-      );
-    } catch (error) {
-      // An abort (for example out of heap) leaves the wasm module unusable, so
-      // the next call initializes a new one.
-      this.polySeg = null;
-      throw error;
+      )
+    );
+    // Older native launchers signal no isosurface with two absent fields.
+    if (results.points == null && results.polys == null) {
+      results.points = new Float32Array();
+      results.polys = new Uint32Array();
     }
-    const rotationInfo = checkStandardBasis(args.direction);
-    if (!rotationInfo.isStandard) {
-      const rotatedPoints = rotatePoints(
+    if (!results.points || !results.polys)
+      throw new Error('Incomplete labelmap surface');
+    const rotationInfo = checkStandardBasis(Array.from(args.direction));
+    if (results.points.length && !rotationInfo.isStandard) {
+      results.points = rotatePoints(
         rotationInfo.rotationMatrix,
         args.origin,
-        results.points
+        results.points,
+        new Float64Array(results.points.length)
       );
-      results.points = [...rotatedPoints];
     }
-    return results;
+    return sendResult(results, results.points, results.polys);
+  },
+  // Process each small crop independently. Joining labels into one mesh
+  // would normalize their vertices together during smoothing. Collect the
+  // short progress sequences locally to avoid a message per native stage.
+  async convertLabelmapBlocks({ blocks }) {
+    const replies = [];
+    const arrays = [];
+    for (const block of blocks) {
+      const progress = [];
+      try {
+        const surface = await polySegConverters.convertLabelmapToSurface(
+          block,
+          (value) => progress.push(value)
+        );
+        replies.push({ surface, progress });
+        arrays.push(surface.points, surface.polys);
+      } catch (error) {
+        replies.push({ error: String(error), progress });
+      }
+    }
+    return sendResult(replies, ...arrays);
   },
   /**
    * Converts a contour to a volume labelmap.
@@ -166,230 +163,59 @@ const polySegConverters = {
    * @param {Array} args.origin - The origin of the image data.
    * @param {Array} args.direction - The direction of the image data.
    * @param {Array} args.spacing - The spacing of the image data.
-   * @param {...Function} callbacks - Optional callbacks.
-   * @param {Function} callbacks[0] - The progress callback.
    * @returns {Array} - The scalar data of the segmentation voxel manager.
    */
-  async convertContourToVolumeLabelmap(args, ...callbacks) {
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
-
-    const {
-      segmentIndices,
-      scalarData,
-      annotationUIDsInSegmentMap,
-      dimensions,
-      origin,
-      direction,
-      spacing,
-    } = args;
-
-    const segmentationVoxelManager =
-      utilities.VoxelManager.createScalarVolumeVoxelManager({
-        dimensions,
-        scalarData,
-      });
-
-    const imageData = vtkImageData.newInstance();
-    imageData.setDimensions(dimensions);
-    imageData.setOrigin(origin);
-    imageData.setDirection(direction);
-    imageData.setSpacing(spacing);
-
-    const scalarArray = vtkDataArray.newInstance({
-      name: 'Pixels',
-      numberOfComponents: 1,
-      values: scalarData,
-    });
-
-    imageData.getPointData().setScalars(scalarArray);
-
-    imageData.modified();
-
-    for (const index of segmentIndices) {
-      const annotations = annotationUIDsInSegmentMap.get(index);
-
-      for (const annotation of annotations) {
-        if (!annotation.polyline) {
-          continue;
+  async convertContourToVolumeLabelmap(args) {
+    const { createContourFiller } = await import('./fillContour');
+    const fill = await createContourFiller(
+      ensureDestination(args, labelArray(args.segmentIndices))
+    );
+    for (const label of args.segmentIndices) {
+      for (const contour of args.annotationUIDsInSegmentMap.get(label)) {
+        if (contour.polyline) {
+          fill(contour, label);
         }
-
-        const { polyline, holesPolyline } = annotation;
-        const bounds = getBoundingBoxAroundShapeWorld(polyline);
-
-        const [iMin, jMin, kMin] = utilities.transformWorldToIndex(imageData, [
-          bounds[0][0],
-          bounds[1][0],
-          bounds[2][0],
-        ]);
-
-        const [iMax, jMax, kMax] = utilities.transformWorldToIndex(imageData, [
-          bounds[0][1],
-          bounds[1][1],
-          bounds[2][1],
-        ]);
-
-        const { projectedPolyline, sharedDimensionIndex } =
-          projectTo2D(polyline);
-
-        const holes = holesPolyline?.map((hole) => {
-          const { projectedPolyline: projectedHole } = projectTo2D(hole);
-          return projectedHole;
-        });
-
-        const firstDim = (sharedDimensionIndex + 1) % 3;
-        const secondDim = (sharedDimensionIndex + 2) % 3;
-
-        const voxels = utilities.VoxelManager.createScalarVolumeVoxelManager({
-          dimensions,
-          scalarData,
-        });
-
-        voxels.forEach(
-          ({ pointIJK }) => {
-            segmentationVoxelManager.setAtIJKPoint(pointIJK, index);
-          },
-          {
-            imageData,
-            isInObject: (pointLPS) => {
-              const point2D = [pointLPS[firstDim], pointLPS[secondDim]];
-
-              // Check if the point is inside any of the polylines for this segment
-              const isInside = containsPoint(projectedPolyline, point2D, {
-                holes,
-              });
-
-              return isInside;
-            },
-            boundsIJK: [
-              [iMin, iMax],
-              [jMin, jMax],
-              [kMin, kMax],
-            ],
-          }
-        );
       }
     }
-
-    return segmentationVoxelManager.scalarData;
+    return sendResult(args.scalarData, args.scalarData);
   },
-  /**
-   * Converts a contour to a stack labelmap.
-   * @param {Object} args - The arguments for the conversion.
-   * @param {Array} callbacks - Optional callbacks for progress updates.
-   * @returns {Promise<Object>} - The converted segmentations information.
-   */
-  async convertContourToStackLabelmap(args, ...callbacks) {
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
 
+  async convertContourToStackLabelmap(args) {
+    const { createContourFiller } = await import('./fillContour');
     const { segmentationsInfo, annotationUIDsInSegmentMap, segmentIndices } =
       args;
-
-    const segmentationVoxelManagers = new Map();
-
-    segmentationsInfo.forEach((segmentationInfo, referencedImageId) => {
-      const { dimensions, scalarData, direction, spacing, origin } =
-        segmentationInfo;
-      const manager = utilities.VoxelManager.createScalarVolumeVoxelManager({
-        dimensions,
-        scalarData,
-      });
-
-      const imageData = vtkImageData.newInstance();
-      imageData.setDimensions(dimensions);
-      imageData.setOrigin(origin);
-      imageData.setDirection(direction);
-      imageData.setSpacing(spacing);
-
-      const scalarArray = vtkDataArray.newInstance({
-        name: 'Pixels',
-        numberOfComponents: 1,
-        values: scalarData,
-      });
-
-      imageData.getPointData().setScalars(scalarArray);
-
-      imageData.modified();
-
-      segmentationVoxelManagers.set(referencedImageId, { manager, imageData });
-    });
-
-    for (const index of segmentIndices) {
-      const annotations = annotationUIDsInSegmentMap.get(index);
-
-      for (const annotation of annotations) {
-        if (!annotation.polyline) {
+    const ArrayType = labelArray(segmentIndices);
+    const fillers = new Map();
+    for (const label of segmentIndices) {
+      for (const contour of annotationUIDsInSegmentMap.get(label)) {
+        if (!contour.polyline) {
           continue;
         }
-
-        const { polyline, holesPolyline, referencedImageId } = annotation;
-        const bounds = getBoundingBoxAroundShapeWorld(polyline);
-
-        const { manager: segmentationVoxelManager, imageData } =
-          segmentationVoxelManagers.get(referencedImageId);
-
-        const [iMin, jMin, kMin] = utilities.transformWorldToIndex(imageData, [
-          bounds[0][0],
-          bounds[1][0],
-          bounds[2][0],
-        ]);
-
-        const [iMax, jMax, kMax] = utilities.transformWorldToIndex(imageData, [
-          bounds[0][1],
-          bounds[1][1],
-          bounds[2][1],
-        ]);
-
-        const { projectedPolyline, sharedDimensionIndex } =
-          projectTo2D(polyline);
-
-        const holes = holesPolyline?.map((hole) => {
-          const { projectedPolyline: projectedHole } = projectTo2D(hole);
-          return projectedHole;
-        });
-
-        const firstDim = (sharedDimensionIndex + 1) % 3;
-        const secondDim = (sharedDimensionIndex + 2) % 3;
-        const voxels = utilities.VoxelManager.createImageVoxelManager({
-          width: imageData.getDimensions()[0],
-          height: imageData.getDimensions()[1],
-          scalarData: imageData.getPointData().getScalars().getData(),
-        });
-
-        voxels.forEach(
-          ({ pointIJK }) => {
-            segmentationVoxelManager.setAtIJKPoint(pointIJK, index);
-          },
-          {
-            imageData,
-            isInObject: (pointLPS) => {
-              const point2D = [pointLPS[firstDim], pointLPS[secondDim]];
-
-              // Check if the point is inside any of the polylines for this segment
-              const isInside = containsPoint(projectedPolyline, point2D, {
-                holes,
-              });
-
-              return isInside;
-            },
-            boundsIJK: [
-              [iMin, iMax],
-              [jMin, jMax],
-              [kMin, kMax],
-            ],
-          }
-        );
+        const id =
+          contour.referencedImageId ??
+          (segmentationsInfo.size === 1
+            ? segmentationsInfo.keys().next().value
+            : undefined);
+        if (!segmentationsInfo.has(id)) {
+          throw new Error(
+            'Contour has no matching reference image in the target grid'
+          );
+        }
+        if (!fillers.has(id)) {
+          fillers.set(
+            id,
+            await createContourFiller(
+              ensureDestination(segmentationsInfo.get(id), ArrayType)
+            )
+          );
+        }
+        fillers.get(id)(contour, label);
       }
     }
-
-    segmentationsInfo.forEach((segmentationInfo, referencedImageId) => {
-      const { manager: segmentationVoxelManager } =
-        segmentationVoxelManagers.get(referencedImageId);
-
-      segmentationInfo.scalarData = segmentationVoxelManager.scalarData;
-    });
-    return segmentationsInfo;
+    return sendResult(
+      segmentationsInfo,
+      ...Array.from(segmentationsInfo.values(), (item) => item.scalarData)
+    );
   },
   /**
    * Converts a surface to a volume labelmap.
@@ -404,162 +230,66 @@ const polySegConverters = {
    * @param {Function} progressCallback - The callback function for reporting progress.
    * @returns {Promise} - A promise that resolves with the converted labelmap.
    */
-  async convertSurfaceToVolumeLabelmap(args, ...callbacks) {
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
-
-    const results = this.polySeg.instance.convertSurfaceToLabelmap(
-      args.points,
-      args.polys,
-      args.dimensions,
-      args.spacing,
-      args.direction,
-      args.origin
+  async convertSurfaceToVolumeLabelmap(args, progressCallback) {
+    const result = await withPolySeg(progressCallback, (polySeg) =>
+      polySeg.convertSurfaceToLabelmap(
+        args.points,
+        args.polys,
+        args.dimensions,
+        args.spacing,
+        args.direction,
+        args.origin
+      )
     );
-
-    return results;
+    return sendResult(result, result.data);
   },
   /**
    * Converts surfaces to a volume labelmap.
    * @param {Object} args - The arguments for the conversion.
    * @param {Map} args.segmentsInfo - A map containing information about the segments.
    * @param {Function} progressCallback - A callback function for reporting progress.
-   * @returns {Uint8Array} - The resulting volume labelmap.
+   * @returns {Uint8Array | Uint16Array} - The resulting volume labelmap.
    */
-  async convertSurfacesToVolumeLabelmap(args, ...callbacks) {
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
-
-    const { segmentsInfo } = args;
-
-    const promises = Array.from(segmentsInfo.keys()).map((segmentIndex) => {
-      const { points, polys } = segmentsInfo.get(segmentIndex);
-      const result = this.polySeg.instance.convertSurfaceToLabelmap(
-        points,
-        polys,
-        args.dimensions,
-        args.spacing,
-        args.direction,
-        args.origin
-      );
-
-      return {
-        ...result,
-        segmentIndex,
-      };
-    });
-
-    const results = await Promise.all(promises);
-
-    const targetImageData = vtkImageData.newInstance();
-    targetImageData.setDimensions(args.dimensions);
-    targetImageData.setOrigin(args.origin);
-    targetImageData.setSpacing(args.spacing);
-    targetImageData.setDirection(args.direction);
-
-    const totalSize =
-      args.dimensions[0] * args.dimensions[1] * args.dimensions[2];
-
-    const scalarArray = vtkDataArray.newInstance({
-      name: 'Pixels',
-      numberOfComponents: 1,
-      values: new Uint8Array(totalSize),
-    });
-
-    targetImageData.getPointData().setScalars(scalarArray);
-    targetImageData.modified();
-
-    // we need to then consolidate the results into a single volume
-    // by looping into each voxel with voxelmanager for each
-    // and check if the voxel is inside any of the reconstructed
-    // labelmaps
-    const { dimensions } = args;
-    const scalarData = targetImageData.getPointData().getScalars().getData();
-    const segmentationVoxelManager =
-      utilities.VoxelManager.createScalarVolumeVoxelManager({
-        dimensions,
-        scalarData,
-      });
-
-    const outputVolumesInfo = results.map((result) => {
-      const { data, dimensions, direction, origin, spacing } = result;
-      const volume = vtkImageData.newInstance();
-      volume.setDimensions(dimensions);
-      volume.setOrigin(origin);
-      volume.setSpacing(spacing);
-      volume.setDirection(direction);
-
-      const scalarArray = vtkDataArray.newInstance({
-        name: 'Pixels',
-        numberOfComponents: 1,
-        values: data,
-      });
-
-      volume.getPointData().setScalars(scalarArray);
-
-      volume.modified();
-
-      const voxelManager =
-        utilities.VoxelManager.createScalarVolumeVoxelManager({
-          dimensions,
-          scalarData: data,
+  async convertSurfacesToVolumeLabelmap(args, progressCallback) {
+    const { createLabelmapMerger } = await import('./mergeLabelmaps');
+    const frames = args.segmentationsInfo;
+    const grids = frames ? Array.from(frames.values()) : [args];
+    const ArrayType = labelArray(args.segmentsInfo.keys());
+    const targets = grids.map((grid) => createLabelmapMerger(grid, ArrayType));
+    const { dimensions, spacing, direction, origin } = grids[0];
+    let failed = 0;
+    // Consume one native grid before asking for another. The first requested
+    // segment wins overlaps. A failed WASM instance is replaced on the next call.
+    const entries = Array.from(args.segmentsInfo);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const [segmentIndex, { points, polys }] = entries[i];
+      try {
+        await withPolySeg(progressCallback, (polySeg) => {
+          // The native rasterizer supplies its own physical grid. Project
+          // it into each independent target frame before converting again.
+          const mask = polySeg.convertSurfaceToLabelmap(
+            points,
+            polys,
+            dimensions,
+            spacing,
+            direction,
+            origin
+          );
+          const source = { ...mask, segmentIndex };
+          for (const target of targets) target.project(source);
         });
-
-      const extent = volume.getExtent(); // e.g., [0, 176, 0, 268, 0, 337] for dimensions of [177, 269, 338]
-
-      return {
-        volume,
-        voxelManager,
-        extent,
-        scalarData: data,
-        segmentIndex: result.segmentIndex,
-      };
-    });
-
-    const voxels = utilities.VoxelManager.createScalarVolumeVoxelManager({
-      dimensions: targetImageData.getDimensions(),
-      scalarData: targetImageData.getPointData().getScalars().getData(),
-    });
-
-    voxels.forEach(
-      ({ pointIJK, pointLPS }) => {
-        // Check if the point is inside any of the reconstructed labelmaps
-        // Todo: we can optimize this by returning early if the bounding box
-        // of the point is outside the bounding box of the labelmap
-
-        try {
-          for (const volumeInfo of outputVolumesInfo) {
-            const { volume, extent, voxelManager, segmentIndex } = volumeInfo;
-
-            const index = volume.worldToIndex(pointLPS);
-
-            // check if the ijk point is inside the volume
-            if (
-              index[0] < extent[0] ||
-              index[0] > extent[1] ||
-              index[1] < extent[2] ||
-              index[1] > extent[3] ||
-              index[2] < extent[4] ||
-              index[2] > extent[5]
-            ) {
-              continue;
-            }
-
-            const roundedIndex = index.map(Math.round);
-            const value = voxelManager.getAtIJK(...roundedIndex);
-            if (value > 0) {
-              segmentationVoxelManager.setAtIJKPoint(pointIJK, segmentIndex);
-              break;
-            }
-          }
-        } catch (error) {
-          // right now there is weird error if the point is outside the volume
-        }
-      },
-      { imageData: targetImageData }
-    );
-
-    return segmentationVoxelManager.scalarData;
+      } catch (error) {
+        await progressCallback?.(100, segmentIndex, String(error));
+        if (++failed === entries.length || !progressCallback) throw error;
+      }
+    }
+    if (frames) {
+      const arrays = targets.map(
+        ({ output }, i) => (grids[i].scalarData = output)
+      );
+      return sendResult(frames, ...arrays);
+    }
+    return sendResult(targets[0].output, targets[0].output);
   },
   getSurfacesAABBs({ surfacesInfo }) {
     const aabbs = new Map();
@@ -570,131 +300,185 @@ const polySegConverters = {
     return aabbs;
   },
   /**
-   * Cuts the surfaces into planes.
+   * Cuts the surfaces at the centre of each slice, midway between its two
+   * clipping planes (`getSliceCutPlane`), where the cut lines of a surface
+   * cut the slice on display. The planes of one
+   * normal are cut in one pass over the triangles of each surface
+   * (`cutSurfaceWithParallelPlanes`), so the cost grows with the number of
+   * triangles and not with the number of planes times the triangles.
+   *
+   * Each view keeps its own plane groups and slice numbers. The views
+   * share the mesh, bounds, and coincident point index. Return all results
+   * together, or await every update when a slice callback is supplied.
    *
    * @param {Object} options - The options object.
-   * @param {Array} options.planesInfo - The information about the planes.
+   * @param {Array} [options.planesInfo] - One set of planes for a single view.
+   * @param {Array} [options.planesByView] - A set of planes for each view.
    * @param {Array} options.surfacesInfo - The information about the surfaces.
+   * @param {Map} options.surfacesAABB - The bounding box of each surface by
+   * its id; a surface whose box no plane crosses is not read.
    * @param {Function} progressCallback - The callback function for progress updates.
    * @param {Function} updateCacheCallback - The callback function for updating the cache.
    */
-  cutSurfacesIntoPlanes(
-    { planesInfo, surfacesInfo, surfacesAABB = new Map() },
+  async cutSurfacesIntoPlanes(
+    {
+      planesInfo,
+      planesByView = [planesInfo],
+      surfacesInfo,
+      surfacesAABB = new Map(),
+    },
     progressCallback,
     updateCacheCallback
   ) {
-    const numberOfPlanes = planesInfo.length;
-    const cutter = vtkCutter.newInstance();
+    const cuts = planesByView.map(() => new Map());
+    const groups = planesByView.flatMap((planes, view) =>
+      groupPlanesByNormal(planes).map((group) => ({ ...group, view }))
+    );
+    const steps = groups.length * surfacesInfo.length;
+    const idsByMesh = groups.length > 1 ? new Map() : undefined;
+    let step = 0;
+    let reported = 0;
+    let failed = 0;
 
-    const plane1 = vtkPlane.newInstance();
+    for (const { normal, offsets, sliceIndices, view } of groups) {
+      const resultsBySlice = cuts[view];
+      for (const { points, polys, id, segmentIndex } of surfacesInfo) {
+        step++;
 
-    cutter.setCutFunction(plane1);
-
-    const surfacePolyData = vtkPolyData.newInstance();
-
-    try {
-      for (const [index, planeInfo] of planesInfo.entries()) {
-        const { sliceIndex, planes } = planeInfo;
-
-        const polyDataResults = new Map();
-        for (const polyDataInfo of surfacesInfo) {
-          const { points, polys, id, segmentIndex } = polyDataInfo;
-
-          const aabb3 =
-            surfacesAABB.get(id) || getAABB(points, { numDimensions: 3 });
-
-          if (!surfacesAABB.has(id)) {
-            surfacesAABB.set(id, aabb3);
+        try {
+          let aabb = surfacesAABB.get(id);
+          if (!aabb) {
+            aabb = getAABB(points, { numDimensions: 3 });
+            surfacesAABB.set(id, aabb);
           }
 
-          const { minX, minY, minZ, maxX, maxY, maxZ } = aabb3;
-
-          const { origin, normal } = planes[0];
-
-          // Check if the plane intersects the AABB
-          if (
-            !isPlaneIntersectingAABB(
-              origin,
-              normal,
-              minX,
-              minY,
-              minZ,
-              maxX,
-              maxY,
-              maxZ
-            )
-          ) {
+          if (!isAnyOffsetInBox(normal, offsets, aabb)) {
             continue;
           }
 
-          // Set up the initial polydata
-          surfacePolyData.getPoints().setData(points, 3);
-          surfacePolyData.getPolys().setData(polys);
-          surfacePolyData.modified();
-
-          cutter.setInputData(surfacePolyData);
-          plane1.setOrigin(origin);
-          plane1.setNormal(normal);
-
-          try {
-            cutter.update();
-          } catch (e) {
-            cs3dLogger.warn('Error during clipping', e);
-            continue;
+          let pointIds = idsByMesh?.get(points);
+          if (!pointIds) {
+            pointIds = getPointIdsByPosition(points);
+            idsByMesh?.set(points, pointIds);
           }
+          cutSurfaceWithParallelPlanes(
+            points,
+            polys,
+            normal,
+            offsets,
+            pointIds
+          ).forEach((result, planeIndex) => {
+            const sliceIndex = sliceIndices[planeIndex];
 
-          const polyData = cutter.getOutputData();
-
-          // Additional validation of cutter output
-          if (
-            !polyData ||
-            !polyData.getPoints() ||
-            polyData.getPoints().getNumberOfPoints() === 0
-          ) {
-            continue;
-          }
-
-          const cutterOutput = polyData;
-          cutterOutput.buildLinks();
-          const loopExtraction = vtkContourLoopExtraction.newInstance();
-          loopExtraction.setInputData(cutterOutput);
-
-          try {
-            loopExtraction.update();
-            const loopOutput = loopExtraction.getOutputData();
-
-            if (
-              loopOutput &&
-              loopOutput.getPoints() &&
-              loopOutput.getLines() &&
-              loopOutput.getPoints().getNumberOfPoints() > 0 &&
-              loopOutput.getLines().getNumberOfCells() > 0
-            ) {
-              polyDataResults.set(segmentIndex, {
-                points: loopOutput.getPoints().getData(),
-                lines: loopOutput.getLines().getData(),
-                numberOfCells: loopOutput.getLines().getNumberOfCells(),
-                segmentIndex,
-              });
+            if (!resultsBySlice.has(sliceIndex)) {
+              resultsBySlice.set(sliceIndex, new Map());
             }
-          } catch (loopError) {
-            cs3dLogger.warn('Error during loop extraction:', loopError);
-            continue;
+            resultsBySlice
+              .get(sliceIndex)
+              .set(segmentIndex, { ...result, segmentIndex });
+          });
+        } catch (error) {
+          await progressCallback?.({
+            progress: step / steps,
+            segmentIndex,
+            error: String(error),
+          });
+          if (++failed === steps || !progressCallback) throw error;
+        } finally {
+          if (step / steps - reported >= 0.05 || step === steps) {
+            reported = step / steps;
+            progressCallback?.({ progress: reported });
           }
         }
-
-        progressCallback({ progress: (index + 1) / numberOfPlanes });
-
-        updateCacheCallback({ sliceIndex, polyDataResults });
       }
-    } catch (e) {
-      cs3dLogger.warn('Error during processing', e);
-    } finally {
-      // Cleanup on completion
-      surfacesInfo = null;
-      plane1.delete();
     }
+
+    if (!updateCacheCallback) {
+      const buffers = new Set();
+      for (const slices of cuts) {
+        for (const results of slices.values()) {
+          for (const result of results.values()) {
+            buffers.add(result.points.buffer);
+            result.lines = new Uint32Array(result.lines);
+            buffers.add(result.lines.buffer);
+          }
+        }
+      }
+      return transfer({ cuts, surfacesAABB }, [...buffers]);
+    }
+
+    const cacheUpdates = [];
+    cuts[0].forEach((polyDataResults, sliceIndex) => {
+      const arrays = Array.from(
+        polyDataResults.values(),
+        (contour) => contour.points
+      );
+      cacheUpdates.push(
+        updateCacheCallback(
+          sendResult({ sliceIndex, polyDataResults }, ...arrays)
+        )
+      );
+    });
+
+    const results = await Promise.allSettled(cacheUpdates);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   },
 };
+
+/**
+ * The cut plane of each slice (`getSliceCutPlane`), in groups of one normal:
+ * the offset of each plane along the normal, in ascending order, and the
+ * slice of each offset. The slices of a volume share one normal; the images
+ * of a stack may not.
+ *
+ * @param {Array} planesInfo - The planes of each slice.
+ * @returns {Array} The groups `{ normal, offsets, sliceIndices }`.
+ */
+function groupPlanesByNormal(planesInfo) {
+  const groups = new Map();
+
+  for (const { sliceIndex, planes } of planesInfo) {
+    const { normal: unit, offset } = getSliceCutPlane(planes);
+    const key = unit.map((value) => Math.round(value * 1e6)).join(',');
+
+    if (!groups.has(key)) {
+      groups.set(key, { normal: unit, planes: [] });
+    }
+    groups.get(key).planes.push({ sliceIndex, offset });
+  }
+
+  return [...groups.values()].map(({ normal, planes }) => {
+    planes.sort((a, b) => a.offset - b.offset);
+
+    return {
+      normal,
+      offsets: Float64Array.from(planes, ({ offset }) => offset),
+      sliceIndices: planes.map(({ sliceIndex }) => sliceIndex),
+    };
+  });
+}
+
+/**
+ * Whether a plane of the offsets crosses a box, from the projection of its
+ * corners on the normal.
+ */
+function isAnyOffsetInBox(
+  normal,
+  offsets,
+  { minX, minY, minZ, maxX, maxY, maxZ }
+) {
+  const center =
+    normal[0] * (minX + maxX) * 0.5 +
+    normal[1] * (minY + maxY) * 0.5 +
+    normal[2] * (minZ + maxZ) * 0.5;
+  const radius =
+    Math.abs(normal[0]) * (maxX - minX) * 0.5 +
+    Math.abs(normal[1]) * (maxY - minY) * 0.5 +
+    Math.abs(normal[2]) * (maxZ - minZ) * 0.5;
+  const first = firstOffsetAbove(offsets, center - radius - 1e-9);
+
+  return first < offsets.length && offsets[first] <= center + radius;
+}
 
 expose(polySegConverters);

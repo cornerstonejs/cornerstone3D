@@ -1,5 +1,9 @@
+import { viewportKey } from './viewportKey';
+import areIdsOfAnotherElement from './areIdsOfAnotherElement';
+import { finishInput } from '../eventListeners/interactionHistory';
+import { releaseDisplay } from '../display';
+import { stopClip } from '../utilities/cine/playClip';
 import type { Types } from '@cornerstonejs/core';
-import { getEnabledElement } from '@cornerstonejs/core';
 import {
   mouseEventListeners,
   wheelEventListener,
@@ -10,6 +14,7 @@ import {
 import {
   imageRenderedEventDispatcher,
   cameraModifiedEventDispatcher,
+  newImageEventDispatcher,
   mouseToolEventDispatcher,
   keyboardToolEventDispatcher,
   imageSpacingCalibratedEventDispatcher,
@@ -26,6 +31,12 @@ import { removeAnnotation } from '../stateManagement';
 import getSynchronizersForViewport from './SynchronizerManager/getSynchronizersForViewport';
 import getToolGroupForViewport from './ToolGroupManager/getToolGroupForViewport';
 import { annotationRenderingEngine } from '../stateManagement/annotation/AnnotationRenderingEngine';
+import { removeSurfaceSlicePropsOfDisabledViewport } from '../tools/displayTools/Surface/surfaceSliceProps';
+import { removeContourCutsOfViewport } from '../tools/displayTools/Contour/contourCuts';
+import {
+  stackPrefetch,
+  stackContextPrefetch,
+} from '../utilities/stackPrefetch';
 
 const VIEWPORT_ELEMENT = 'viewport-element';
 
@@ -33,9 +44,17 @@ function removeEnabledElement(
   elementDisabledEvt: Types.EventTypes.ElementDisabledEvent
 ): void {
   // Is DOM element
-  const { element, viewportId } = elementDisabledEvt.detail;
+  const { element, viewport, viewportId, renderingEngineId } =
+    elementDisabledEvt.detail;
+  const ids = { renderingEngineId, viewportId };
+  const ownsIds = !areIdsOfAnotherElement({ element, ...ids });
 
-  _resetSvgNodeCache(element);
+  stopClip(element, { stopDynamicCine: false });
+  finishInput(element);
+  releaseDisplay(viewport, true);
+  if (ownsIds) {
+    delete state.svgNodeCache[viewportKey(ids)];
+  }
   _removeSvgNode(element);
 
   // Remove this element from the annotation rendering engine
@@ -53,6 +72,7 @@ function removeEnabledElement(
   // Dispatchers: renderer
   imageRenderedEventDispatcher.disable(element);
   cameraModifiedEventDispatcher.disable(element);
+  newImageEventDispatcher.disable(element);
   imageSpacingCalibratedEventDispatcher.disable(element);
   cameraResetEventDispatcher.disable(element);
 
@@ -63,39 +83,49 @@ function removeEnabledElement(
 
   // State
   // @TODO: We used to "disable" the tool before removal. Should we preserve the hook that would call on tools?
-  _removeViewportFromSynchronizers(element);
-  _removeViewportFromToolGroup(element);
+  if (ownsIds) {
+    _removeViewportFromSynchronizers(ids);
+    _removeViewportFromToolGroup(ids);
+  }
+  if (viewport) {
+    removeSurfaceSlicePropsOfDisabledViewport(viewport);
+    removeContourCutsOfViewport(viewport);
+  }
+  _disableStackPrefetch(element);
 
   // _removeAllToolsForElement(canvas)
   _removeEnabledElement(element);
 }
 
-const _removeViewportFromSynchronizers = (element: HTMLDivElement) => {
-  const enabledElement = getEnabledElement(element);
-  if (!enabledElement) {
-    return;
-  }
+const _removeViewportFromSynchronizers = (ids: Types.IViewportId) => {
   const synchronizers = getSynchronizersForViewport(
-    enabledElement.viewportId,
-    enabledElement.renderingEngineId
+    ids.viewportId,
+    ids.renderingEngineId
   );
   synchronizers.forEach((sync) => {
-    sync.remove(enabledElement);
+    sync.remove(ids);
   });
 };
 
-const _removeViewportFromToolGroup = (element: HTMLDivElement) => {
-  const enabledElement = getEnabledElement(element);
-  if (!enabledElement) {
-    return;
-  }
-  const { renderingEngineId, viewportId } = enabledElement;
-
+const _removeViewportFromToolGroup = ({
+  renderingEngineId,
+  viewportId,
+}: Types.IViewportId) => {
   const toolGroup = getToolGroupForViewport(viewportId, renderingEngineId);
 
   if (toolGroup) {
     toolGroup.removeViewports(renderingEngineId, viewportId);
   }
+};
+
+/**
+ * Stops both stack prefetches of the element, which takes their listeners,
+ * timers, state and queued requests away. It runs while the element is still
+ * enabled, as the state of a prefetch is kept by the id of its viewport.
+ */
+const _disableStackPrefetch = (element: HTMLDivElement) => {
+  stackPrefetch.disable(element);
+  stackContextPrefetch.disable(element);
 };
 
 const _removeAllToolsForElement = function (element) {
@@ -112,17 +142,10 @@ const _removeAllToolsForElement = function (element) {
   });
 };
 
-function _resetSvgNodeCache(element: HTMLDivElement) {
-  const { viewportUid: viewportId, renderingEngineUid: renderingEngineId } =
-    element.dataset;
-  const elementHash = `${viewportId}:${renderingEngineId}`;
-
-  delete state.svgNodeCache[elementHash];
-}
-
 function _removeSvgNode(element: HTMLDivElement) {
   const internalViewportNode = element.querySelector(`div.${VIEWPORT_ELEMENT}`);
-  const svgLayer = internalViewportNode.querySelector('svg');
+  // A slide viewer in the same layer can hold an svg of its own.
+  const svgLayer = internalViewportNode.querySelector(':scope > .svg-layer');
   if (svgLayer) {
     internalViewportNode.removeChild(svgLayer);
   }

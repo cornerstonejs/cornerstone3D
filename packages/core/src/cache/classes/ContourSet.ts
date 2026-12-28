@@ -56,11 +56,12 @@ export class ContourSet {
    */
   private _createEachContour(contourDataArray: ContourData[]): void {
     contourDataArray.forEach((contourData) => {
-      const { points, type, color } = contourData;
+      const { points, type, color, referencedImageId } = contourData;
 
       const contour = new Contour({
         id: `${this.id}-segment-${this._segmentIndex}`,
         data: {
+          referencedImageId,
           points,
           type,
           segmentIndex: this._segmentIndex,

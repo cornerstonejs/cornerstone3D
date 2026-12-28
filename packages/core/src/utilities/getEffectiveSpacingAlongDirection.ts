@@ -1,23 +1,23 @@
 import type { mat3 } from 'gl-matrix';
 import { vec3 } from 'gl-matrix';
+import { getWorldToIndexTransform } from '../internal/gridTransform';
 import type { IImageVolume, Point3 } from '../types';
 
 /**
  * The distance you must travel along `direction` to cross one voxel-equivalent
  * of the volume's grid.
  *
- * For a unit direction `d` and voxel axes `i, j, k` with spacings `sᵢ`:
+ * For a unit direction `d` and the linear index-to-world transform `M`:
  *
  * ```
- *   s_eff = 1 / sqrt( Σᵢ (d · aᵢ / sᵢ)² )
+ *   s_eff = 1 / length(inverse(M) * d)
  * ```
  *
  * This is the reciprocal of the rate at which grid boundaries are crossed, so
  * it is the right quantity for choosing a sampling step along an arbitrary
  * direction: sample at `s_eff` and you visit one voxel-equivalent per step no
  * matter how the direction is oriented relative to the grid. It reduces to `sᵢ`
- * exactly when `d` is parallel to axis `i`, since the other two dot products
- * vanish.
+ * exactly when `d` is parallel to axis `i`, including on a sheared grid.
  *
  * This is the third of three "spacing along a direction" measures in the
  * codebase, and they answer different questions:
@@ -30,7 +30,7 @@ import type { IImageVolume, Point3 } from '../types';
  *   which is what a voxel/slab overlap test needs.
  * - this one - the harmonic form. How far to step to cross one voxel.
  *
- * All three agree when `d` is parallel to a voxel axis, and diverge for oblique
+ * On orthogonal grids all three agree when `d` is parallel to a voxel axis, and diverge for oblique
  * directions.
  *
  * @param volume - The volume, or anything carrying its `direction` and `spacing`.
@@ -41,17 +41,7 @@ export default function getEffectiveSpacingAlongDirection(
   volume: IImageVolume | { direction: mat3 | number[]; spacing: Point3 },
   direction: Point3
 ): number {
-  const { direction: volumeDirection, spacing } = volume;
-
-  // Rows of the direction matrix are the unit vectors of the voxel axes, which
-  // matches how getSpacingInNormalDirection and the rest of the codebase read it.
-  const iVector = volumeDirection.slice(0, 3) as Point3;
-  const jVector = volumeDirection.slice(3, 6) as Point3;
-  const kVector = volumeDirection.slice(6, 9) as Point3;
-
-  const dotI = vec3.dot(iVector, direction as vec3) / spacing[0];
-  const dotJ = vec3.dot(jVector, direction as vec3) / spacing[1];
-  const dotK = vec3.dot(kVector, direction as vec3) / spacing[2];
-
-  return 1 / Math.sqrt(dotI * dotI + dotJ * dotJ + dotK * dotK);
+  const inverse = getWorldToIndexTransform(volume);
+  if (!inverse) return NaN;
+  return 1 / vec3.length(vec3.transformMat3([0, 0, 0], direction, inverse));
 }

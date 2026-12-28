@@ -4,7 +4,7 @@ import {
   Enums,
   CONSTANTS,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -34,7 +34,7 @@ const { ViewportType, OrientationAxis, BlendModes } = Enums;
 const { MINIMUM_SLAB_THICKNESS } = CONSTANTS.RENDERING_DEFAULTS;
 
 const volumeId = 'cornerstoneStreamingImageVolume:SLICE_INTERSECTION_CT';
-const mprDataId = 'sliceIntersections:ct-mpr';
+const mprDisplaySetId = 'sliceIntersections:ct-mpr';
 const toolGroupId = 'SLICE_INTERSECTION_TOOLGROUP_ID';
 const viewportIds = ['CT_AXIAL', 'CT_SAGITTAL', 'CT_CORONAL'];
 const orientations = [
@@ -47,7 +47,7 @@ const renderingEngineId = 'myRenderingEngine';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Slice Intersections',
-  'The SliceIntersectionTool renders one intersection line per plane (red = axial, yellow = sagittal, green = coronal) on native PLANAR_NEXT (generic) viewports. Every line is a true plane-plane intersection: there is no shared crosshair center. Drag a line to scroll that plane; use the handles to rotate it or change its slab thickness.'
+  'The SliceIntersectionTool renders one intersection line per plane (red = axial, yellow = sagittal, green = coronal) on PLANAR viewports. Every line is a true plane-plane intersection: there is no shared crosshair center. Drag a line to scroll that plane; use the handles to rotate it or change its slab thickness.'
 );
 
 const size = '500px';
@@ -97,7 +97,7 @@ function setSlabThickness(slabThickness: number) {
 
   viewportIds.forEach((viewportId) => {
     const viewport = renderingEngine.getViewport(viewportId) as PlanarViewport;
-    viewport.setDisplaySetPresentation(mprDataId, {
+    viewport.setDisplaySetAppearance(mprDisplaySetId, {
       slabThickness,
       blendMode:
         slabThickness > MINIMUM_SLAB_THICKNESS
@@ -157,7 +157,7 @@ async function run() {
   viewportIds.forEach((viewportId, index) => {
     renderingEngine.enableElement({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: elements[index],
       defaultOptions: {
         orientation: orientations[index],
@@ -167,11 +167,9 @@ async function run() {
   });
 
   // One shared volume display set across the three MPR viewports.
-  utilities.genericViewportDisplaySetMetadataProvider.add(mprDataId, {
+  displaySetRegistry.add(mprDisplaySetId, {
     imageIds,
-    kind: 'planar',
     volumeId,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
   });
 
   await Promise.all(
@@ -180,8 +178,11 @@ async function run() {
         viewportId
       ) as PlanarViewport;
       return viewport.setDisplaySets({
-        displaySetId: mprDataId,
-        options: { orientation: orientations[index] },
+        displaySetId: mprDisplaySetId,
+        options: {
+          orientation: orientations[index],
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
+        },
       });
     })
   );
@@ -190,7 +191,9 @@ async function run() {
     const viewport = getRenderingEngine(renderingEngineId).getViewport(
       viewportId
     ) as PlanarViewport;
-    viewport.setDisplaySetPresentation(mprDataId, { voiRange: ctVoiRange });
+    viewport.setDisplaySetAppearance(mprDisplaySetId, {
+      voiRange: ctVoiRange,
+    });
   });
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);

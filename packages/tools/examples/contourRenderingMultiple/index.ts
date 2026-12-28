@@ -1,10 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
-  getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -38,11 +37,12 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
+const displaySetId = 'contourRenderingMultiple:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Contour Segmentation Representation for Volume Viewports',
-  'Here we demonstrate how you can add a contour as a segmentation to a volume viewport. Please note that the contour in this example (for segmentation), is different our annotation tools (including freehandROI). Here, the contour is represented in the 3d space, while our annotation tools are represented via SVG in the 2d space. So you can render the contour segmentation in the 3d viewport (as seen below) but you cannot render e.g,., freehandROI tool contour in the 3d viewport. This example downloads the contour data from the server'
+  'Contour segmentations in 3D',
+  'View the downloaded segmentation contours in 3D. Each contour belongs to a segment.'
 );
 
 const size = '512px';
@@ -82,8 +82,19 @@ content.append(instructions);
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -91,7 +102,6 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(TrackballRotateTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   toolGroup.addTool(PanTool.toolName);
@@ -148,7 +158,7 @@ async function run() {
   const geometriesInfo =
     await createAndCacheGeometriesFromContours('SampleContour');
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -156,6 +166,7 @@ async function run() {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {
           geometryIds: geometriesInfo,
+          referencedImageIds: imageIds,
         },
       },
     },
@@ -173,7 +184,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -182,7 +193,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -191,7 +202,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -210,43 +221,38 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    [viewportId1, viewportId2, viewportId3]
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map((viewportId) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId })
+    )
   );
 
-  // Add button to add contour representation to sagittal and coronal viewports
+  const contours = segmentation.get(segmentationId);
+  const sagittalViewport = renderingEngine.getViewport(viewportId2);
+  const coronalViewport = renderingEngine.getViewport(viewportId3);
+
+  // Start with the contours on the axial view only.
+  contours.display.forViewport(sagittalViewport).setVisible(false);
+  contours.display.forViewport(coronalViewport).setVisible(false);
+
+  // Add a button that shows the contours on the sagittal and coronal views
   addButtonToToolbar({
     title: 'Add Contours to Sagittal and Coronal Views',
-    onClick: async () => {
-      // Get the rendering engine
-      const renderingEngine = getRenderingEngine(renderingEngineId);
-
-      // Add the segmentation representation to the sagittal and coronal viewports
-      await segmentation.addContourRepresentationToViewport(viewportId2, [
-        {
-          segmentationId,
-        },
-      ]);
-
-      await segmentation.addContourRepresentationToViewport(viewportId3, [
-        {
-          segmentationId,
-        },
-      ]);
+    onClick: () => {
+      contours.display.forViewport(sagittalViewport).setVisible(true);
+      contours.display.forViewport(coronalViewport).setVisible(true);
 
       // Render to update the viewports
       renderingEngine.render();
     },
   });
-
-  // Add the segmentation representation to the axial viewport only initially
-  await segmentation.addContourRepresentationToViewport(viewportId1, [
-    {
-      segmentationId,
-    },
-  ]);
 
   // Render the image
   renderingEngine.render();

@@ -143,7 +143,7 @@ describe('renderingCapabilities', () => {
     };
 
     getSupportedTextureFormats.mockReturnValue(failedAt2048);
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     expect(getStoredRenderingCapabilities().edge.failed).toEqual({
       value: 2048,
       failures: 1,
@@ -151,7 +151,7 @@ describe('renderingCapabilities', () => {
 
     resetRenderingCapabilities();
     getSupportedTextureFormats.mockClear();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(getSupportedTextureFormats).toHaveBeenCalledWith(
       expect.objectContaining({ belowEdge: undefined })
@@ -163,7 +163,7 @@ describe('renderingCapabilities', () => {
 
     resetRenderingCapabilities();
     getSupportedTextureFormats.mockClear();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(getSupportedTextureFormats).not.toHaveBeenCalled();
   });
@@ -176,7 +176,7 @@ describe('renderingCapabilities', () => {
       reliableEdge: 1024,
       failedEdge: 2048,
     });
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     resetRenderingCapabilities();
     getSupportedTextureFormats.mockReturnValue({
@@ -184,7 +184,7 @@ describe('renderingCapabilities', () => {
       max3DTextureSize: 2048,
       reliableEdge: 2048,
     });
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(getStoredRenderingCapabilities().edge.failed).toBeUndefined();
     expect(getStoredRenderingCapabilities().edge.reliable.value).toBe(2048);
@@ -194,6 +194,8 @@ describe('renderingCapabilities', () => {
     mockWebGL();
 
     const capabilities = detectRenderingCapabilities();
+
+    expect(capabilities.norm16).toBe(true);
 
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(1);
     expect(capabilities).toMatchObject({
@@ -209,7 +211,7 @@ describe('renderingCapabilities', () => {
   it('persists probe results and skips probing on the next detection', () => {
     mockWebGL();
 
-    detectRenderingCapabilities();
+    expect(detectRenderingCapabilities().norm16).toBe(true);
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(1);
 
     const second = detectRenderingCapabilities();
@@ -220,11 +222,11 @@ describe('renderingCapabilities', () => {
 
   it('re-probes when the renderer string changes', () => {
     mockWebGL('Renderer A');
-    detectRenderingCapabilities();
+    expect(detectRenderingCapabilities().norm16).toBe(true);
     getContextSpy.mockRestore();
 
     mockWebGL('Renderer B');
-    detectRenderingCapabilities();
+    expect(detectRenderingCapabilities().norm16).toBe(true);
 
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(2);
   });
@@ -243,7 +245,7 @@ describe('renderingCapabilities', () => {
 
   it('re-probes when the cached probe version is stale', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    expect(detectRenderingCapabilities().norm16).toBe(true);
 
     const cached = JSON.parse(window.localStorage.getItem(recordKey()));
     expect(cached.probeVersion).toBe(RENDERING_CAPABILITIES_PROBE_VERSION);
@@ -251,21 +253,21 @@ describe('renderingCapabilities', () => {
     cached.probeVersion = RENDERING_CAPABILITIES_PROBE_VERSION - 1;
     window.localStorage.setItem(recordKey(), JSON.stringify(cached));
 
-    detectRenderingCapabilities();
+    expect(detectRenderingCapabilities().norm16).toBe(true);
 
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(2);
   });
 
   it('keeps one record for each renderer, and reads an invalid stored value as missing', () => {
     mockWebGL('Renderer A');
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     recordRenderingCapabilityFailure('textureBytes', 3000);
     const keyOfA = recordKey();
 
     getContextSpy.mockRestore();
     mockWebGL('Renderer B');
     resetRenderingCapabilities();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const stored = JSON.parse(window.localStorage.getItem(keyOfA));
 
@@ -297,8 +299,8 @@ describe('renderingCapabilities', () => {
 
   it('re-probes when useCache is false', () => {
     mockWebGL();
-    detectRenderingCapabilities();
-    detectRenderingCapabilities({ useCache: false });
+    expect(detectRenderingCapabilities().norm16).toBe(true);
+    expect(detectRenderingCapabilities({ useCache: false }).norm16).toBe(true);
 
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(2);
   });
@@ -319,8 +321,10 @@ describe('renderingCapabilities', () => {
     mockWebGL();
     getSupportedTextureFormats.mockReturnValueOnce(null);
 
-    detectRenderingCapabilities();
+    expect(detectRenderingCapabilities().norm16).toBe(false);
     const second = detectRenderingCapabilities();
+
+    expect(second.norm16).toBe(true);
 
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(2);
     expect(second.norm16).toBe(true);
@@ -351,7 +355,7 @@ describe('renderingCapabilities', () => {
 
   it('records the largest total that worked and the smallest that failed, and changes no limit', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     recordRenderingCapabilitySuccess('textureBytes', 1000);
     recordRenderingCapabilitySuccess('textureBytes', 800);
@@ -384,7 +388,7 @@ describe('renderingCapabilities', () => {
   it('keeps what another tab stored since this page read the record', () => {
     mockWebGL();
     /** The detection of this page reads the record once, and keeps it. */
-    getRenderingCapabilities();
+    void getRenderingCapabilities().norm16;
 
     /** Another tab of the site records a success in the shared record. */
     const key = recordKey();
@@ -407,7 +411,7 @@ describe('renderingCapabilities', () => {
       JSON.stringify({ probeVersion: 1, renderer: 'x', formats: {} })
     );
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(`${STORAGE_KEY}.lastRenderer`)).toBe(
@@ -417,7 +421,7 @@ describe('renderingCapabilities', () => {
 
   it('stores the memory limit of the user, also in a page with no WebGL2', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     recordRenderingCapabilityFailure('gpuBytes', 9000);
     getContextSpy.mockRestore();
     getContextSpy = undefined;
@@ -462,7 +466,7 @@ describe('renderingCapabilities', () => {
 
   it('records a pending allocation that a stopped page left as a crash', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     window.localStorage.setItem(
       `${STORAGE_KEY}.pending.another-tab`,
       JSON.stringify({
@@ -487,7 +491,7 @@ describe('renderingCapabilities', () => {
 
   it('clears the failures of the selected categories on a retest', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     recordRenderingCapabilityFailure('edge', 4096);
     recordRenderingCapabilityFailure('textureBytes', 3000);
     recordRenderingCapabilityFailure('gpuBytes', 9000);
@@ -516,7 +520,7 @@ describe('renderingCapabilities', () => {
 
     try {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: 6 * GIGABYTE,
         totalBytes: 6 * GIGABYTE,
@@ -553,7 +557,7 @@ describe('renderingCapabilities', () => {
         reliableEdge: 2048,
       });
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       jest.advanceTimersByTime(5000);
 
       /** The allocation comes first, so the loss can come from the probe. */
@@ -593,7 +597,7 @@ describe('renderingCapabilities', () => {
     const MEGABYTE = 1024 * 1024;
 
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     noteTextureAllocation({
       textureBytes: 128 * MEGABYTE,
       totalBytes: 512 * MEGABYTE,
@@ -623,7 +627,7 @@ describe('renderingCapabilities', () => {
 
     try {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       setLossyDownsampling({ final: false });
       noteTextureAllocation({ textureBytes: GIGABYTE, totalBytes: GIGABYTE });
 
@@ -642,7 +646,7 @@ describe('renderingCapabilities', () => {
     const refused = {};
 
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     noteTextureAllocation({
       textureBytes: GIGABYTE,
       totalBytes: GIGABYTE,
@@ -663,7 +667,7 @@ describe('renderingCapabilities', () => {
 
   it('keeps a crash record that the store did not confirm, for a later start', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     window.localStorage.setItem(
       `${STORAGE_KEY}.pending.stopped-tab`,
       JSON.stringify({
@@ -701,7 +705,7 @@ describe('renderingCapabilities', () => {
 
     try {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: GIGABYTE,
         totalBytes: 3 * GIGABYTE,
@@ -725,13 +729,13 @@ describe('renderingCapabilities', () => {
 
   it('probes again when the stored formats are incomplete', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const stored = JSON.parse(window.localStorage.getItem(recordKey()));
 
     stored.formats = [];
     window.localStorage.setItem(recordKey(), JSON.stringify(stored));
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(getSupportedTextureFormats).toHaveBeenCalledTimes(2);
   });
@@ -744,7 +748,7 @@ describe('renderingCapabilities', () => {
 
     try {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: GIGABYTE,
         totalBytes: GIGABYTE,
@@ -773,7 +777,7 @@ describe('renderingCapabilities', () => {
 
   it('reads a stored memory limit below 128 MB as none', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     storeGpuMemoryLimit({ bytes: 512 * 1024 * 1024, hard: false });
 
     const key = `${recordKey()}.limit`;
@@ -789,7 +793,7 @@ describe('renderingCapabilities', () => {
 
   it('keeps the limit apart from the record, so a write of the record does not bring back an earlier limit', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     storeGpuMemoryLimit({ bytes: 512 * 1024 * 1024, hard: false });
 
     /**
@@ -813,7 +817,7 @@ describe('renderingCapabilities', () => {
 
   it('reads the limit of a record from before the limit had its own key, until the user sets one', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const stored = JSON.parse(window.localStorage.getItem(recordKey()));
 
@@ -860,7 +864,7 @@ describe('renderingCapabilities', () => {
       pendingOf(Date.now() - 8 * day)
     );
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(
       window.localStorage.getItem(`${STORAGE_KEY}.pending.recent`)
@@ -873,7 +877,7 @@ describe('renderingCapabilities', () => {
 
   it('confirms a recovered crash by its own id, and counts a record that stayed once', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const key = `${STORAGE_KEY}.pending.stopped-tab`;
     const marker = JSON.stringify({
@@ -902,7 +906,7 @@ describe('renderingCapabilities', () => {
 
   it('handles at most 20 crash records in one start, and the rest at the next', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const keys = Array.from(
       { length: 21 },
@@ -937,7 +941,7 @@ describe('renderingCapabilities', () => {
 
   it('keeps the id of a crash record whose removal failed, so it counts once', () => {
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const start = Date.now();
     const marker = (index) =>
@@ -995,7 +999,7 @@ describe('renderingCapabilities', () => {
     const GIGABYTE = 1024 * 1024 * 1024;
 
     mockWebGL();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     noteTextureAllocation({ textureBytes: GIGABYTE, totalBytes: GIGABYTE });
 
     for (const contextIndex of [0, 1]) {
@@ -1020,7 +1024,7 @@ describe('renderingCapabilities', () => {
 
     try {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: 512 * MEGABYTE,
         totalBytes: 512 * MEGABYTE,
@@ -1055,7 +1059,7 @@ describe('renderingCapabilities', () => {
 
     try {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: 512 * MEGABYTE,
         totalBytes: 512 * MEGABYTE,
@@ -1112,7 +1116,7 @@ describe('renderingCapabilities', () => {
 
     it('goes when the page closes normally, so the next start finds no crash', () => {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       allocate();
 
       expect(pendingKeys()).toHaveLength(1);
@@ -1124,7 +1128,7 @@ describe('renderingCapabilities', () => {
 
     it('is not written by a hidden page, and goes when the page hides, with no failure for a later loss', () => {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
 
       const visibility = jest
         .spyOn(document, 'visibilityState', 'get')
@@ -1156,7 +1160,7 @@ describe('renderingCapabilities', () => {
 
       try {
         mockWebGL();
-        detectRenderingCapabilities();
+        void detectRenderingCapabilities().norm16;
 
         let lost = false;
         const gl = { isContextLost: () => lost };
@@ -1186,7 +1190,7 @@ describe('renderingCapabilities', () => {
 
       try {
         mockWebGL();
-        detectRenderingCapabilities();
+        void detectRenderingCapabilities().norm16;
         allocate();
         jest.advanceTimersByTime(30000);
 
@@ -1216,7 +1220,7 @@ describe('renderingCapabilities', () => {
 
     it('adds a settled allocation with its page total and its texture', () => {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: 512 * MEGABYTE,
         totalBytes: 1.2 * GIGABYTE,
@@ -1233,7 +1237,7 @@ describe('renderingCapabilities', () => {
 
     it('adds a context loss during an allocation as a failure of its page total', () => {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({
         textureBytes: GIGABYTE,
         totalBytes: 3 * GIGABYTE,
@@ -1257,7 +1261,7 @@ describe('renderingCapabilities', () => {
 
     it('goes with a reset of the memory records, and the edge stays', () => {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
       noteTextureAllocation({ textureBytes: GIGABYTE, totalBytes: GIGABYTE });
       noteTextureRendered();
       jest.advanceTimersByTime(5000);
@@ -1274,7 +1278,7 @@ describe('renderingCapabilities', () => {
 
     it('drops the invalid parts of a stored history and keeps the rest of the record', () => {
       mockWebGL();
-      detectRenderingCapabilities();
+      void detectRenderingCapabilities().norm16;
 
       const key = recordKey();
       const stored = JSON.parse(window.localStorage.getItem(key));

@@ -1,10 +1,12 @@
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import {
   Enums,
   RenderingEngine,
-  getShouldUseCPURendering,
+  displaySetRegistry,
+  cache,
+  getEffectiveRenderBackend,
   metaData,
-  setUseCPURendering,
+  setRenderBackend,
   utilities,
 } from '@cornerstonejs/core';
 import cornerstoneDICOMImageLoader from '@cornerstonejs/dicom-image-loader';
@@ -87,7 +89,7 @@ layout.appendChild(info);
 // ============================= //
 
 let renderingEngine: RenderingEngine;
-let viewport: Types.IStackViewport;
+let viewport: PlanarViewport;
 let currentImageId: string;
 // Kept here so that the inversion survives a reload of the image, which the CPU
 // toggle does, and so both pipelines are compared in the same state
@@ -99,14 +101,14 @@ let invertRequested = false;
 function createViewport() {
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: [0.2, 0, 0.2] as Types.Point3,
     },
   });
 
-  viewport = renderingEngine.getViewport(viewportId) as Types.IStackViewport;
+  viewport = renderingEngine.getViewport(viewportId) as PlanarViewport;
 
   ToolGroupManager.getToolGroup(toolGroupId).addViewport(
     viewportId,
@@ -125,13 +127,17 @@ function updateInfo() {
   }
 
   const voiLutModule = metaData.get('voiLutModule', currentImageId) || {};
-  const properties = viewport.getProperties();
+  const properties = viewport.getEffectiveDisplaySetAppearance(viewportId);
+  const state = viewport.getVOILUTState();
+  if (!properties || !state) {
+    return;
+  }
   // image.voiLUT is the normalized VOI LUT Sequence the loader attached
-  const voiLUT = viewport.getCornerstoneImage()?.voiLUT;
+  const voiLUT = cache.getImage(currentImageId)?.voiLUT;
 
   const lines = [
     `rendering            : ${
-      getShouldUseCPURendering() ? 'CPU fallback' : 'GPU (vtk.js)'
+      getEffectiveRenderBackend() === 'cpu' ? 'CPU fallback' : 'GPU (vtk.js)'
     }`,
     `windowCenter (0028,1050): ${voiLutModule.windowCenter ?? '-'}`,
     `windowWidth  (0028,1051): ${voiLutModule.windowWidth ?? '-'}`,
@@ -144,7 +150,7 @@ function updateInfo() {
         : '(absent)'
     }`,
     '',
-    `viewport VOILUTFunction : ${properties.VOILUTFunction}`,
+    `viewport VOILUTFunction : ${state.VOILUTFunction}`,
     `viewport invert         : ${properties.invert ? 'yes' : 'no'}`,
     `viewport voiRange       : ${
       properties.voiRange
@@ -154,15 +160,14 @@ function updateInfo() {
         : '-'
     }`,
     `voiRange source         : ${
-      properties.isComputedVOI ? 'metadata / VOI LUT' : 'set explicitly'
+      !viewport.getDisplaySetAppearance(viewportId)?.voiRange
+        ? 'metadata / VOI LUT'
+        : 'set explicitly'
     }`,
     `applied VOI             : ${
-      voiLUT &&
-      !properties.colormap?.name &&
-      properties.useVOILUTSequence !== false &&
-      (properties.useVOILUTSequence || !properties.voiLUTFunctionSetByUser)
+      state.voiLUTSequenceApplied
         ? 'VOI LUT Sequence, stretched over voiRange'
-        : `${properties.VOILUTFunction} over voiRange`
+        : `${state.VOILUTFunction} over voiRange`
     }`,
   ];
 
@@ -179,12 +184,13 @@ async function loadAndViewImage(imageId: string) {
     return;
   }
 
-  await viewport.setStack([imageId]);
+  displaySetRegistry.add(viewportId, { imageIds: [imageId] });
+  await viewport.setDisplaySets({ displaySetId: viewportId });
 
   // A new stack starts from the state of the file, so put the requested
   // inversion back on the viewport
   if (invertRequested) {
-    viewport.setProperties({ invert: true });
+    viewport.setDisplaySetAppearance({ invert: true });
   }
 
   viewport.render();
@@ -246,8 +252,8 @@ addDropdownToToolbar({
     defaultValue: 'LINEAR',
   },
   onSelectedValueChange: (key) => {
-    viewport.setProperties({
-      VOILUTFunction: voiLUTFunctions[key as keyof typeof voiLUTFunctions],
+    viewport.setDisplaySetAppearance({
+      voiLUTFunction: voiLUTFunctions[key as keyof typeof voiLUTFunctions],
     });
     viewport.render();
     updateInfo();
@@ -259,12 +265,12 @@ addButtonToToolbar({
   onClick: () => {
     // resetProperties drops the requested VOI LUT Function and the
     // useVOILUTSequence choice, which opts back in to the VOI LUT Sequence
-    viewport.resetProperties();
+    viewport.resetDisplaySetAppearance();
 
     // resetProperties also puts the inversion back to the state of the file, so
     // keep the choice that the Invert toggle shows
     if (invertRequested) {
-      viewport.setProperties({ invert: true });
+      viewport.setDisplaySetAppearance({ invert: true });
     }
 
     viewport.render();
@@ -293,15 +299,15 @@ addButtonToToolbar({
     // function equal to the function of the file keeps the sequence, and an
     // explicit range alone would only stretch the curve of the sequence.
     const voiLUTFunction =
-      viewport.getProperties().VOILUTFunction ?? VOILUTFunctionType.LINEAR;
+      viewport.getVOILUTState()?.VOILUTFunction ?? VOILUTFunctionType.LINEAR;
     const voiRange = utilities.windowLevel.toLowHighRange(
       Number(windowWidth),
       Number(windowCenter),
       voiLUTFunction
     );
 
-    viewport.setProperties({
-      VOILUTFunction: voiLUTFunction,
+    viewport.setDisplaySetAppearance({
+      voiLUTFunction,
       useVOILUTSequence: false,
       voiRange,
     });
@@ -321,7 +327,7 @@ addToggleButtonToToolbar({
   defaultToggle: false,
   onClick: (toggle) => {
     invertRequested = toggle;
-    viewport.setProperties({ invert: toggle });
+    viewport.setDisplaySetAppearance({ invert: toggle });
     viewport.render();
     updateInfo();
   },
@@ -331,7 +337,7 @@ addToggleButtonToToolbar({
   title: 'Use CPU rendering',
   defaultToggle: false,
   onClick: (toggle) => {
-    setUseCPURendering(toggle);
+    setRenderBackend(toggle ? 'cpu' : 'gpu');
 
     // Rebuild the element so the engine re-registers the viewport for the new
     // pipeline. See createViewport.
@@ -377,7 +383,10 @@ async function run() {
 
   createViewport();
 
-  element.addEventListener(Enums.Events.VOI_MODIFIED, updateInfo);
+  element.addEventListener(
+    Enums.Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    updateInfo
+  );
 }
 
 run();

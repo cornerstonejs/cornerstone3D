@@ -1,3 +1,4 @@
+import * as renderingCapabilities from '../src/utilities/renderingCapabilities';
 import {
   describe,
   it,
@@ -8,8 +9,8 @@ import {
   beforeAll,
   afterAll,
 } from '@jest/globals';
-import { VtkVolume3DRenderPath } from '../src/RenderingEngine/GenericViewport/Volume3D/VtkVolume3DRenderPath';
-import { VtkVolumeSliceRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/VtkVolumeSliceRenderPath';
+import { VtkVolume3DRenderPath } from '../src/RenderingEngine/Viewports/Volume3D/VtkVolume3DRenderPath';
+import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
 import {
   defaultVolumeStrategyProvider,
   provisionFullResolutionStrategy,
@@ -23,8 +24,7 @@ import {
   resetGpuSettingsPreset,
   setGpuSettingsPreset,
 } from '../src/utilities/gpuSettingsPresets';
-import { setLossyDownsampling } from '../src/init';
-import * as renderingCapabilities from '../src/utilities/renderingCapabilities';
+import { setLossyDownsampling, setRenderBackend } from '../src/init';
 
 const mockVolumes = new Map();
 
@@ -34,6 +34,7 @@ jest.mock('../src/loaders/volumeLoader', () => ({
 jest.mock('../src/RenderingEngine/helpers/setDefaultVolumeVOI', () => ({
   __esModule: true,
   default: async () => undefined,
+  getDefaultVolumeVOISync: () => undefined,
   getVolumeVOIShape: () => ({}),
   volumeVOIIsCurve: () => false,
 }));
@@ -177,7 +178,7 @@ describe('two viewports over one volume report independently', () => {
         gpuSettings: getGpuSettingsPreset('low-tablet'),
       }),
     ]);
-    const slice = new VtkVolumeSliceRenderPath(({ volume: aVolume }) => [
+    const slice = new VtkGpuVolumeSliceRenderPath(({ volume: aVolume }) => [
       provisionFullResolutionStrategy({
         volume: aVolume,
         gpuSettings: getGpuSettingsPreset('high'),
@@ -223,6 +224,38 @@ describe('two viewports over one volume report independently', () => {
   });
 });
 
+describe('the GPU renders when planar viewports prefer the CPU', () => {
+  afterEach(() => {
+    setRenderBackend('auto');
+  });
+
+  it('binds the reduced texture of the preset in a 3D viewport', () => {
+    const volume = makeVolume({ volumeId: 'volume-3d-cpu-preference' });
+    const rendering = makeRendering(volume);
+    const path = new VtkVolume3DRenderPath();
+
+    setGpuSettingsPreset('low');
+    setRenderBackend('cpu');
+    provision(path, rendering);
+    render(path, rendering);
+
+    expect(rendering.boundTexture.getGrid().dimensions).toEqual([256, 256, 8]);
+  });
+
+  it('binds the reduced texture of the preset in a planar layer that draws on the GPU', () => {
+    const volume = makeVolume({ volumeId: 'volume-slice-cpu-preference' });
+    const rendering = makeRendering(volume, 'viewport-slice');
+    const path = new VtkGpuVolumeSliceRenderPath();
+
+    setGpuSettingsPreset('low');
+    setRenderBackend('cpu');
+    provision(path, rendering);
+    render(path, rendering);
+
+    expect(rendering.boundTexture.getGrid().dimensions).toEqual([256, 256, 8]);
+  });
+});
+
 describe('the 3D render path follows a change of the GPU settings', () => {
   it('binds a texture that fits the new preset when it changes before the first render', async () => {
     const volume = makeVolume({ volumeId: 'volume-preset' });
@@ -241,6 +274,7 @@ describe('the 3D render path follows a change of the GPU settings', () => {
             getParallelProjection: () => false,
             setClippingRange: () => undefined,
           }),
+          resetCameraClippingRange: () => undefined,
         },
       },
     };

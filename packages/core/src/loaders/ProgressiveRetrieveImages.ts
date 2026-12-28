@@ -22,6 +22,7 @@ import { ImageQualityStatus, RequestType, Events } from '../enums';
 import cache from '../cache/cache';
 import eventTarget from '../eventTarget';
 import { fillNearbyFrames } from './fillNearbyFrames';
+import untilImageCached from './untilImageCached';
 import { coreLog } from '../utilities/logger';
 import { getLossyDownsampling } from '../init';
 
@@ -69,6 +70,23 @@ export interface ProgressiveRequest {
    * nearby data as a low-resolution alternative image.
    */
   nearbyRequests?: NearbyRequest[];
+}
+
+/**
+ * Lets a better request of an image run once the reduced one has ended. The
+ * reduced image stays, as an image that is not final. A request that another
+ * consumer started since goes on.
+ *
+ * @param load - the promise of the reduced request
+ */
+function endReducedRequest(imageId: string, load: Promise<IImage>) {
+  const ended = cache.isLoaded(imageId)
+    ? cache.getImageQuality(imageId) < ImageQualityStatus.FULL_RESOLUTION
+    : cache.getImageLoadObject(imageId)?.promise === load;
+
+  if (ended) {
+    cache.setPartialImage(imageId, undefined, true);
+  }
 }
 
 /**
@@ -135,11 +153,16 @@ export class ProgressiveRetrieveImages
     this.retrieveOptions = imageRetrieveConfiguration.retrieveOptions || {};
   }
 
-  public loadImages(imageIds: string[], listener: ImageLoadListener) {
+  public loadImages(
+    imageIds: string[],
+    listener: ImageLoadListener,
+    signal?: AbortSignal
+  ) {
     const instance = new ProgressiveRetrieveImagesInstance(
       this,
       imageIds,
-      listener
+      listener,
+      signal
     );
     return instance.loadImages();
   }
@@ -154,8 +177,15 @@ class ProgressiveRetrieveImagesInstance {
 
   stageStatusMap = new Map<string, StageStatus>();
   displayedIterator = new ProgressiveIterator<void | IImage>('displayed');
+  /** The delivered images that a later stage of this load replaces. */
+  private readonly pendingImages = new Map<string, IImage>();
 
-  constructor(configuration: IRetrieveConfiguration, imageIds, listener) {
+  constructor(
+    configuration: IRetrieveConfiguration,
+    imageIds,
+    listener,
+    private readonly signal?: AbortSignal
+  ) {
     this.stages = configuration.stages;
     this.retrieveOptions = configuration.retrieveOptions;
     this.imageIds = imageIds;
@@ -163,33 +193,53 @@ class ProgressiveRetrieveImagesInstance {
   }
 
   public async loadImages() {
-    // The actual function is to just setup the interleave and add the
-    // requests, with all the actual work being handled by the nested functions
-    const interleaved = this.createStageRequests();
-    this.outstandingRequests = interleaved.length;
-    for (const request of interleaved) {
-      this.addRequest(request);
+    if (this.signal?.aborted) {
+      return null;
     }
-    if (this.outstandingRequests === 0) {
-      return Promise.resolve(null);
+    // Cancellation can remove queued requests before they run, so there may
+    // be no final delivery to settle the retrieval promise.
+    const finish = () => {
+      // No later stage replaces these images any more.
+      for (const image of this.pendingImages.values()) {
+        image.imageQualityPending = false;
+      }
+      this.displayedIterator.resolve();
+    };
+    this.signal?.addEventListener('abort', finish);
+    try {
+      const interleaved = this.createStageRequests();
+      this.outstandingRequests = interleaved.length;
+      for (const request of interleaved) {
+        this.addRequest(request);
+      }
+      if (this.outstandingRequests === 0) {
+        return null;
+      }
+      return await this.displayedIterator.getDonePromise();
+    } finally {
+      this.signal?.removeEventListener('abort', finish);
     }
-
-    return this.displayedIterator.getDonePromise();
   }
 
   protected sendRequest(request, options) {
+    const { signal } = this;
+    if (signal?.aborted) {
+      return Promise.resolve();
+    }
     const { imageId, next } = request;
     const errorCallback = (reason, done) => {
+      if (signal?.aborted) {
+        return;
+      }
       reported = true;
       this.listener.errorCallback(imageId, complete || !next, reason);
       if (done) {
         this.updateStageStatus(request.stage, reason);
       }
     };
-    const loadedPromise = (options.loader || loadAndCacheImage)(
-      imageId,
-      options
-    );
+    const loadedPromise: Promise<IImage> = (
+      options.loader || loadAndCacheImage
+    )(imageId, options, signal);
     const uncompressedIterator = ProgressiveIterator.as(loadedPromise);
     let complete = false;
     // A listener counts each permanent failure, so a frame reports one.
@@ -197,6 +247,9 @@ class ProgressiveRetrieveImagesInstance {
 
     uncompressedIterator
       .forEach(async (image, done) => {
+        if (signal?.aborted) {
+          return;
+        }
         const oldStatus = cache.getImageQuality(imageId);
         if (!image) {
           log.warn('No image retrieved', imageId);
@@ -205,25 +258,54 @@ class ProgressiveRetrieveImagesInstance {
         const { imageQualityStatus } = image;
         complete ||= imageQualityStatus === ImageQualityStatus.FULL_RESOLUTION;
         image.imageQualityPending = !complete && (!done || !!next);
+        if (image.imageQualityPending) {
+          this.pendingImages.set(imageId, image);
+        } else {
+          this.pendingImages.delete(imageId);
+        }
         if (oldStatus !== undefined && oldStatus > imageQualityStatus) {
           // We already have a better status, so don't update it
           this.updateStageStatus(request.stage, null, true);
           return;
         }
 
+        if (done) {
+          // A volume reads its voxels from the cache. The nearby copies of
+          // this image wait with it, so one IMAGE_VOLUME_MODIFIED covers both.
+          await untilImageCached(loadedPromise);
+          if (signal?.aborted) {
+            return;
+          }
+        }
+
+        // The full cache can refuse the image. Its copies would keep the pixels
+        // that the cache does not count.
+        const refused = done && cache.getImage(imageId) !== image;
+
         this.listener.successCallback(imageId, image);
         this.displayedIterator.add(image);
         if (done) {
           this.updateStageStatus(request.stage);
         }
-        fillNearbyFrames(this.listener, request, image);
+        if (!refused) {
+          fillNearbyFrames(this.listener, request, image, signal);
+        }
       }, errorCallback)
       .finally(() => {
+        if (signal?.aborted) {
+          // The image of a cancelled stage still reaches the cache, where it
+          // must not pass for the final one.
+          if (next) {
+            const end = () => endReducedRequest(imageId, loadedPromise);
+            loadedPromise.then(end, end);
+          }
+          return;
+        }
         if (!complete && next) {
           // Updates the image cache to contain a partial image in whatever
           // the current status (none possibly), and remove the image load
           // instance but not the actual image cached value.
-          cache.setPartialImage(imageId, undefined, true);
+          endReducedRequest(imageId, loadedPromise);
           // After the update, the image can still be fetched in the old version
           // but a new request will be run and will replace the old version as
           // appropriate
@@ -255,6 +337,9 @@ class ProgressiveRetrieveImagesInstance {
 
   /** Adds a request to the image load pool manager */
   protected addRequest(request, streamingData = {}) {
+    if (this.signal?.aborted) {
+      return;
+    }
     const { imageId, stage } = request;
     const baseOptions = this.listener.getLoaderImageOptions(imageId);
     if (!baseOptions) {
@@ -277,7 +362,7 @@ class ProgressiveRetrieveImagesInstance {
     // apart from a stack prefetch of the same images.
     const additionalDetails = {
       imageId,
-      volumeId: (this.listener as { volumeId?: string }).volumeId,
+      volumeId: this.listener.volumeId,
     };
 
     imageLoadPoolManager.addRequest(
@@ -322,7 +407,14 @@ class ProgressiveRetrieveImagesInstance {
     }
   }
 
-  /** Interleaves the values according to the stages definition */
+  /**
+   * Interleaves the values according to the stages definition. A position
+   * between 0 and 1 is a fraction of the list, rounded to the nearest image,
+   * so the position 0.5 is the image `floor(length / 2)`: the middle image
+   * whose range gives the default window of a volume without a window in its
+   * metadata (`getDefaultVolumeVOIRange`), which then waits for the first
+   * request of the volume only.
+   */
   protected createStageRequests() {
     const interleaved = new Array<ProgressiveRequest>();
     // Maps image id to the LAST progressive request - to allow tail append
@@ -333,7 +425,7 @@ class ProgressiveRetrieveImagesInstance {
         position < 0
           ? this.imageIds.length + position
           : position < 1
-            ? Math.floor((this.imageIds.length - 1) * position)
+            ? Math.round((this.imageIds.length - 1) * position)
             : position;
       const imageId = this.imageIds[index];
       if (!imageId) {

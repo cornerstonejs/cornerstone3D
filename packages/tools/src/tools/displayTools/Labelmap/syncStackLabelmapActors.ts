@@ -1,20 +1,26 @@
+import { renderImage } from '../../../display/draft';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
-import {
-  ActorRenderMode,
-  cache,
-  utilities,
-  type Types,
-} from '@cornerstonejs/core';
+import { cache, Enums, utilities, type Types } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
 import { isSegmentationOverlayCompatible } from '../../../stateManagement/segmentation/helpers/isSegmentationOverlayCompatible';
+import { cutsLabelmapOfOtherImages } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { SegmentationRepresentations } from '../../../enums';
-import { updateLabelmapSegmentationImageReferences } from '../../../stateManagement/segmentation/updateLabelmapSegmentationImageReferences';
 import { getCurrentLabelmapImageIdsForViewport } from '../../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
+import {
+  getSourceRenderPlanLayer,
+  isImageLayer,
+} from '../../../utilities/viewport/getRenderPlanLayer';
+import { getSegmentationRepresentations } from '../../../stateManagement/segmentation/getSegmentationRepresentation';
+import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
+import { getLabelmapForImageId } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import type { LabelmapRepresentation } from '../../../types/SegmentationStateTypes';
 import { createLabelmapRepresentationUID } from './labelmapRepresentationUID';
+import { setLabelmapColorAndOpacity } from './labelmapActorStyle';
 import removeLabelmapRepresentationData from './removeLabelmapRepresentationData';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -22,10 +28,61 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.displayTools.Labelmap.syncStackLabelmapActors'
 );
 
-export function syncStackLabelmapActors(
-  viewport: Types.IStackViewport,
+/**
+ * The labelmap images of the image on display of a stack or a video, each
+ * with the representation UID of its labelmap layer. The UID is the display
+ * set id of the layer on the viewport: one display set for each labelmap
+ * layer, whose image follows the slice, so a scroll changes the image of the
+ * display set and not the display sets that the viewport shows. Two images
+ * of one layer on one image get one UID each, numbered after the first.
+ */
+export function getCurrentStackLabelmapImages(
+  viewportId: string | Types.IViewport,
   segmentationId: string
-): void {
+): Array<{ imageId: string; representationUID: string }> {
+  const imageIds =
+    getCurrentLabelmapImageIdsForViewport(viewportId, segmentationId) ?? [];
+  const segmentation = getSegmentation(segmentationId);
+  const countsByLayer = new Map<string, number>();
+
+  return imageIds.map((imageId) => {
+    const layerId =
+      (segmentation &&
+        getLabelmapForImageId(segmentation, imageId)?.labelmapId) ??
+      imageId;
+    const count = countsByLayer.get(layerId) ?? 0;
+
+    countsByLayer.set(layerId, count + 1);
+
+    return {
+      imageId,
+      representationUID: createLabelmapRepresentationUID({
+        segmentationId,
+        referencedId: layerId,
+        sliceStateKey: count ? `stack-${count}` : 'stack',
+      }),
+    };
+  });
+}
+
+/**
+ * Shows the labelmap images of the image on display of a stack viewport, or
+ * of the frame on display of a video viewport, removes the layers that have
+ * none on it and renders. Each labelmap layer is one display set of the
+ * viewport (`getCurrentStackLabelmapImages`): a layer that shows the image
+ * of another slice gets the new image through `addImages` with its id, which
+ * replaces the image and fires no `DISPLAY_SETS_CHANGED`.
+ * The labelmap images of the image come from the map of the images of the
+ * stack to their labelmap images, which is made once for the image ids of the
+ * stack and of the labelmap, so a scroll looks its image up and scans no
+ * labelmap images. A labelmap of other images on a viewport that
+ * draws its source from its images is cut at the plane of the image on
+ * display (`cutsLabelmapOfOtherImages`), not paired, so it has nothing here.
+ */
+export async function syncStackLabelmapActors(
+  viewport: PlanarViewport,
+  segmentationId: string
+): Promise<void> {
   if (
     typeof (viewport as { getCurrentImageId?: () => string })
       .getCurrentImageId !== 'function'
@@ -50,66 +107,74 @@ export function syncStackLabelmapActors(
       viewport,
       segmentationId,
       SegmentationRepresentations.Labelmap
-    )
+    ) ||
+    cutsLabelmapOfOtherImages(viewport, getSegmentation(segmentationId))
   ) {
     return;
   }
 
-  updateLabelmapSegmentationImageReferences(viewport.id, segmentationId);
+  const isVideo =
+    (viewport as Types.IViewport).type === Enums.ViewportType.VIDEO;
 
-  const derivedImageIds =
-    getCurrentLabelmapImageIdsForViewport(viewport.id, segmentationId) ?? [];
-  const derivedImageIdSet = new Set(derivedImageIds);
+  const labelmapImages = getCurrentStackLabelmapImages(
+    viewport,
+    segmentationId
+  );
+  const representationUIDs = new Set(
+    labelmapImages.map(({ representationUID }) => representationUID)
+  );
   const labelmapActorEntries =
-    getLabelmapActorEntries(viewport.id, segmentationId) ?? [];
+    getLabelmapActorEntries(viewport, segmentationId) ?? [];
   const staleActorEntries = labelmapActorEntries.filter(
-    (actorEntry) => !derivedImageIdSet.has(actorEntry.referencedId)
+    (actorEntry) =>
+      !representationUIDs.has(actorEntry.representationUID as string)
   );
 
-  // The native (generic) viewport rebuilds the stack labelmap overlay actor per
-  // slice. Carry the outgoing actor's color/opacity style onto the replacement
+  // The viewport builds a new actor when the image of a layer changes with
+  // the slice. Carry the outgoing actor's color/opacity style onto the new one
   // so it renders translucent (transparent background) from its first frame,
   // instead of painting opaque over the underlying image until the segmentation
   // style pass runs - which otherwise reads as a black flash while scrolling.
   const inheritedLabelmapStyle = captureLabelmapActorStyle(
-    staleActorEntries[0]?.actor as { getProperty?: () => unknown } | undefined
+    labelmapActorEntries[0]?.actor as
+      | { getProperty?: () => unknown }
+      | undefined
   );
 
   let shouldTriggerSegmentationRender = false;
   let shouldRenderViewport = staleActorEntries.length > 0;
 
   if (staleActorEntries.length) {
-    const legacyActorEntryUIDs: string[] = [];
-
     staleActorEntries.forEach((actorEntry) => {
-      if (
-        removeLabelmapRepresentationData(viewport, segmentationId, actorEntry)
-      ) {
-        return;
-      }
-
-      legacyActorEntryUIDs.push(actorEntry.uid);
+      removeLabelmapRepresentationData(viewport, segmentationId, actorEntry);
     });
-
-    if (legacyActorEntryUIDs.length) {
-      viewport.removeActors(legacyActorEntryUIDs);
-    }
 
     shouldTriggerSegmentationRender = true;
   }
 
   const renderMode = getViewportLabelmapRenderMode(viewport);
-  const defaultActorRenderMode = viewport.getDefaultActor()?.actorMapper
-    ?.renderMode as Types.ActorRenderMode | undefined;
+  const sourceLayer = getSourceRenderPlanLayer(viewport);
+  const drawsOnCanvas =
+    isVideo ||
+    (renderMode === 'image' &&
+      sourceLayer?.draw === 'canvas' &&
+      isImageLayer(viewport, sourceLayer));
   const currentImage =
     cache.getImage(currentImageId) ||
     ({
       imageId: currentImageId,
     } as Types.IImage);
-  const { origin: currentOrigin } = viewport.getImageDataMetadata(currentImage);
+  const currentGeometry = drawsOnCanvas
+    ? undefined
+    : viewport.getImageDataMetadata(currentImage);
+  const representation = getSegmentationRepresentations(viewport, {
+    segmentationId,
+    type: SegmentationRepresentations.Labelmap,
+  })[0] as LabelmapRepresentation | undefined;
 
-  derivedImageIds.forEach((derivedImageId) => {
-    const derivedImage = cache.getImage(derivedImageId);
+  const mounts: Promise<void>[] = [];
+  labelmapImages.forEach(({ imageId: derivedImageId, representationUID }) => {
+    const derivedImage = renderImage(cache.getImage(derivedImageId));
 
     if (!derivedImage) {
       cs3dLogger.warn(
@@ -119,38 +184,55 @@ export function syncStackLabelmapActors(
       return;
     }
 
-    const segmentationActorEntry = getLabelmapActorEntries(
-      viewport.id,
-      segmentationId
-    )?.find((actorEntry) => actorEntry.referencedId === derivedImageId);
+    const layerActorEntry = labelmapActorEntries.find(
+      (actorEntry) => actorEntry.representationUID === representationUID
+    );
+    const segmentationActorEntry =
+      layerActorEntry?.referencedId === derivedImageId
+        ? layerActorEntry
+        : undefined;
 
     if (!segmentationActorEntry) {
-      const representationUID = createLabelmapRepresentationUID({
-        segmentationId,
-        referencedId: derivedImage.imageId,
-      });
-
-      if (
-        renderMode === 'image' &&
-        defaultActorRenderMode === ActorRenderMode.CPU_IMAGE
-      ) {
-        viewport.addImages([
-          {
-            dataId: representationUID,
-            imageId: derivedImageId,
-            reference: {
-              kind: 'segmentation',
-              segmentationId,
+      const replacesImage = Boolean(layerActorEntry && representation);
+      // A layer that comes back with the slice also has its colours in its
+      // first draw, and not after the next segmentation render.
+      const styleActor = (actor: unknown) => {
+        if (representation) {
+          setLabelmapColorAndOpacity(
+            viewport,
+            {
+              uid: representationUID,
+              actor,
+              referencedId: derivedImageId,
               representationUID,
-              labelmapId: derivedImage.imageId,
+            } as Types.ActorEntry,
+            representation
+          );
+        }
+      };
+
+      if (drawsOnCanvas) {
+        mounts.push(
+          viewport.addImages([
+            {
+              displaySetId: representationUID,
+              imageId: derivedImageId,
+              sourceImageId: currentImageId,
+              reference: {
+                kind: 'segmentation',
+                segmentationId,
+                representationUID,
+                labelmapId: derivedImage.imageId,
+              },
+              representationUID,
+              // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
+              excludeFromFidelity: true,
+              callback: ({ imageActor }) => styleActor(imageActor),
             },
-            representationUID,
-            // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
-            excludeFromFidelity: true,
-          },
-        ]);
+          ])
+        );
       } else {
-        const { dimensions, spacing, direction } =
+        const { dimensions, spacing } =
           viewport.getImageDataMetadata(derivedImage);
         const constructor = derivedImage.voxelManager.getConstructor();
         const newPixelData = derivedImage.voxelManager.getScalarData();
@@ -166,56 +248,63 @@ export function syncStackLabelmapActors(
 
         imageData.setDimensions(dimensions[0], dimensions[1], 1);
         imageData.setSpacing(spacing);
-        imageData.setDirection(direction);
-        imageData.setOrigin(currentOrigin);
+        // The labelmap image lies in the plane of the image on display. Its own
+        // direction can differ by the rounding of its file, and that tilt puts
+        // a part of it behind the image.
+        imageData.setDirection(currentGeometry.direction);
+        imageData.setOrigin(currentGeometry.origin);
         imageData.getPointData().setScalars(scalarArray);
         imageData.modified();
 
-        viewport.addImages([
-          {
-            dataId: representationUID,
-            imageId: derivedImageId,
-            reference: {
-              kind: 'segmentation',
-              segmentationId,
+        mounts.push(
+          viewport.addImages([
+            {
+              displaySetId: representationUID,
+              imageId: derivedImageId,
+              sourceImageId: currentImageId,
+              reference: {
+                kind: 'segmentation',
+                segmentationId,
+                representationUID,
+                labelmapId: derivedImage.imageId,
+              },
               representationUID,
-              labelmapId: derivedImage.imageId,
+              // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
+              excludeFromFidelity: true,
+              callback: ({ imageActor }) => {
+                imageActor.getMapper().setInputData(imageData);
+                applyInheritedLabelmapStyle(
+                  imageActor as never,
+                  inheritedLabelmapStyle
+                );
+                styleActor(imageActor);
+              },
             },
-            representationUID,
-            // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
-            excludeFromFidelity: true,
-            callback: ({ imageActor }) => {
-              imageActor.getMapper().setInputData(imageData);
-              applyInheritedLabelmapStyle(
-                imageActor as never,
-                inheritedLabelmapStyle
-              );
-            },
-          },
-        ]);
+          ])
+        );
       }
 
-      shouldTriggerSegmentationRender = true;
+      shouldTriggerSegmentationRender ||= !replacesImage;
       shouldRenderViewport = true;
       return;
     }
 
-    const actorMapper = segmentationActorEntry.actorMapper as
-      | {
-          mapper?: {
-            getInputData: () => unknown;
-          };
-        }
-      | undefined;
-    const mapper = actorMapper?.mapper
-      ? actorMapper.mapper
-      : segmentationActorEntry.actor.getMapper();
+    const mapper = segmentationActorEntry.actor.getMapper();
     const segmentationImageData = mapper.getInputData();
 
     segmentationImageData.modified();
 
     if (segmentationImageData.setDerivedImage) {
       segmentationImageData.setDerivedImage(derivedImage);
+    } else if (
+      segmentationImageData.getPointData().getScalars().getData()
+        .constructor !== derivedImage.voxelManager.getConstructor()
+    ) {
+      const data = derivedImage.voxelManager.getScalarData();
+      segmentationImageData
+        .getPointData()
+        .getScalars()
+        .setData(data.slice(), 1);
     } else {
       utilities.updateVTKImageDataWithCornerstoneImage(
         segmentationImageData,
@@ -226,13 +315,45 @@ export function syncStackLabelmapActors(
     shouldRenderViewport = true;
   });
 
-  if (shouldTriggerSegmentationRender) {
-    triggerSegmentationRender(viewport.id);
+  if (mounts.length) await Promise.all(mounts);
+  if (viewport.isDestroyed) return;
+  if (isVideo && shouldTriggerSegmentationRender) {
+    styleVideoLabelmapActors(viewport, segmentationId);
   }
 
-  if (shouldRenderViewport) {
+  if (shouldTriggerSegmentationRender) {
+    triggerSegmentationRender(viewport);
+  }
+
+  // Planar addImages renders its styled replacements before resolving.
+  // In-place updates and removals still need a draw of their own.
+  if (shouldRenderViewport && (isVideo || !mounts.length)) {
     viewport.render();
   }
+}
+
+/**
+ * Gives the labelmap actors of a video viewport the style of their
+ * representation at once. A video gets a new actor for each frame while it
+ * plays; without this, each frame would first show without its labelmap,
+ * until the next segmentation render styles the new actor.
+ */
+function styleVideoLabelmapActors(
+  viewport: Types.IViewport,
+  segmentationId: string
+): void {
+  const representation = getSegmentationRepresentations(viewport, {
+    segmentationId,
+    type: SegmentationRepresentations.Labelmap,
+  })[0] as LabelmapRepresentation | undefined;
+
+  if (!representation) {
+    return;
+  }
+
+  getLabelmapActorEntries(viewport, segmentationId)?.forEach((actorEntry) => {
+    setLabelmapColorAndOpacity(viewport, actorEntry, representation);
+  });
 }
 
 /**

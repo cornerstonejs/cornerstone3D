@@ -1,18 +1,21 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   volumeLoader,
   Enums,
   utilities as csUtils,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 // TODO -> A load of the utilities in cornerstone tools are just about the volumes and should be in core instead
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 // This is for debugging purposes
 console.warn(
@@ -29,6 +32,8 @@ const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`; // VolumeId with loa
 // Define a unique id for the volume
 const ptVolumeName = 'PT_VOLUME_ID';
 const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
+const ctDisplaySetId = 'multiVolumeCanvasToWorld:ct';
+const ptDisplaySetId = 'multiVolumeCanvasToWorld:pt';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -95,10 +100,10 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create a stack viewport
-  const viewportId = 'CT_SAGITTAL_STACK';
+  const viewportId = 'CT_SAGITTAL';
   const viewportInput = {
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -109,9 +114,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a volume in memory
   const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
@@ -119,7 +122,7 @@ async function run() {
   });
 
   // Set the volume to load
-  await ctVolume.load();
+  ctVolume.load();
 
   // Define a volume in memory
   const ptVolume = await volumeLoader.createAndCacheVolume(ptVolumeId, {
@@ -127,16 +130,24 @@ async function run() {
   });
 
   // Set the volume to load
-  await ptVolume.load();
+  ptVolume.load();
 
   // Set the volume on the viewport
-  viewport.setVolumes([
-    { volumeId: ctVolumeId, callback: setCtTransferFunctionForVolumeActor },
-    {
-      volumeId: ptVolumeId,
-      callback: setPetColorMapTransferFunctionForVolumeActor,
-    },
-  ]);
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
+  });
+
+  await viewport.setDisplaySets(
+    { displaySetId: ctDisplaySetId },
+    { displaySetId: ptDisplaySetId }
+  );
+  viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
 
   // Render the image
   viewport.render();
@@ -144,11 +155,8 @@ async function run() {
   function getValue(volume, worldPos) {
     const { dimensions, imageData } = volume;
 
-    const index = imageData.worldToIndex(worldPos);
-
-    index[0] = Math.floor(index[0]);
-    index[1] = Math.floor(index[1]);
-    index[2] = Math.floor(index[2]);
+    // An integer index is the centre of a voxel, so this rounds
+    const index = csUtils.transformWorldToIndex(imageData, worldPos);
 
     if (!csUtils.indexWithinDimensions(index, dimensions)) {
       return;

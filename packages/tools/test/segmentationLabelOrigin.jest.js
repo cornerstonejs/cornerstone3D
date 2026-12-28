@@ -31,7 +31,7 @@ const PREDECESSOR_IMAGE_ID = 'wadors:predecessor';
 
 /**
  * Normalizes a contour segmentation, which needs no image cache, so the test
- * exercises the config alone.
+ * exercises metadata alone.
  */
 function normalize(config) {
   return normalizeSegmentationInput({
@@ -40,7 +40,7 @@ function normalize(config) {
       type: SegmentationRepresentations.Contour,
       data: {},
     },
-    config,
+    ...config,
   });
 }
 

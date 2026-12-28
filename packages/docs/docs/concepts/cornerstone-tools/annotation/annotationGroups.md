@@ -1,47 +1,49 @@
 ---
 id: annotationGroups
-title: Annotation Groups
-summary: System for organizing related annotations together, enabling collective operations like toggling visibility and navigating between grouped annotations
+title: Collections and annotation lists
+summary: Use a collection for ownership and UID lists for ordering and overlapping groups.
 ---
 
-# Annotation Groups
+# Collections and annotation lists
 
-In order to indicate that annotations are related to each other, there is
-an `AnnotationGroup` class that can be used to group annotations. Currrently,
-the grouping is very basic and isn't saved/restored automatically within the
-adapters. The requirements for enhanced grouping are still being gathered, but the basic
-capability is there to use. Annotations can be added to a group, and navigated
-between them by finding the next/previous annotation.
+Use a **collection** when a finding belongs to a particular reader or
+report. A collection can include measurements, segmentations and their
+contours. With one editable collection, tools choose it automatically.
 
-## Creating a new group
+```ts
+import { annotation, batch, context } from '@cornerstonejs/tools';
 
-To create a new annotation group, just create an instance of AnnotationGroup.
-
-## Adding an annotation to a group
-
-Annotations can automatically be added to a group if the group is active, and
-has had the addListeners method called on it. Alternatively, they can be added
-manually by calling the add method on the annotation group.
-
-For example:
-
-```javascript
-const group = new cornerstoneTools.annotation.AnnotationGroup();
-group.add(annotation.annotationUID);
+const view = context.forViewport(viewport);
+view.configure({ collections: { reader: 'edit', prior: 'view' } });
 ```
 
-## Setting visibility of annotations
+Use an **application list** for bookmarks or a sequence that the user can
+step through. One UID can occur in multiple lists. To switch between lists,
+apply visibility to the entire set of rows managed by this control. A UID
+that belongs to both lists must stay visible when either is active.
 
-Annotations can be shown/hidden by calling the setVisibility method on the
-annotation group. This takes an optional second parameter which will prevent
-hiding for any filtered elements (those where the filter function returns false).
-There is a default filter function provided that excludes any members of the
-current group which are visible because of visibility flags in the group. This
-allows overlapping groups to be used, with the annotations only being hidden when
-all annotations groups are not visible.
+```ts
+const bookmarks = new Set([uid1, uid2]);
+const teaching = new Set([uid2, uid3]);
+const managed = new Set([...bookmarks, ...teaching]);
 
-```javascript
-// Toggle visibility of group members only.
-// Need the other information to fire events
-group.setVisibility(!group.isVisible, { viewportId, renderingEngineId });
+function showList(chosen: Set<string>) {
+  return batch(() => {
+    for (const uid of managed) {
+      annotation
+        .get(uid)
+        ?.display.forViewport(viewport)
+        .setVisible(chosen.has(uid));
+    }
+  }).ok;
+}
+
+showList(teaching);
 ```
+
+A `Set` preserves insertion order. Find the next entry by that order and
+skip UIDs that are no longer stored. Release each local visibility override
+with `item.display.forViewport(viewport).resetVisibility()` when the control is removed.
+
+The [display guide](../../../migration-guides/6x/for-agents/6-display-layer.md) covers
+multiple editable collections, `drawTo` and filtering by phase.

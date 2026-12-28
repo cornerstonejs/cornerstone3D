@@ -16,15 +16,16 @@ type Properties =
   | 'textBoxLinkLineColor'
   | 'textBoxMargin'
   | 'textBoxBorderRadius'
-  | 'locked'
   | 'fillColor'
   | 'fillOpacity'
   | 'textbox'
   | 'shadow'
-  | 'visibility'
   | 'markerSize'
   | 'angleArcLineDash'
   | 'pointerStrokeWidth'
+  | 'showGrabCursor'
+  | 'textBoxVisibility'
+  | 'textBoxShadow'
   | 'showHandlesAlways';
 
 export type AnnotationStyle = {
@@ -41,20 +42,8 @@ export type ToolStyleConfig = {
   global?: AnnotationStyle;
 };
 
-export type StyleConfig = {
-  annotations?: {
-    [annotationUID: string]: AnnotationStyle;
-  };
-  viewports?: {
-    [viewportId: string]: ToolStyleConfig;
-  };
-  toolGroups?: {
-    [toolGroupId: string]: ToolStyleConfig;
-  };
-  default: ToolStyleConfig;
-};
-
 export type StyleSpecifier = {
+  viewport?: import('@cornerstonejs/core').Types.IViewport;
   viewportId?: string;
   toolGroupId?: string;
   toolName?: string;

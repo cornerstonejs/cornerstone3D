@@ -8,17 +8,24 @@ import {
   utilities,
   triggerEvent,
 } from '@cornerstonejs/core';
-import { addToolState, getToolState, type StackPrefetchData } from './state';
+import {
+  addToolState,
+  getToolState,
+  removeToolState,
+  type StackPrefetchData,
+} from './state';
 import {
   getStackData,
   requestType,
   clearFromImageIds,
   getPromiseRemovedHandler,
   isLoadedByProgressiveVolume,
+  removeQueuedRequests,
 } from './stackPrefetchUtils';
 import { Events } from '../../enums';
 import type { EventTypes } from '../../types';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { finalRetrieveOptions } from '@cornerstonejs/core/loaders/retrieveQuality';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'utilities.stackPrefetch.stackContextPrefetch'
@@ -36,17 +43,20 @@ let configuration = {
   preserveExistingPool: false,
 };
 
-let resetPrefetchTimeout;
+const resetPrefetchTimeouts = new WeakMap<
+  HTMLDivElement,
+  ReturnType<typeof setTimeout>
+>();
 // Starting the prefetch quickly isn't an issue as the main image is already being
 // loaded, so a 5 ms prefetch delay is fine
 const resetPrefetchDelay = 5;
 
-const priorities = {};
+const priorities = new WeakMap<HTMLDivElement, number>();
 
 /**
  * Call this to enable stack context sensitive prefetch.  Should be called
  * before stack data is set in order to start prefetch after load first image.
- * This will add a STACK_NEW_IMAGE to detect when a new image is displayed, and then
+ * This will add a NEW_IMAGE to detect when a new image is displayed, and then
  * update the prefetch stack.  The context sensitive prefetch reacts to the
  * initial display, or significant moves, the already loaded images, the
  * cache size and the direction of navigation.  The behaviour is:
@@ -86,12 +96,12 @@ const enable = (element, priority = 0): void => {
 
   updateToolState(element);
 
-  priorities[element] = priority;
+  priorities.set(element, priority);
 
   prefetch(element, priority);
 
-  element.removeEventListener(Enums.Events.STACK_NEW_IMAGE, onImageUpdated);
-  element.addEventListener(Enums.Events.STACK_NEW_IMAGE, onImageUpdated);
+  element.removeEventListener(Enums.Events.NEW_IMAGE, onImageUpdated);
+  element.addEventListener(Enums.Events.NEW_IMAGE, onImageUpdated);
 
   const promiseRemovedHandler = getPromiseRemovedHandler(element);
 
@@ -204,7 +214,11 @@ function prefetch(element, priority = 0) {
     }
 
     if (!stackPrefetch.indicesToRequest.length) {
-      if (image?.sizeInBytes) {
+      // A request that ran at `disable`, which removes the state of the
+      // element, must not start the cache fill. The state is not compared with
+      // `stackPrefetch`: after another `enable` it is a new one, and the fill
+      // goes on.
+      if (getToolState(element) && image?.sizeInBytes) {
         const { sizeInBytes } = image;
         const usage = cache.getMaxCacheSize() / 4 / sizeInBytes;
         if (!stackPrefetch.cacheFill) {
@@ -241,7 +255,8 @@ function prefetch(element, priority = 0) {
       ) || {};
     options.retrieveOptions = {
       ...options.retrieveOptions,
-      ...(retrieveOptions.default || Object.values(retrieveOptions)?.[0] || {}),
+      // No later stage follows a prefetch, so it asks for the whole image.
+      ...finalRetrieveOptions(retrieveOptions),
     };
     return imageLoader
       .loadAndCacheImage(imageId, options)
@@ -262,6 +277,7 @@ function prefetch(element, priority = 0) {
       // Additional details
       {
         imageId,
+        element,
       },
       priority
       // addToBeginning
@@ -269,22 +285,32 @@ function prefetch(element, priority = 0) {
   });
 }
 
+/**
+ * Starts the prefetch of an element again a moment after it shows a new
+ * image, with one timer for each element, so a scroll of one viewport does
+ * not cancel the restart of another.
+ */
 function onImageUpdated(e) {
+  const element = e.target;
+
   // Start prefetching again (after a delay)
   // When the user has scrolled to a new image
-  clearTimeout(resetPrefetchTimeout);
-  resetPrefetchTimeout = setTimeout(function () {
-    const element = e.target;
+  clearTimeout(resetPrefetchTimeouts.get(element));
+  resetPrefetchTimeouts.set(
+    element,
+    setTimeout(function () {
+      resetPrefetchTimeouts.delete(element);
 
-    // If playClip is enabled and the user loads a different series in the viewport
-    // An exception will be thrown because the element will not be enabled anymore
-    try {
-      updateToolState(element);
-      prefetch(element, priorities[element]);
-    } catch (error) {
-      return;
-    }
-  }, resetPrefetchDelay);
+      // If playClip is enabled and the user loads a different series in the viewport
+      // An exception will be thrown because the element will not be enabled anymore
+      try {
+        updateToolState(element);
+        prefetch(element, priorities.get(element));
+      } catch (error) {
+        return;
+      }
+    }, resetPrefetchDelay)
+  );
 }
 
 // Not a full signum, but good enough for direction.
@@ -371,9 +397,17 @@ const updateToolState = (element, usage?: number) => {
   addToolState(element, stackPrefetchData);
 };
 
+/**
+ * Stops the prefetch of an element and lets go of everything it keeps for
+ * it: its listeners, its timer, its state and its requests that wait in the
+ * image load pool. The tools call it when the element is disabled (a
+ * viewport that is disabled or whose rendering engine is destroyed), so an
+ * application need not; a second call does nothing.
+ */
 function disable(element) {
-  clearTimeout(resetPrefetchTimeout);
-  element.removeEventListener(Enums.Events.STACK_NEW_IMAGE, onImageUpdated);
+  clearTimeout(resetPrefetchTimeouts.get(element));
+  resetPrefetchTimeouts.delete(element);
+  element.removeEventListener(Enums.Events.NEW_IMAGE, onImageUpdated);
 
   const promiseRemovedHandler = getPromiseRemovedHandler(element);
 
@@ -387,8 +421,10 @@ function disable(element) {
 
   if (stackPrefetchData) {
     stackPrefetchData.enabled = false;
-    // Don't worry about clearing the requests - there aren't that many too be bothersome
   }
+
+  removeQueuedRequests(element);
+  removeToolState(element);
 }
 
 function getConfiguration() {

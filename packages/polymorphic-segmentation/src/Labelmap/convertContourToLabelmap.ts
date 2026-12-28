@@ -1,241 +1,134 @@
-import { vec3 } from 'gl-matrix';
-import type { Types } from '@cornerstonejs/core';
 import {
-  cache,
-  utilities,
-  getWebWorkerManager,
-  volumeLoader,
-  imageLoader,
-  metaData,
   Enums,
+  getWebWorkerManager,
   triggerEvent,
   eventTarget,
 } from '@cornerstonejs/core';
-import type { Types as ToolsTypes } from '@cornerstonejs/tools';
-import * as cornerstoneTools from '@cornerstonejs/tools';
+import {
+  segmentation,
+  Enums as ToolEnums,
+  type Types as ToolTypes,
+} from '@cornerstonejs/tools';
+import { contourPhase } from '@cornerstonejs/tools/utilities/contourSegmentation/contourPhases';
+import { regionContours } from '@cornerstonejs/tools/utilities/contourSegmentation/regionContours';
 import type { PolySegConversionOptions } from '../types';
+import { runPolySegTask } from '../utilities/runPolySegTask';
+import { inPhase, selectPhase } from '../utilities/selectPhase';
+import { contourTask } from '../workers/contourData';
+import type { Destination } from './referenceGrid';
 
-const { WorkerTypes } = cornerstoneTools.Enums;
-const { segmentation } = cornerstoneTools;
-
-const workerManager = getWebWorkerManager();
-
-const triggerWorkerProgress = (eventTarget, progress) => {
-  triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
-    progress,
-    type: WorkerTypes.POLYSEG_CONTOUR_TO_LABELMAP,
-  });
+type Options = Pick<
+  PolySegConversionOptions,
+  'viewport' | 'dimensionGroupNumber' | 'isCurrent'
+> & {
+  /** The source images of the destination. They tell its phase. */
+  imageIds?: string[];
+  source?: ToolTypes.Segmentation['source'];
 };
 
-export async function convertContourToVolumeLabelmap(
-  contourRepresentationData: ToolsTypes.ContourSegmentationData,
-  options: PolySegConversionOptions = {}
+/**
+ * Fills contours into the voxels of a destination. A destination on a phase of
+ * a 4D series takes the contours of that phase only.
+ *
+ * @param options.isCurrent - Checked again when the worker is free. An outdated
+ * request then ends without a result, and packs no coordinates.
+ */
+export async function convertContourToLabelmap(
+  data: ToolTypes.ContourSegmentationData,
+  segmentIndices: number[],
+  destination: Destination,
+  options: Options = {}
 ) {
-  const viewport = options.viewport as Types.IVolumeViewport;
-  const volumeId = viewport.getVolumeId();
-
-  const imageIds = utilities.getViewportImageIds(viewport);
-
-  if (!imageIds) {
-    throw new Error(
-      'No imageIds found, labelmap computation from contour requires viewports with imageIds'
-    );
+  const { isCurrent } = options;
+  const method =
+    'segmentationsInfo' in destination
+      ? 'convertContourToStackLabelmap'
+      : 'convertContourToVolumeLabelmap';
+  // Transfer a private snapshot. Without a revision guard take it now, so later
+  // edits to the annotation store cannot change a queued request.
+  const pack = () =>
+    contourTask({
+      ...destination,
+      ...regionsFor(data, segmentIndices, destination, options),
+    });
+  const snapshot = isCurrent ? undefined : pack();
+  function report(progress: number, error?: string) {
+    triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
+      progress,
+      type: ToolEnums.WorkerTypes.POLYSEG_CONTOUR_TO_LABELMAP,
+      ...(error && { error }),
+    });
   }
-
-  const segmentationVolumeId = utilities.uuidv4();
-
-  const segmentationVolume = volumeLoader.createAndCacheDerivedLabelmapVolume(
-    volumeId,
-    {
-      volumeId: segmentationVolumeId,
+  // Filling is quick. It goes before the surfaces of another segmentation, which
+  // can keep the worker busy for minutes.
+  return runPolySegTask(async () => {
+    if (isCurrent && !isCurrent()) return;
+    report(0);
+    try {
+      const result = await getWebWorkerManager().executeTask(
+        'polySeg',
+        method,
+        snapshot ?? pack(),
+        { callbacks: [report] }
+      );
+      report(100);
+      return result;
+    } catch (error) {
+      report(100, String(error));
+      throw error;
     }
-  );
+  }, true);
+}
 
-  const { dimensions, origin, direction, spacing, voxelManager } =
-    segmentationVolume;
-
-  const { segmentIndices, annotationUIDsInSegmentMap } =
-    segmentation.utilities.getAnnotationMapFromSegmentation(
-      contourRepresentationData,
-      options
-    );
-
-  triggerWorkerProgress(eventTarget, 0);
-
-  const newScalarData = await workerManager.executeTask(
-    'polySeg',
-    'convertContourToVolumeLabelmap',
-    {
-      segmentIndices,
-      dimensions,
-      scalarData: voxelManager.getCompleteScalarDataArray?.(),
-      origin,
-      direction,
-      spacing,
-      annotationUIDsInSegmentMap,
-    },
-    {
-      callbacks: [
-        (progress) => {
-          triggerWorkerProgress(eventTarget, progress);
-        },
-      ],
-    }
-  );
-
-  triggerWorkerProgress(eventTarget, 100);
-
-  voxelManager.setCompleteScalarDataArray(newScalarData);
-
-  segmentationVolume.modified();
-
+/** The contours of each segment that enclose a region of the destination. */
+function regionsFor(
+  data: ToolTypes.ContourSegmentationData,
+  requested: number[],
+  destination: Destination,
+  options: Options
+) {
+  const { segmentIndices, annotationUIDsInSegmentMap: contours } =
+    segmentation.utilities.getAnnotationMapFromSegmentation(data, {
+      segmentIndices: requested,
+    });
+  const accepts = phaseFilter([...contours.values()].flat(), options);
+  const grids =
+    'segmentationsInfo' in destination
+      ? [...destination.segmentationsInfo.values()]
+      : [destination];
   return {
-    volumeId: segmentationVolume.volumeId,
+    segmentIndices,
+    annotationUIDsInSegmentMap: new Map(
+      segmentIndices.map((index) => [
+        index,
+        regionContours(contours.get(index), grids).filter(accepts),
+      ])
+    ),
   };
 }
 
-export async function convertContourToStackLabelmap(
-  contourRepresentationData: ToolsTypes.ContourSegmentationData,
-  options: PolySegConversionOptions = {}
+type PhasedContour = Parameters<ReturnType<typeof inPhase>>[0] & {
+  annotationUID: string;
+  referencedImageId?: string;
+};
+
+function phaseFilter(
+  contours: PhasedContour[],
+  { imageIds = [], source, ...options }: Options
 ) {
-  if (!options.viewport) {
-    throw new Error(
-      'No viewport provided, labelmap computation from contour requires viewports'
+  if (options.dimensionGroupNumber === undefined) {
+    // The images of the destination can belong to one phase or to several, each
+    // with its own voxels.
+    const images = new Set(imageIds);
+    const phases = new Set(
+      imageIds.map((id) => contourPhase({ referencedImageId: id }))
     );
+    for (const { dimensionGroupNumber, referencedImageId } of contours)
+      if (images.has(referencedImageId)) phases.add(dimensionGroupNumber);
+    phases.delete(undefined);
+    if (phases.size)
+      return ({ dimensionGroupNumber: own }: PhasedContour) =>
+        own === undefined || phases.has(own);
   }
-
-  const viewport = options.viewport as Types.IStackViewport;
-
-  const imageIds = viewport.getImageIds();
-
-  if (!imageIds) {
-    throw new Error(
-      'No imageIds found, labelmap computation from contour requires viewports with imageIds'
-    );
-  }
-
-  // check if the imageIds are already cached
-  imageIds.forEach((imageId) => {
-    if (!cache.getImageLoadObject(imageId)) {
-      throw new Error(
-        'ImageIds must be cached before converting contour to labelmap'
-      );
-    }
-  });
-
-  // create
-  const segImages =
-    await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
-
-  const segmentationImageIds = segImages.map((it) => it.imageId);
-
-  const { segmentIndices, annotationUIDsInSegmentMap } =
-    segmentation.utilities.getAnnotationMapFromSegmentation(
-      contourRepresentationData,
-      options
-    );
-
-  // information for the referenced to the segmentation image
-  // Define constant to hold segmentation information
-  const segmentationsInfo = new Map();
-
-  // Loop through each segmentation image ID
-  segmentationImageIds.forEach((segImageId, index) => {
-    // Fetch the image from cache
-    const segImage = cache.getImage(segImageId);
-
-    // Fetch metadata for the image
-    const imagePlaneModule = metaData.get(
-      Enums.MetadataModules.IMAGE_PLANE,
-      segImageId
-    );
-
-    // Extract properties from image metadata
-    let {
-      columnCosines,
-      rowCosines,
-      rowPixelSpacing,
-      columnPixelSpacing,
-      imagePositionPatient,
-    } = imagePlaneModule;
-
-    // Set defaults if necessary
-    columnCosines = columnCosines ?? [0, 1, 0];
-    rowCosines = rowCosines ?? [1, 0, 0];
-    rowPixelSpacing = rowPixelSpacing ?? 1;
-    columnPixelSpacing = columnPixelSpacing ?? 1;
-    imagePositionPatient = imagePositionPatient ?? [0, 0, 0];
-
-    // Create vector from row and column cosines
-    const rowCosineVec = vec3.fromValues(
-      rowCosines[0],
-      rowCosines[1],
-      rowCosines[2]
-    );
-    const colCosineVec = vec3.fromValues(
-      columnCosines[0],
-      columnCosines[1],
-      columnCosines[2]
-    );
-
-    // Calculate scan axis normal
-    const scanAxisNormal = vec3.create();
-    vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);
-
-    // Define direction and spacing
-    const direction = [...rowCosineVec, ...colCosineVec, ...scanAxisNormal];
-    const spacing = [rowPixelSpacing, columnPixelSpacing, 1];
-
-    // Set origin
-    const origin = imagePositionPatient;
-
-    // Store segmentation information
-    segmentationsInfo.set(imageIds[index], {
-      direction,
-      spacing,
-      origin,
-      scalarData: segImage.voxelManager.getScalarData(),
-      imageId: segImageId,
-      dimensions: [segImage.width, segImage.height, 1],
-    });
-  });
-
-  triggerWorkerProgress(eventTarget, 0);
-
-  const newSegmentationsScalarData = await workerManager.executeTask(
-    'polySeg',
-    'convertContourToStackLabelmap',
-    {
-      segmentationsInfo,
-      annotationUIDsInSegmentMap,
-      segmentIndices,
-    },
-    {
-      callbacks: [
-        (progress) => {
-          triggerWorkerProgress(eventTarget, progress);
-        },
-      ],
-    }
-  );
-
-  triggerWorkerProgress(eventTarget, 100);
-
-  const segImageIds = [];
-  newSegmentationsScalarData.forEach(({ scalarData }, referencedImageId) => {
-    const segmentationInfo = segmentationsInfo.get(referencedImageId);
-    const { imageId: segImageId } = segmentationInfo;
-
-    const segImage = cache.getImage(segImageId);
-    // Not `getScalarData().set(...)`: a labelmap image is RLE backed, so that
-    // array is an expansion the map does not read back.
-    segImage.voxelManager.setFromScalarData(scalarData);
-    segImage.imageFrame?.pixelData?.set(scalarData);
-
-    segImageIds.push(segImageId);
-  });
-
-  return {
-    imageIds: segImageIds,
-  };
+  return inPhase(selectPhase(contours, options, source));
 }

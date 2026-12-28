@@ -1,3 +1,5 @@
+import getNormal3 from '../math/polyline/getNormal3';
+
 /**
  * Functions for detecting and dealing with holes within contours.
  * Expected Contour format:
@@ -40,41 +42,50 @@ const getIsPointInsidePolygon = (point, vertices) => {
   return inside;
 };
 
-/**
- * Check if inner contour is completely surrounded by outer contour.
- * @param {*} outerContour
- * @param {*} innerContour
- * @returns
- */
-function checkEnclosed(outerContour, innerContour, points) {
-  const vertices = [];
-  outerContour.contourPoints.forEach((point) => {
-    vertices.push([points[point][0], points[point][1]]);
-  });
+/** The two patient axes that show the slice best. The first two alone would
+ * flatten a sagittal or coronal slice to a line. */
+function sliceAxes([contour], points): number[] {
+  if (!contour) return [];
+  const ring = contour.contourPoints.map((index) => points[index]);
+  const normal = getNormal3(ring).map(Math.abs);
+  const dropped = normal.indexOf(Math.max(...normal));
+  return [0, 1, 2].filter((axis) => axis !== dropped);
+}
 
-  let pointsNotEnclosed = 0;
-  innerContour.contourPoints.forEach((point) => {
-    const result = getIsPointInsidePolygon(
-      [points[point][0], points[point][1]],
-      vertices
-    );
+function outline({ contourPoints }, points, [u, v]: number[]) {
+  const vertices = contourPoints.map((i) => [points[i][u], points[i][v]]);
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of vertices) {
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+  }
+  return { vertices, left, top, right, bottom };
+}
 
-    if (!result) {
-      pointsNotEnclosed++;
-    }
-  });
-
-  return pointsNotEnclosed === 0;
+/** Check if inner contour is completely surrounded by outer contour. */
+function checkEnclosed(outer, inner) {
+  return (
+    outer.left <= inner.left &&
+    outer.top <= inner.top &&
+    outer.right >= inner.right &&
+    outer.bottom >= inner.bottom &&
+    inner.vertices.every((point) =>
+      getIsPointInsidePolygon(point, outer.vertices)
+    )
+  );
 }
 
 /**
- * Check if contours have holes, if so update contour accordingly
- * @param {*} polyData
- * @param {*} bypass
+ * Mark closed contours that lie inside one another, and the ones around them,
+ * as CLOSEDPLANAR_XOR
+ * @param contours - contours of one slice, as indices into points
+ * @param points - world coordinates of the slice
  */
 export function processContourHoles(contours, points, useXOR = true) {
   // Add non-closed planars to contour list
-  const retContours = contours.filter(
+  const openContours = contours.filter(
     (contour) => contour.type !== 'CLOSED_PLANAR'
   );
 
@@ -83,64 +94,28 @@ export function processContourHoles(contours, points, useXOR = true) {
     (contour) => contour.type === 'CLOSED_PLANAR'
   );
 
-  // Iterate through each contour in list check for contours that have holes
-  const contourWithHoles = [];
-  let contourWithoutHoles = [];
-  closedContours.forEach((contour, index) => {
-    const holes = [];
-
-    // Check if any other contour is a hole surrounded by current contour
-    closedContours.forEach((hContour, hIndex) => {
-      if (index != hIndex) {
-        // Check if inner loop contour is a hole of outer loop contour
-        if (checkEnclosed(contour, hContour, points)) {
-          holes.push(hIndex);
-        }
+  const axes = sliceAxes(closedContours, points);
+  const outlines = closedContours.map((contour) =>
+    outline(contour, points, axes)
+  );
+  const nested = new Set<number>();
+  outlines.forEach((outer, index) => {
+    outlines.forEach((inner, innerIndex) => {
+      if (index !== innerIndex && checkEnclosed(outer, inner)) {
+        nested.add(index).add(innerIndex);
       }
     });
-
-    // Check if holes were found
-    if (holes.length > 0) {
-      // Note current contour and reference of its holes
-      contourWithHoles.push({
-        contour,
-        holes,
-      });
-    } else {
-      // Note contour index without holes
-      contourWithoutHoles.push(index);
-    }
   });
 
   if (useXOR) {
-    // XOR method
-    contourWithHoles.forEach((contourHoleSet) => {
-      // Modify contour with hole to type CLOSEDPLANAR_XOR
-      contourHoleSet.contour.type = 'CLOSEDPLANAR_XOR';
-      retContours.push(contourHoleSet.contour);
-
-      contourHoleSet.holes.forEach((holeIndex) => {
-        // Modify hole type to CLOSEDPLANAR_XOR
-        // and add to contour list to be returned
-        closedContours[holeIndex].type = 'CLOSEDPLANAR_XOR';
-        retContours.push(closedContours[holeIndex]);
-
-        // Remove hole from list of contours without holes
-        contourWithoutHoles = contourWithoutHoles.filter((contourIndex) => {
-          return contourIndex !== holeIndex;
-        });
-      });
-    });
-
-    // Add remaining contours to list (neither hole nor have holes)
-    contourWithoutHoles.forEach((contourIndex) => {
-      retContours.push(closedContours[contourIndex]);
-    });
-  } else {
-    // Keyhole method, not implemented
+    // Every ring of a nested set toggles the interior: a cavity, an island
+    // inside it, and so on. List each of them once, or a pair would cancel.
+    for (const index of nested) closedContours[index].type = 'CLOSEDPLANAR_XOR';
+    return [...openContours, ...closedContours];
   }
 
-  return retContours;
+  // Keyhole method, not implemented
+  return openContours;
 }
 
 export default { processContourHoles };

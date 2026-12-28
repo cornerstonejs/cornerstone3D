@@ -43,10 +43,6 @@ module.exports = (env, argv, { DIST_DIR }) => {
     resolve: {
       modules: [path.resolve(PROJECT_ROOT, './node_modules'), SRC_PATH],
       extensions: ['.ts', '.tsx', '.js', '.jsx'],
-      fallback: {
-        fs: false,
-        path: require.resolve('path-browserify'),
-      },
     },
     externals: [
       // :wave:

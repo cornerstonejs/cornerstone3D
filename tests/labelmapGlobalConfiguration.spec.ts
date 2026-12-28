@@ -3,6 +3,7 @@ import {
   checkForCanvasSnapshot,
   visitExample,
   screenShotPaths,
+  waitForViewportsRendered,
 } from './utils/index';
 
 async function setRangeValue(page, selector: string, value: string) {
@@ -16,6 +17,9 @@ async function setRangeValue(page, selector: string, value: string) {
 
 test.beforeEach(async ({ page }) => {
   await visitExample(page, 'labelmapGlobalConfiguration');
+  // visitExample gives up on the CT after 15 s and goes on. On a busy runner
+  // it arrives later, and the picture would show the masks without it.
+  await waitForViewportsRendered(page, { timeout: 60000 });
 
   // Make sure it will always work even if someone updates the example page
   await setRangeValue(page, '#outlineWidthActive', '3');
@@ -32,7 +36,7 @@ test.describe('Labelmap Global Configuration', async () => {
     }) => {
       await checkForCanvasSnapshot(
         page,
-        ".cornerstone-canvas",
+        '.cornerstone-canvas',
         screenShotPaths.labelmapGlobalConfiguration.defaultGlobalConfig
       );
     });

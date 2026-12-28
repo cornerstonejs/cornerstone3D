@@ -242,11 +242,14 @@ export interface IRetrieveConfiguration {
 }
 
 /**
- * Provides a method to load a stack of images.
+ * Loads a series of images. An aborted signal ends this retrieval without
+ * delivering more frames or scheduling further stages. Image requests shared
+ * with other consumers can still complete.
  */
 export interface IImagesLoader {
   loadImages: (
     imageIds: string[],
-    listener: ImageLoadListener
+    listener: ImageLoadListener,
+    signal?: AbortSignal
   ) => Promise<unknown>;
 }

@@ -1,29 +1,17 @@
 jest.mock('@cornerstonejs/core', () => {
-  class VolumeViewport {}
-
   return {
-    ActorRenderMode: {
-      CPU_IMAGE: 'cpuImage',
-      CPU_VOLUME: 'cpuVolume',
-      VTK_VOLUME_SLICE: 'vtkVolumeSlice',
-    },
     getRenderingEngine: jest.fn(),
     metaData: {
       get: jest.fn(),
     },
     utilities: {
       calculateViewportsSpatialRegistration: jest.fn(),
+      getVolumeSliceGrid: jest.fn(),
       jumpToSlice: jest.fn(),
       spatialRegistrationMetadataProvider: {
-        add: jest.fn(),
         get: jest.fn(),
       },
-      // These fixtures are plain stack/volume mocks, not native Generic
-      // viewports (no getCurrentMode), so volume detection falls through to the
-      // renderMode-based check below; mirror that by reporting non-volume mode.
-      viewportIsInVolumeMode: jest.fn(() => false),
     },
-    VolumeViewport,
   };
 });
 
@@ -49,20 +37,15 @@ function createSourceViewport(imageId = 'image:2') {
 
 function createTargetViewport({
   currentImageIdIndex = 0,
-  renderMode,
   volumeId,
+  type,
+  getCurrentMode,
 } = {}) {
   return {
+    type,
+    getCurrentMode,
     element: document.createElement('div'),
     getCurrentImageIdIndex: jest.fn(() => currentImageIdIndex),
-    getDefaultActor:
-      renderMode === undefined
-        ? undefined
-        : jest.fn(() => ({
-            actorMapper: {
-              renderMode,
-            },
-          })),
     getFrameOfReferenceUID: jest.fn(() => 'frame-of-reference'),
     getImageIds: jest.fn(() => imageIds),
     getVolumeId: volumeId === undefined ? undefined : jest.fn(() => volumeId),
@@ -115,7 +98,7 @@ describe('imageSliceSyncCallback', () => {
   it('keeps planar image-rendering stack targets in imageId order even when they expose a volume id', async () => {
     const sourceViewport = createSourceViewport('image:2');
     const targetViewport = createTargetViewport({
-      renderMode: 'cpuImage',
+      getCurrentMode: () => 'stack',
       volumeId: 'generated-volume-id',
     });
 
@@ -132,11 +115,11 @@ describe('imageSliceSyncCallback', () => {
     });
   });
 
-  it('reverses target indices for volume-backed planar viewports', async () => {
+  it('reverses acquired image indices for a volume target without a slice basis', async () => {
     const sourceViewport = createSourceViewport('image:2');
     const targetViewport = createTargetViewport({
       currentImageIdIndex: 0,
-      renderMode: 'cpuVolume',
+      getCurrentMode: () => 'volume',
       volumeId: 'volume-id',
     });
 
@@ -153,11 +136,44 @@ describe('imageSliceSyncCallback', () => {
     });
   });
 
+  it('uses the resolved volume grid in scroll order without reversing its index', async () => {
+    const sourceViewport = createSourceViewport('image:2');
+    const targetViewport = createTargetViewport({
+      type: 'planar',
+      getCurrentMode: () => 'volume',
+      volumeId: 'volume-id',
+    });
+    const orientation = { viewPlaneNormal: [0, 0, -1], viewUp: [0, -1, 0] };
+    targetViewport.getResolvedView = () => ({
+      getSliceBasis: () => orientation,
+    });
+    // Distinct from both the acquired index (2) and its reverse (1).
+    const getSliceIndex = jest.fn(() => 3);
+    utilities.getVolumeSliceGrid.mockReturnValueOnce({ getSliceIndex });
+
+    mockRenderingEngine(sourceViewport, targetViewport);
+
+    await imageSliceSyncCallback(
+      createSynchronizerInstance(),
+      { renderingEngineId: 'rendering-engine', viewportId: 'source' },
+      { renderingEngineId: 'rendering-engine', viewportId: 'target' }
+    );
+
+    expect(utilities.getVolumeSliceGrid).toHaveBeenCalledWith({
+      volumeId: 'volume-id',
+      orientation,
+    });
+    expect(getSliceIndex).toHaveBeenCalledWith([0, 0, 2]);
+    expect(utilities.jumpToSlice).toHaveBeenCalledWith(targetViewport.element, {
+      imageIndex: 3,
+    });
+  });
+
   it('does not jump volume-backed planar targets already on the reversed index', async () => {
     const sourceViewport = createSourceViewport('image:2');
     const targetViewport = createTargetViewport({
       currentImageIdIndex: 1,
-      renderMode: 'cpuVolume',
+      getCurrentMode: () => 'volume',
       volumeId: 'volume-id',
     });
 
@@ -172,23 +188,99 @@ describe('imageSliceSyncCallback', () => {
     expect(utilities.jumpToSlice).not.toHaveBeenCalled();
   });
 
+  it('reads the source from its own rendering engine when the target is in another one', async () => {
+    const sourceViewport = createSourceViewport('image:2');
+    const targetViewport = createTargetViewport();
+    const engines = {
+      engineA: {
+        getViewport: (id) => (id === 'source' ? sourceViewport : undefined),
+      },
+      engineB: {
+        getViewport: (id) => (id === 'target' ? targetViewport : undefined),
+      },
+    };
+
+    getRenderingEngine.mockImplementation((id) => engines[id]);
+
+    await imageSliceSyncCallback(
+      createSynchronizerInstance(),
+      { renderingEngineId: 'engineA', viewportId: 'source' },
+      { renderingEngineId: 'engineB', viewportId: 'target' }
+    );
+
+    expect(utilities.jumpToSlice).toHaveBeenCalledWith(targetViewport.element, {
+      imageIndex: 2,
+    });
+  });
+
+  it('does nothing, and does not throw, when the source or the target viewport is disabled', async () => {
+    const sourceViewport = createSourceViewport('image:2');
+    const targetViewport = createTargetViewport();
+
+    for (const [source, target] of [
+      [undefined, targetViewport],
+      [sourceViewport, undefined],
+    ]) {
+      mockRenderingEngine(source, target);
+
+      await expect(
+        imageSliceSyncCallback(
+          createSynchronizerInstance(),
+          { renderingEngineId: 'rendering-engine', viewportId: 'source' },
+          { renderingEngineId: 'rendering-engine', viewportId: 'target' }
+        )
+      ).resolves.toBeUndefined();
+    }
+
+    expect(utilities.jumpToSlice).not.toHaveBeenCalled();
+  });
+
   it('recalculates the registration when the target shows a different frame of reference', async () => {
+    const coreMetaData = jest.requireActual('../../core/src/metaData');
+    const renderingEngineCache = jest.requireActual(
+      '../../core/src/RenderingEngine/renderingEngineCache'
+    ).default;
+    const actualProvider = jest.requireActual(
+      '../../core/src/utilities/spatialRegistrationMetadataProvider'
+    ).default;
+    const actualCalculate = jest.requireActual(
+      '../../core/src/utilities/calculateViewportsSpatialRegistration'
+    ).default;
     const {
       calculateViewportsSpatialRegistration,
       spatialRegistrationMetadataProvider,
     } = utilities;
-    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    const sourceViewport = createSourceViewport('image:2');
-    const targetViewport = createTargetViewport();
-    targetViewport.getFrameOfReferenceUID.mockReturnValue('other-for-1');
-    mockRenderingEngine(sourceViewport, targetViewport);
+    const sourceViewport = Object.assign(createSourceViewport('image:2'), {
+      id: 'source',
+      renderingEngineId: 'rendering-engine',
+    });
+    const targetViewport = Object.assign(createTargetViewport(), {
+      id: 'target',
+      renderingEngineId: 'rendering-engine',
+      getCurrentImageId: jest.fn(() => 'image:0'),
+    });
+    const renderingEngine = {
+      id: 'rendering-engine',
+      getViewport: (viewportId) =>
+        viewportId === 'source' ? sourceViewport : targetViewport,
+    };
+    const imagePlaneProvider = (type, imageId) =>
+      type === 'imagePlaneModule' && imagePositions.has(imageId)
+        ? {
+            imagePositionPatient: imagePositions.get(imageId),
+            imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+          }
+        : undefined;
 
-    calculateViewportsSpatialRegistration.mockImplementation(() =>
-      spatialRegistrationMetadataProvider.get.mockReturnValue(identity)
+    targetViewport.getFrameOfReferenceUID.mockReturnValue('other-for-1');
+    getRenderingEngine.mockReturnValue(renderingEngine);
+    renderingEngineCache.set(renderingEngine);
+    coreMetaData.addProvider(imagePlaneProvider, 10000);
+    calculateViewportsSpatialRegistration.mockImplementation(actualCalculate);
+    spatialRegistrationMetadataProvider.get.mockImplementation(
+      actualProvider.get
     );
-    spatialRegistrationMetadataProvider.add.mockImplementation(() =>
-      spatialRegistrationMetadataProvider.get.mockReturnValue(undefined)
-    );
+
     const sync = () =>
       imageSliceSyncCallback(
         createSynchronizerInstance(),
@@ -196,20 +288,26 @@ describe('imageSliceSyncCallback', () => {
         { renderingEngineId: 'rendering-engine', viewportId: 'target' }
       );
 
-    await sync();
-    await sync();
-    expect(calculateViewportsSpatialRegistration).toHaveBeenCalledTimes(1);
+    try {
+      await sync();
+      await sync();
+      expect(calculateViewportsSpatialRegistration).toHaveBeenCalledTimes(1);
+      expect(utilities.jumpToSlice).not.toHaveBeenCalled();
 
-    targetViewport.getFrameOfReferenceUID.mockReturnValue('other-for-2');
-    await sync();
+      targetViewport.getFrameOfReferenceUID.mockReturnValue('other-for-2');
+      targetViewport.getCurrentImageId.mockReturnValue('image:3');
+      await sync();
 
-    expect(spatialRegistrationMetadataProvider.add).toHaveBeenCalledWith(
-      ['source', 'target'],
-      undefined
-    );
-    expect(calculateViewportsSpatialRegistration).toHaveBeenCalledTimes(2);
-
-    calculateViewportsSpatialRegistration.mockReset();
-    spatialRegistrationMetadataProvider.add.mockReset();
+      expect(calculateViewportsSpatialRegistration).toHaveBeenCalledTimes(2);
+      expect(utilities.jumpToSlice).toHaveBeenCalledWith(
+        targetViewport.element,
+        { imageIndex: 3 }
+      );
+    } finally {
+      coreMetaData.removeProvider(imagePlaneProvider);
+      renderingEngineCache.delete('rendering-engine');
+      calculateViewportsSpatialRegistration.mockReset();
+      spatialRegistrationMetadataProvider.get.mockReset();
+    }
   });
 });

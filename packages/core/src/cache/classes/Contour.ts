@@ -16,6 +16,7 @@ interface ContourProps {
  * It holds information about the contour's id, size in bytes, points, color, and type.
  */
 export class Contour {
+  readonly referencedImageId?: string;
   /** Unique identifier for the contour */
   readonly id: string;
 
@@ -45,6 +46,7 @@ export class Contour {
   constructor(props: ContourProps) {
     const { points, type } = props.data;
     this.id = props.id;
+    this.referencedImageId = props.data.referencedImageId;
     this._points = points;
     this._type = type;
     this._color = props.color;

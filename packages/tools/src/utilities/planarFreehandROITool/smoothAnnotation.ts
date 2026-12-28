@@ -4,8 +4,8 @@ import type { PlanarFreehandROIAnnotation } from '../../types/ToolSpecificAnnota
 import interpolateSegmentPoints from './interpolation/interpolateSegmentPoints';
 
 export type SmoothOptions = {
-  knotsRatioPercentage: number;
-  loop: number;
+  knotsRatioPercentage?: number;
+  loop?: number;
 };
 
 function shouldPreventInterpolation(

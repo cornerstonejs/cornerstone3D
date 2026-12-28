@@ -1,8 +1,7 @@
 import type { SurfaceStyle } from '../../../types/SurfaceTypes';
 
 const defaultSurfaceConfig: SurfaceStyle = {
-  renderFill: true,
-  fillAlpha: 1,
+  renderFullSurface: false,
 };
 
 function getDefaultSurfaceStyle(): SurfaceStyle {

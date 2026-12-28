@@ -1,20 +1,31 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  channels,
+  present,
+  units,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
 /* eslint-disable @typescript-eslint/no-empty-function */
 import { vec2, vec3 } from 'gl-matrix';
 
 import {
   getEnabledElement,
-  VolumeViewport,
+  metaData,
   utilities as csUtils,
-  getEnabledElementByViewportId,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+  dropResult,
+  startStatsPass,
+} from '../../stateManagement/annotation/resultFreshness';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -27,14 +38,13 @@ import {
 import { getTextBoxCoordsCanvas } from '../../utilities/drawing';
 import { state } from '../../store/state';
 import { ChangeTypes, Events } from '../../enums';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import {
   resetElementCursor,
   hideElementCursor,
 } from '../../cursors/elementCursor';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import type {
   EventTypes,
@@ -45,9 +55,9 @@ import type {
 } from '../../types';
 import type { ProbeAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
-import { viewportSupportsImageSlices } from '../../utilities/viewportCapabilities';
+import { getMeasuredUnit } from '../../internal/measuredUnit';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
+import { markAnyOrientation } from '../../internal/anyOrientation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -102,6 +112,22 @@ const { transformWorldToIndex } = csUtils;
 class ProbeTool extends AnnotationTool {
   static toolName = 'Probe';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const value = channels(stats.value);
+    if (value === undefined) return;
+    const index = channels(stats.index);
+    const values: ToolMeasurements['Probe'] = present({
+      value,
+      modalityUnit: units(stats.modalityUnit),
+      index:
+        Array.isArray(index) && index.length === 3
+          ? (index as Types.Point3)
+          : undefined,
+    });
+    return values;
+  }
+
   public static probeDefaults = {
     supportedInteractionTypes: ['Mouse', 'Touch'],
     configuration: {
@@ -155,32 +181,13 @@ class ProbeTool extends AnnotationTool {
   toolSelectedCallback() {}
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options?: {
-      annotationUID?: string;
-      toolInstance?: ProbeTool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): ProbeAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      viewUp,
-      instance,
-      viewport,
-    } = this.hydrateBase<ProbeTool>(ProbeTool, enabledElement, points, options);
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
+    options?: HydrateOptions<ProbeTool>
+  ): ProbeAnnotation | undefined => {
+    const base = this.hydrateBase(ProbeTool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation = {
       annotationUID: options?.annotationUID || csUtils.uuidv4(),
       data: {
@@ -193,17 +200,11 @@ class ProbeTool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as ProbeAnnotation;
   };
 
   /**
@@ -247,7 +248,7 @@ class ProbeTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -255,15 +256,16 @@ class ProbeTool extends AnnotationTool {
     this.editData = {
       annotation,
       newAnnotation: true,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateModify(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -339,7 +341,7 @@ class ProbeTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -349,13 +351,13 @@ class ProbeTool extends AnnotationTool {
     this.editData = {
       //handle, // This would be useful for other tools with more than one handle
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateModify(element);
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
@@ -364,7 +366,7 @@ class ProbeTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
 
     const { viewportId, renderingEngine } = getEnabledElement(element);
     this.eventDispatchDetail = {
@@ -377,25 +379,20 @@ class ProbeTool extends AnnotationTool {
     resetElementCursor(element);
 
     if (newAnnotation) {
-      this.createMemo(element, annotation, { newAnnotation });
+      if (!this.createMemo(element, annotation, { newAnnotation })) return;
     }
 
     this.editData = null;
     this.isDrawing = false;
-    this.doneEditMemo();
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
+    this.doneEditMemo();
   };
 
   _dragCallback = (evt) => {
@@ -411,39 +408,15 @@ class ProbeTool extends AnnotationTool {
       isTouch
     );
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     data.handles.points[0] = [...worldPos] as Types.Point3;
     annotation.invalidated = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-  };
-
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _activateModify = (element) => {
@@ -486,7 +459,7 @@ class ProbeTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -506,6 +479,7 @@ class ProbeTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -547,40 +521,37 @@ class ProbeTool extends AnnotationTool {
       } else if (annotation.invalidated) {
         this._calculateCachedStats(annotation, renderingEngine, enabledElement);
 
-        // If the invalidated data is as a result of volumeViewport manipulation
-        // of the tools, we need to invalidate the related stackViewports data if
-        // they are not at the referencedImageId, so that
-        // when scrolling to the related slice in which the tool were manipulated
-        // we re-render the correct tool position. This is due to stackViewport
-        // which doesn't have the full volume at each time, and we are only working
-        // on one slice at a time.
-        if (viewport instanceof VolumeViewport) {
-          const { referencedImageId } = annotation.metadata;
+        // An edit makes stale the statistics that a pane of the same images
+        // computed for the image of the annotation while it showed it: drop
+        // them where a pane holds that image but shows another, so that it
+        // computes them again when it shows it. The statistics of this pane
+        // stay, however it draws.
+        const { referencedImageId } = annotation.metadata;
+        const ownTargetIds = this.getMeasurementTargets(viewport, data);
 
-          // invalidate all the relevant stack-like viewports if they are not
-          // at the referencedImageId (skip if metadata/referencedImageId missing)
-          if (referencedImageId) {
-            for (const targetId in data.cachedStats) {
-              if (targetId.startsWith('imageId')) {
-                const viewports = renderingEngine
-                  .getViewports()
-                  .filter(viewportSupportsImageSlices);
+        if (referencedImageId) {
+          for (const targetId in data.cachedStats) {
+            if (
+              targetId.startsWith('imageId') &&
+              !ownTargetIds.includes(targetId)
+            ) {
+              const referencedImageURI =
+                csUtils.imageIdToURI(referencedImageId);
+              const viewports = csUtils
+                .getViewportsWithImageURI(referencedImageURI)
+                .filter((vp) => vp.renderingEngineId === renderingEngine.id);
 
-                const invalidatedStack = viewports.find((vp) => {
-                  const currentImageId = vp.getCurrentImageId();
-                  if (!currentImageId) return false;
-                  // The stack viewport that contains the imageId but is not
-                  // showing it currently
-                  const referencedImageURI =
-                    csUtils.imageIdToURI(referencedImageId);
-                  const hasImageURI = vp.hasImageURI(referencedImageURI);
-                  const currentImageURI = csUtils.imageIdToURI(currentImageId);
-                  return hasImageURI && currentImageURI !== referencedImageURI;
-                });
+              const invalidatedStack = viewports.find((vp) => {
+                const currentImageId = vp.getCurrentImageId();
+                if (!currentImageId) return false;
+                // The stack viewport that contains the imageId but is not
+                // showing it currently
+                const currentImageURI = csUtils.imageIdToURI(currentImageId);
+                return currentImageURI !== referencedImageURI;
+              });
 
-                if (invalidatedStack) {
-                  delete data.cachedStats[targetId];
-                }
+              if (invalidatedStack) {
+                dropResult(annotation, targetId);
               }
             }
           }
@@ -591,10 +562,6 @@ class ProbeTool extends AnnotationTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID!)) {
-        continue;
       }
 
       const handleGroupUID = '0';
@@ -649,6 +616,7 @@ class ProbeTool extends AnnotationTool {
 
     const worldPos = data.handles.points[0];
     const { cachedStats } = data;
+    const finishPass = startStatsPass(annotation);
 
     const targetIds = Object.keys(cachedStats);
 
@@ -687,16 +655,23 @@ class ProbeTool extends AnnotationTool {
         // holds a single image, so the overwritten ijk[2] below is out of range.
         const voxelIJK: Types.Point3 = [ijk[0], ijk[1], ijk[2]];
 
-        // Index[2] for stackViewport is always 0, but for visualization
-        // we reset it to be imageId index (skip for ECG; channel is already in ijk[2])
+        // Stack pixels live in one image. A point with no referenced image
+        // reports its position in 3D volume order, just like a volume probe.
         if (targetId.startsWith('imageId:') && modality !== 'ECG') {
-          const imageId = targetId.split('imageId:')[1];
-          const imageURI = csUtils.imageIdToURI(imageId);
-          const viewports = csUtils.getViewportsWithImageURI(imageURI);
-
-          const viewport = viewports[0];
-
-          ijk[2] = viewport.getCurrentImageIdIndex();
+          const imageId = targetId.slice('imageId:'.length);
+          const pane =
+            viewport.getCurrentImageId?.() === imageId
+              ? viewport
+              : csUtils
+                  .getViewportsWithImageURI(csUtils.imageIdToURI(imageId))
+                  .find(
+                    (candidate) => candidate.getCurrentImageId?.() === imageId
+                  );
+          if (!pane) continue;
+          ijk[2] =
+            (annotation.metadata.referencedImageId
+              ? undefined
+              : volumeSliceIndex(pane, imageId)) ?? stackIndex(pane, imageId);
         }
 
         let value: number | number[];
@@ -724,10 +699,12 @@ class ProbeTool extends AnnotationTool {
             : 'raw';
         } else {
           value = voxelManager?.getAtIJKPoint(voxelIJK);
-          modalityUnit = getPixelValueUnits(
+          modalityUnit = getMeasuredUnit(
             modality,
             annotation.metadata.referencedImageId,
-            pixelUnitsOptions
+            pixelUnitsOptions,
+            targetId,
+            new Set([voxelIJK[2]])
           );
         }
 
@@ -746,6 +723,7 @@ class ProbeTool extends AnnotationTool {
         };
       }
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;
@@ -757,6 +735,54 @@ class ProbeTool extends AnnotationTool {
 
     return cachedStats;
   }
+}
+
+// A Probe shows on the slice through its point in any orientation, and so do
+// the drag probe and the other tools built on it.
+markAnyOrientation(ProbeTool);
+
+const volumeIndices = new WeakMap<string[], Map<string, number>>();
+
+function stackIndex(viewport: PlanarViewport, imageId: string) {
+  // Not the current index: while a stack loads it is that of the next image.
+  const index = viewport.getImageIds?.()?.indexOf(imageId) ?? -1;
+
+  return index >= 0 ? index : viewport.getCurrentImageIdIndex();
+}
+
+function volumeSliceIndex(viewport: PlanarViewport, imageId: string) {
+  const ids = viewport.getImageIds?.();
+  if (!ids?.length) return;
+  let index = volumeIndices.get(ids);
+  if (!index) {
+    index = new Map();
+    volumeIndices.set(ids, index);
+  }
+  if (!index.has(imageId)) {
+    const group = csUtils.getImageDimensionGroup(ids, imageId);
+    const frames =
+      group === undefined
+        ? ids.slice()
+        : ids.filter((id) => csUtils.getImageDimensionGroup(ids, id) === group);
+    // Non-DICOM stacks may have no orientation or missing plane metadata.
+    const required = frames[0]?.startsWith('wadouri:')
+      ? [
+          frames[0],
+          frames[Math.floor(frames.length / 2)],
+          frames[frames.length - 1],
+        ]
+      : frames;
+    if (
+      !required.every((id) => {
+        const plane = metaData.get('imagePlaneModule', id);
+        return plane?.imageOrientationPatient && plane.imagePositionPatient;
+      })
+    )
+      return;
+    const { sortedImageIds } = csUtils.sortImageIdsAndGetSpacing(frames);
+    sortedImageIds.forEach((id, i) => index.set(id, i));
+  }
+  return index.get(imageId);
 }
 
 function defaultGetTextLines(data, targetId): string[] {

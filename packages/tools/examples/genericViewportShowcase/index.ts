@@ -1,6 +1,6 @@
 import type {
   PlanarViewport,
-  GenericVolumeViewport3D,
+  VolumeViewport3D,
   Types,
 } from '@cornerstonejs/core';
 import {
@@ -9,6 +9,7 @@ import {
   CONSTANTS,
   getRenderingEngine,
   utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -44,7 +45,7 @@ const {
 const { MouseBindings } = csToolsEnums;
 const { ViewportType, OrientationAxis } = Enums;
 
-const LOG = 'GenericViewportShowcase:';
+const LOG = 'ViewportShowcase:';
 
 // ----------------------------------------------------------------------------
 // Identifiers
@@ -61,10 +62,10 @@ const mprViewportIds = [axialViewportId, sagittalViewportId, coronalViewportId];
 
 // The three MPR viewports must share a single display-set id so the migrated
 // Crosshairs tool recognises them as "the same scene" (it compares the view
-// reference dataId, not a legacy actorUID).
-const acqDataId = 'next-showcase:acquisition';
-const mprDataId = 'next-showcase:volume-mpr';
-const volume3dDataId = 'next-showcase:volume-3d';
+// reference displaySetId, not a legacy actorUID).
+const acqDisplaySetId = 'next-showcase:acquisition';
+const mprDisplaySetId = 'next-showcase:volume-mpr';
+const volume3dDisplaySetId = 'next-showcase:volume-3d';
 
 const volumeId = 'cornerstoneStreamingImageVolume:NEXT_SHOWCASE_CT';
 
@@ -84,12 +85,12 @@ const viewportColors = {
 // Page chrome
 // ----------------------------------------------------------------------------
 setTitleAndDescription(
-  'GenericViewport (next) Showcase',
+  'Viewport Showcase',
   [
     'A single example that exercises everything migrated to the native next API:',
     'planar acquisition rendering, volume MPR (axial/sagittal/coronal PlanarViewport),',
     'native 3D volume rendering, plus Crosshairs, Cine, Reference Cursors, Magnify,',
-    'Scale Overlay and Window Level - all running on GenericViewports.',
+    'Scale Overlay and Window Level - all running on the 6.0 viewports.',
   ].join(' ')
 );
 
@@ -137,22 +138,22 @@ function createViewportPanel(
 }
 
 const acqElement = createViewportPanel(
-  'Acquisition (PlanarViewport stack)',
+  'Acquired image',
   acqViewportId,
   'rgb(10, 10, 20)'
 );
 const axialElement = createViewportPanel(
-  'MPR Axial (PlanarViewport volume)',
+  'Axial reconstruction',
   axialViewportId,
   'rgb(20, 0, 0)'
 );
 const sagittalElement = createViewportPanel(
-  'MPR Sagittal (PlanarViewport volume)',
+  'Sagittal reconstruction',
   sagittalViewportId,
   'rgb(20, 20, 0)'
 );
 const coronalElement = createViewportPanel(
-  'MPR Coronal (PlanarViewport volume)',
+  'Coronal reconstruction',
   coronalViewportId,
   'rgb(0, 20, 0)'
 );
@@ -177,8 +178,8 @@ function getMprViewports(): PlanarViewport[] {
   return mprViewportIds.map((id) => getViewport<PlanarViewport>(id));
 }
 
-function getVolume3dViewport(): GenericVolumeViewport3D {
-  return getViewport<GenericVolumeViewport3D>(volume3dViewportId);
+function getVolume3dViewport(): VolumeViewport3D {
+  return getViewport<VolumeViewport3D>(volume3dViewportId);
 }
 
 function renderAll(): void {
@@ -200,14 +201,14 @@ function getReferenceLineDraggableRotatable(): boolean {
   // Must be true for the crosshairs to be interactive: it gates both the
   // reference-line grab (drag-to-translate, which reslices the other MPR
   // viewports - the "jump") and the center gap. Rotation drag itself is a
-  // no-op on native PLANAR_NEXT (the tool gates OPERATION.ROTATE off for
-  // GenericViewports), so the rotation handles render but are inert for now.
+  // no-op on native PLANAR (the tool gates OPERATION.ROTATE off for
+  // the 6.0 viewports), so the rotation handles render but are inert for now.
   return true;
 }
 
 function getReferenceLineSlabThicknessControlsOn(): boolean {
   // Slab-thickness handles stay off: slab control is not supported on native
-  // PLANAR_NEXT yet.
+  // PLANAR yet.
   return false;
 }
 
@@ -389,7 +390,7 @@ async function run() {
 
   renderingEngine.enableElement({
     viewportId: acqViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: acqElement,
     defaultOptions: {
       background: [0.04, 0.04, 0.08] as Types.Point3,
@@ -397,7 +398,7 @@ async function run() {
   });
   renderingEngine.enableElement({
     viewportId: axialViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: axialElement,
     defaultOptions: {
       orientation: OrientationAxis.AXIAL,
@@ -406,7 +407,7 @@ async function run() {
   });
   renderingEngine.enableElement({
     viewportId: sagittalViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: sagittalElement,
     defaultOptions: {
       orientation: OrientationAxis.SAGITTAL,
@@ -415,7 +416,7 @@ async function run() {
   });
   renderingEngine.enableElement({
     viewportId: coronalViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: coronalElement,
     defaultOptions: {
       orientation: OrientationAxis.CORONAL,
@@ -424,7 +425,7 @@ async function run() {
   });
   renderingEngine.enableElement({
     viewportId: volume3dViewportId,
-    type: ViewportType.VOLUME_3D_NEXT,
+    type: ViewportType.VOLUME_3D,
     element: volume3dElement,
     defaultOptions: {
       orientation: OrientationAxis.CORONAL,
@@ -435,18 +436,14 @@ async function run() {
   // --------------------------------------------------------------------------
   // Register display-set metadata
   // --------------------------------------------------------------------------
-  utilities.genericViewportDisplaySetMetadataProvider.add(acqDataId, {
+  displaySetRegistry.add(acqDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(mprDataId, {
+  displaySetRegistry.add(mprDisplaySetId, {
     imageIds,
-    kind: 'planar',
     volumeId,
-    initialImageIdIndex: middleImageIndex,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volume3dDataId, {
+  displaySetRegistry.add(volume3dDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -456,40 +453,52 @@ async function run() {
   // --------------------------------------------------------------------------
   const acqViewport = getAcqViewport();
   await acqViewport.setDisplaySets({
-    displaySetId: acqDataId,
-    options: {},
+    displaySetId: acqDisplaySetId,
+    options: { initialImageIdIndex: middleImageIndex },
   });
-  acqViewport.setDisplaySetPresentation(acqDataId, { voiRange: ctVoiRange });
+  acqViewport.setDisplaySetAppearance(acqDisplaySetId, {
+    voiRange: ctVoiRange,
+  });
   acqViewport.render();
   console.log(`${LOG} acquisition viewport mounted (stack render path)`);
 
   const [axialViewport, sagittalViewport, coronalViewport] = getMprViewports();
   await Promise.all([
     axialViewport.setDisplaySets({
-      displaySetId: mprDataId,
-      options: { orientation: OrientationAxis.AXIAL },
+      displaySetId: mprDisplaySetId,
+      options: {
+        orientation: OrientationAxis.AXIAL,
+        initialImageIdIndex: middleImageIndex,
+      },
     }),
     sagittalViewport.setDisplaySets({
-      displaySetId: mprDataId,
-      options: { orientation: OrientationAxis.SAGITTAL },
+      displaySetId: mprDisplaySetId,
+      options: {
+        orientation: OrientationAxis.SAGITTAL,
+        initialImageIdIndex: middleImageIndex,
+      },
     }),
     coronalViewport.setDisplaySets({
-      displaySetId: mprDataId,
-      options: { orientation: OrientationAxis.CORONAL },
+      displaySetId: mprDisplaySetId,
+      options: {
+        orientation: OrientationAxis.CORONAL,
+        initialImageIdIndex: middleImageIndex,
+      },
     }),
   ]);
   getMprViewports().forEach((viewport) => {
-    viewport.setDisplaySetPresentation(mprDataId, { voiRange: ctVoiRange });
+    viewport.setDisplaySetAppearance(mprDisplaySetId, {
+      voiRange: ctVoiRange,
+    });
     viewport.render();
   });
   console.log(`${LOG} MPR viewports mounted (axial/sagittal/coronal volume)`);
 
   const volume3dViewport = getVolume3dViewport();
   await volume3dViewport.setDisplaySets({
-    displaySetId: volume3dDataId,
-    options: { renderMode: 'vtkVolume3d' },
+    displaySetId: volume3dDisplaySetId,
   });
-  volume3dViewport.setDisplaySetPresentation(volume3dDataId, {
+  volume3dViewport.setDisplaySetAppearance(volume3dDisplaySetId, {
     sampleDistanceMultiplier: 1,
   });
   applyVolumeRenderingPreset(defaultPresetName);

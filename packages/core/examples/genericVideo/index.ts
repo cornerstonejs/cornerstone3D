@@ -1,10 +1,9 @@
-import type { Types, VideoGenericViewport } from '@cornerstonejs/core';
+import type { Types, VideoViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  viewportProjection,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -26,11 +25,11 @@ const { ToolGroupManager } = cornerstoneTools;
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'videoGenericViewport';
 const toolGroupId = 'videoNextToolGroup';
-const videoDataId = 'video-next:primary';
+const videoDisplaySetId = 'video-next:primary';
 
 setTitleAndDescription(
-  'Video GenericViewport API',
-  'Demonstrates the clean GenericViewport video API using dataset registration and setDisplaySets. Right-drag to pan, scroll to zoom.'
+  'VideoViewport API',
+  'Demonstrates the clean VideoViewport API using dataset registration and setDisplaySets. Right-drag to pan, scroll to zoom.'
 );
 
 const content = document.getElementById('content');
@@ -55,41 +54,27 @@ info.appendChild(zoomInfo);
 const panInfo = document.createElement('div');
 info.appendChild(panInfo);
 
-const flipHorizontalInfo = document.createElement('div');
-info.appendChild(flipHorizontalInfo);
-
-const flipVerticalInfo = document.createElement('div');
-info.appendChild(flipVerticalInfo);
-
 element.addEventListener(Events.CAMERA_MODIFIED, () => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
-  const viewport =
-    renderingEngine.getViewport<VideoGenericViewport>(viewportId);
+  const viewport = renderingEngine.getViewport<VideoViewport>(viewportId);
 
   if (!viewport) {
     return;
   }
 
-  const { flipHorizontal = false, flipVertical = false } =
-    viewport.getViewState();
-  const { rotation, zoom } =
-    viewportProjection.getPresentation<Types.ViewPresentation>(viewport) || {};
+  const { rotation, zoom } = viewport.getViewFraming() ?? {};
   const currentPan = viewport.getPan();
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation || 0)}`;
   zoomInfo.innerText = `Zoom: ${(zoom ?? viewport.getZoom()).toFixed(2)}`;
   panInfo.innerText = `Pan: [${Math.round(currentPan[0])}, ${Math.round(currentPan[1])}]`;
-  flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
-  flipVerticalInfo.innerText = `Flip vertical: ${flipVertical}`;
 });
 
 addButtonToToolbar({
   title: 'Play',
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as VideoGenericViewport;
+    const viewport = renderingEngine.getViewport(viewportId) as VideoViewport;
 
     viewport.play();
   },
@@ -99,9 +84,7 @@ addButtonToToolbar({
   title: 'Pause',
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as VideoGenericViewport;
+    const viewport = renderingEngine.getViewport(viewportId) as VideoViewport;
 
     viewport.pause();
   },
@@ -111,9 +94,7 @@ addButtonToToolbar({
   title: 'Reset View',
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as VideoGenericViewport;
+    const viewport = renderingEngine.getViewport(viewportId) as VideoViewport;
 
     viewport.resetViewState();
   },
@@ -161,7 +142,7 @@ async function run() {
 
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.VIDEO_NEXT,
+    type: ViewportType.VIDEO,
     element,
     defaultOptions: {
       background: [0, 0.2, 0] as Types.Point3,
@@ -170,15 +151,13 @@ async function run() {
 
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  const viewport =
-    renderingEngine.getViewport<VideoGenericViewport>(viewportId);
+  const viewport = renderingEngine.getViewport<VideoViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(videoDataId, {
-    kind: 'video',
-    sourceDataId: videoId,
+  displaySetRegistry.add(videoDisplaySetId, {
+    imageId: videoId,
   });
 
-  await viewport.setDisplaySets({ displaySetId: videoDataId });
+  await viewport.setDisplaySets({ displaySetId: videoDisplaySetId });
 }
 
 run();

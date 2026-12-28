@@ -2,6 +2,9 @@
  * Active labelmap style properties
  */
 export type BaseLabelmapStyle = {
+  /** Use smooth categorical edges on a 2D labelmap. One choice for all
+   * labels in a layer, so adjacent segments share a boundary. Default false. */
+  smoothEdges?: boolean;
   /** whether to render segmentation outline */
   renderOutline?: boolean;
   /** thickness of the outline when segmentation is active - all segments */

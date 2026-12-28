@@ -1,4 +1,6 @@
+import type { Types } from '@cornerstonejs/core';
 import { getEnabledElement } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import { state } from '../../../store/state';
 import { Events } from '../../../enums';
 import { hideElementCursor } from '../../../cursors/elementCursor';
@@ -20,7 +22,7 @@ const { getSubPixelSpacingAndXYDirections } = polyline;
 function activateOpenContourEndEdit(
   evt: EventTypes.InteractionEventType,
   annotation: PlanarFreehandROIAnnotation,
-  viewportIdsToRender: string[],
+  viewportsToRender: Types.IViewport[],
   handle: ToolHandle | null
 ): void {
   this.isDrawing = true;
@@ -31,7 +33,7 @@ function activateOpenContourEndEdit(
   const { viewport } = enabledElement;
 
   const { spacing, xDir, yDir } = getSubPixelSpacingAndXYDirections(
-    viewport,
+    viewport as PlanarViewport,
     this.configuration.subPixelResolution
   );
 
@@ -58,7 +60,7 @@ function activateOpenContourEndEdit(
 
   this.commonData = {
     annotation,
-    viewportIdsToRender,
+    viewportsToRender,
     spacing,
     xDir,
     yDir,

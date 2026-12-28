@@ -95,6 +95,10 @@ export default class ProgressiveIterator<T> {
         if (this.done) {
           break;
         }
+        // A failure while the consumer was busy with the value.
+        if (this.rejectReason) {
+          throw this.rejectReason;
+        }
       }
       if (!this.waiting) {
         this.waiting = {};
@@ -147,7 +151,8 @@ export default class ProgressiveIterator<T> {
   ): Promise<unknown> {
     return processFunction(this, this.reject.bind(this)).then(
       () => {
-        if (!this.done) {
+        // A failed source has no final value, so its last one is not final.
+        if (!this.done && !this.rejectReason) {
           // Set it to done
           this.resolve();
         }

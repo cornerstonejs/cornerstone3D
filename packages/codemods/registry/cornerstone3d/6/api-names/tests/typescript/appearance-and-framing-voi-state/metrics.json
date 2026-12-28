@@ -1,0 +1,46 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "VOI_MODIFIED: read viewport.getVOILUTState(detail.displaySetId)?.VOILUTFunction for the affected source"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "VOI_MODIFIED: read viewport.getVOILUTState(detail.displaySetId)?.voiLUTSequenceApplied for the affected source"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "VOI_MODIFIED: read viewport.getVOILUTState(detail.displaySetId)?.VOILUTFunction for the affected source"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "VOI_MODIFIED: read viewport.getVOILUTState(detail.displaySetId)?.voiLUTSequenceApplied for the affected source"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "Events.VOI_MODIFIED: DISPLAY_SET_APPEARANCE_CHANGED fires once for every change of the appearance of a display set, also at its mount and when a scroll shows an image with another default window: test detail.cause and detail.changedKeys; the window is detail.effective.voiRange, the colormap detail.effective.colormap, what a caller set detail.overrides"
+      },
+      "count": 1
+    }
+  ]
+}

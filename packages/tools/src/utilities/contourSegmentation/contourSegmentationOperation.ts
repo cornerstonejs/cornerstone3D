@@ -1,7 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentationAnnotation';
 import { getAnnotation } from '../../stateManagement/annotation/annotationState';
-import getViewportsForAnnotation from '../getViewportsForAnnotation';
+import viewportForContourEvent from './viewportForContourEvent';
 import {
   convertContourPolylineToCanvasSpace,
   checkIntersection,
@@ -48,7 +48,8 @@ export async function contourSegmentationOperation(
 
   // Get viewport if not provided
   if (!viewport) {
-    viewport = getViewportFromAnnotation(sourceAnnotation);
+    viewport = viewportForContourEvent({ annotation: sourceAnnotation });
+    if (!viewport) throw new Error('No viewport found for the annotation');
   }
 
   // Convert polylines to canvas space using shared function
@@ -88,17 +89,4 @@ export async function contourSegmentationOperation(
       sourcePolyline
     );
   }
-}
-
-/**
- * Gets a suitable viewport from an annotation
- */
-function getViewportFromAnnotation(
-  annotation: ContourSegmentationAnnotation
-): Types.IViewport {
-  const viewports = getViewportsForAnnotation(annotation);
-  if (!viewports.length) {
-    throw new Error('No viewport found for the annotation');
-  }
-  return viewports[0];
 }

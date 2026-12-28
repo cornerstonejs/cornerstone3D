@@ -13,7 +13,7 @@ export function getScalingMode(
   const { rescaleSlope, rescaleIntercept, modality, doseGridScaling, suvbw } =
     scalingParameters;
 
-  if (modality === 'PT' && typeof suvbw === 'number' && !isNaN(suvbw)) {
+  if (modality === 'PT' && Number.isFinite(suvbw) && suvbw > 0) {
     return 'PT_SUV';
   }
   if (

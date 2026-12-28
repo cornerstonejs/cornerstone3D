@@ -1,4 +1,5 @@
 import type { ScalingParameters } from '../types';
+import { getScalingMode } from './getScalingMode';
 
 /**
  * Given a pixel array, rescale the pixel values using the rescale slope and
@@ -14,7 +15,8 @@ export default function scaleArray(
   const arrayLength = array.length;
   const { rescaleSlope, rescaleIntercept, suvbw } = scalingParameters;
 
-  if (scalingParameters.modality === 'PT' && typeof suvbw === 'number') {
+  // A factor of 0 or Infinity is none, as for the image loaders.
+  if (getScalingMode(scalingParameters) === 'PT_SUV') {
     for (let i = 0; i < arrayLength; i++) {
       array[i] = suvbw * (array[i] * rescaleSlope + rescaleIntercept);
     }

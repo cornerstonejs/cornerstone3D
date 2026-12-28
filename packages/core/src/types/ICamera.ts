@@ -38,6 +38,8 @@ interface ICamera<TScale = number> {
 }
 
 interface ResetCameraOptions {
+  /** A pinned volume reverts to following its shared group by default. */
+  resetDimensionGroup?: boolean;
   resetPan?: boolean;
   resetZoom?: boolean;
   resetToCenter?: boolean;
@@ -45,11 +47,4 @@ interface ResetCameraOptions {
   storeAsInitialCamera?: boolean;
 }
 
-interface SetAspectRatioOptions {
-  /** fit the stretched image into the canvas */
-  fit?: boolean;
-  /** keep the aspect ratio as the default, and the camera as the initial one */
-  storeAsInitialCamera?: boolean;
-}
-
-export type { ICamera as default, ResetCameraOptions, SetAspectRatioOptions };
+export type { ICamera as default, ResetCameraOptions };

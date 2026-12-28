@@ -1,8 +1,6 @@
 import {
   getEnabledElementByIds,
   getEnabledElement,
-  VolumeViewport,
-  BaseVolumeViewport,
   utilities,
 } from '@cornerstonejs/core';
 import { BaseTool } from './base';
@@ -13,7 +11,7 @@ import type { PublicToolProps, ToolProps, EventTypes } from '../types';
  * stack of images by pressing the mouse click and dragging
  */
 class StackScrollTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   deltaY: number;
   constructor(
     toolProps: PublicToolProps = {},
@@ -21,7 +19,6 @@ class StackScrollTool extends BaseTool {
       supportedInteractionTypes: ['Mouse', 'Touch'],
       configuration: {
         invert: false,
-        debounceIfNotLoaded: true,
         loop: false,
       },
     }
@@ -49,13 +46,8 @@ class StackScrollTool extends BaseTool {
   _scrollDrag(evt: EventTypes.InteractionEventType) {
     const { deltaPoints, viewportId, renderingEngineId } = evt.detail;
     const { viewport } = getEnabledElementByIds(viewportId, renderingEngineId);
-    const { debounceIfNotLoaded, invert, loop } = this.configuration;
+    const { invert, loop } = this.configuration;
     const deltaPointY = deltaPoints.canvas[1];
-
-    let volumeId;
-    if (viewport instanceof VolumeViewport) {
-      volumeId = viewport.getVolumeId();
-    }
 
     const pixelsPerImage = this._getPixelPerImage(viewport);
     const deltaY = deltaPointY + this.deltaY;
@@ -69,8 +61,7 @@ class StackScrollTool extends BaseTool {
 
       utilities.scroll(viewport, {
         delta: invert ? -imageIdIndexOffset : imageIdIndexOffset,
-        volumeId,
-        debounceLoading: debounceIfNotLoaded,
+        debounceLoading: true,
         loop: loop,
       });
 
@@ -92,19 +83,20 @@ class StackScrollTool extends BaseTool {
 
     utilities.scroll(viewport, {
       delta,
-      debounceLoading: this.configuration.debounceIfNotLoaded,
+      debounceLoading: true,
       loop: this.configuration.loop,
-      volumeId:
-        viewport instanceof BaseVolumeViewport
-          ? viewport.getVolumeId()
-          : undefined,
       scrollSlabs: this.configuration.scrollSlabs,
     });
   }
 
+  /**
+   * The length of a drag, in canvas pixels, that scrolls one step. A viewport
+   * that has no `getNumberOfSlices`, as a next ECG viewport, counts as one
+   * slice.
+   */
   _getPixelPerImage(viewport) {
     const { element } = viewport;
-    const numberOfSlices = viewport.getNumberOfSlices();
+    const numberOfSlices = viewport.getNumberOfSlices?.() ?? 1;
 
     // The Math.max here makes it easier to mouseDrag-scroll small or really large image stacks
     return Math.max(2, element.offsetHeight / Math.max(numberOfSlices, 8));

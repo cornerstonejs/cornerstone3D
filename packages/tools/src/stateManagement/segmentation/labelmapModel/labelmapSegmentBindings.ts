@@ -3,13 +3,15 @@ import type {
   LabelmapLayer,
   SegmentLabelmapBindingState,
 } from '../../../types/LabelmapTypes';
-import { ensureLabelmapState } from './normalizeLabelmapSegmentationData';
 import {
-  getLabelmap,
-  getLabelmaps,
-  removeLabelmap,
-} from './labelmapLayerStore';
-import { syncLegacyLabelmapData } from './labelmapLegacyAdapter';
+  ensureLabelmapState,
+  isReservedLayer,
+  isSpareLayer,
+  placeForEdit,
+  resolveLabelmapForSegment,
+} from './normalizeLabelmapSegmentationData';
+import { getLabelmap, removeLabelmap } from './labelmapLayerStore';
+import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
 
 function getSegmentBinding(
   segmentation: Segmentation,
@@ -86,13 +88,28 @@ function getLabelToSegmentIndex(
   };
 }
 
+/** Where an edit stores the segment. A number without one gets a free label on a
+ * shared layer. A sparse import can already be using label 1 for segment 27.
+ * Undefined when every label is in use. `makePlace` then adds a layer. */
+function bindingForEdit(
+  segmentation: Segmentation,
+  segmentIndex: number
+): SegmentLabelmapBindingState | undefined {
+  const place = placeForEdit(segmentation, segmentIndex);
+  return place && { ...place };
+}
+
+/**
+ * The label of a segment in the images of its layer. For an index without a
+ * segment it is the label that the next edit would use. While no layer has a
+ * free one it is the index itself, which those images cannot store. To write
+ * voxels, add the segment first and read its binding.
+ */
 function getLabelValueForSegment(
   segmentation: Segmentation,
   segmentIndex: number
 ): number {
-  return (
-    getSegmentBinding(segmentation, segmentIndex)?.labelValue ?? segmentIndex
-  );
+  return bindingForEdit(segmentation, segmentIndex)?.labelValue ?? segmentIndex;
 }
 
 function getLabelmapForSegment(
@@ -105,16 +122,6 @@ function getLabelmapForSegment(
   }
 
   return getLabelmap(segmentation, binding.labelmapId);
-}
-
-function resolveLabelmapForSegment(
-  segmentation: Segmentation,
-  segmentIndex: number
-): LabelmapLayer | undefined {
-  return (
-    getLabelmapForSegment(segmentation, segmentIndex) ??
-    getLabelmaps(segmentation)[0]
-  );
 }
 
 function removeSegmentBinding(
@@ -134,7 +141,12 @@ function removeSegmentBinding(
 
   delete labelmapState.segmentBindings[segmentIndex];
 
-  if (getSegmentsOnLabelmap(segmentation, binding.labelmapId).length === 0) {
+  if (
+    binding.labelmapId !== labelmapState.primaryLabelmapId &&
+    !isReservedLayer(labelmapState, binding.labelmapId) &&
+    !isSpareLayer(labelmapState, binding.labelmapId) &&
+    getSegmentsOnLabelmap(segmentation, binding.labelmapId).length === 0
+  ) {
     removeLabelmap(segmentation, binding.labelmapId);
   }
 
@@ -142,6 +154,7 @@ function removeSegmentBinding(
 }
 
 export {
+  bindingForEdit,
   getLabelmapForSegment,
   getLabelToSegmentIndex,
   getLabelValueForSegment,

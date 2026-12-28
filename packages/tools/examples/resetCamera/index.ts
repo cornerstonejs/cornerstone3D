@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -13,9 +14,9 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
   addDropdownToToolbar,
-  setCtTransferFunctionForVolumeActor,
   addToggleButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 const {
   PanTool,
@@ -35,13 +36,15 @@ console.warn(
 );
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportIdStack = 'CT_STACK';
-const viewportIdVolume = 'CT_VOLUME';
+const acquisitionViewportId = 'CT_ACQUISITION';
+const sagittalViewportId = 'CT_SAGITTAL';
 
 // Define a unique id for the volume
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const stackDisplaySetId = 'resetCamera:stack';
+const volumeDisplaySetId = 'resetCamera:volume';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -67,15 +70,14 @@ content.appendChild(element1);
 content.appendChild(element2);
 // ============================= //
 
-let selectedViewportId = viewportIdStack;
+let selectedViewportId = acquisitionViewportId;
 let resetPan = true;
 let resetZoom = true;
-let resetToCenter;
 
 addDropdownToToolbar({
   options: {
-    values: [viewportIdStack, viewportIdVolume],
-    defaultValue: viewportIdStack,
+    values: [acquisitionViewportId, sagittalViewportId],
+    defaultValue: acquisitionViewportId,
   },
   onSelectedValueChange: (value) => {
     selectedViewportId = value as string;
@@ -88,12 +90,11 @@ addButtonToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Get the stack viewport
-    const viewport = <Types.IVolumeViewport>(
-      renderingEngine.getViewport(selectedViewportId)
-    );
+    // Get the selected viewport
+    const viewport =
+      renderingEngine.getViewport<PlanarViewport>(selectedViewportId);
 
-    viewport.resetCamera({ resetPan, resetZoom, resetToCenter });
+    viewport.resetViewState({ resetPan, resetZoom });
 
     renderingEngine.render();
   },
@@ -111,14 +112,6 @@ addToggleButtonToToolbar({
   title: 'toggle reset pan',
   onClick: (toggle) => {
     resetPan = toggle;
-  },
-  defaultToggle: true,
-});
-
-addToggleButtonToToolbar({
-  title: 'toggle reset to center',
-  onClick: (toggle) => {
-    resetToCenter = toggle;
   },
   defaultToggle: true,
 });
@@ -192,19 +185,19 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Create the viewports
   const viewportInputs = [
     {
-      viewportId: viewportIdStack,
-      type: ViewportType.STACK,
+      viewportId: acquisitionViewportId,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         background: <Types.Point3>[1, 0.5, 0.2],
       },
     },
     {
-      viewportId: viewportIdVolume,
-      type: ViewportType.ORTHOGRAPHIC,
+      viewportId: sagittalViewportId,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -215,16 +208,22 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputs);
 
-  // Get the stack viewport that was created
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportIdStack)
+  // Get the acquisition viewport that was created
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId
   );
 
-  stackViewport.setStack(stackImageIds, 10);
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: stackImageIds,
+  });
 
-  const volumeViewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportIdVolume)
-  );
+  await acquisitionViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 10 },
+  });
+
+  const sagittalViewport =
+    renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
   // Define a volume in memory
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -235,12 +234,21 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  volumeViewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  toolGroup.addViewport(viewportIdVolume, renderingEngineId);
-  toolGroup.addViewport(viewportIdStack, renderingEngineId);
+  await sagittalViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  sagittalViewport.setDisplaySetAppearance(
+    volumeDisplaySetId,
+    ctPresentation()
+  );
+
+  toolGroup.addViewport(sagittalViewportId, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId, renderingEngineId);
 
   // Render the image
   renderingEngine.render();

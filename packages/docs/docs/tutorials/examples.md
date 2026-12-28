@@ -8,7 +8,7 @@ import Link from '@docusaurus/Link';
 
 # Examples
 
-We have already written plenty number of examples that you can access [here](/docs/examples).
+We have written many examples that you can open [here](/docs/examples).
 When you click on an example you will be taken to its example page. You can interact
 with each example and see how it works.
 
@@ -36,20 +36,19 @@ being called.
 
 ## Run Examples Locally
 
-You can also run each example locally. It should be noted that `Cornerstone3D` is a
-monorepo and contains three packages (`core`, `tools`, `streaming-image-volume`). Examples
-for each of these packages are included in the `examples` directory inside each package.
-You can run each example by using its name as an argument to the `example` script. For instance,
-It should be noted that the example name is not case sensitive, and even it can
-suggest the name of the example you are looking for if you make a typo.
+You can also run each example locally. `Cornerstone3D` is a monorepo. The examples
+of a package are in its `examples` folder, for example `packages/tools/examples`.
+Clone the repository, and give the name of an example to the `example` script. The
+name is not case sensitive, and the script suggests a name if you make a typo.
 
 ```bash
-
-1. Clone the repository
-2. `yarn install --frozen-lockfile`
-3. `yarn run example petct` \// this should be run from the root of the repository
-
+# from the root of the repository
+corepack enable
+pnpm install --frozen-lockfile
+pnpm run example petct
 ```
+
+Then open `http://localhost:3000/`.
 
 :::note Important
 Use the root of the repository as the working directory when running the example.
@@ -57,8 +56,8 @@ Previously, you had to run the example in each package directory. This is no lon
 :::
 
 :::danger
-In general run `yarn install` with the `--frozen-lockfile` flag to help avoid
+In general run `pnpm install` with the `--frozen-lockfile` flag to help avoid
 supply chain attacks by enforcing reproducible dependencies. That is, if the
-`yarn.lock` file is clean and does NOT reference compromised packages, then
+`pnpm-lock.yaml` file is clean and does NOT reference compromised packages, then
 no compromised packages should land on your machine by using this flag.
 :::

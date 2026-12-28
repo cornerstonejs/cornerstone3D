@@ -1,55 +1,37 @@
 jest.mock('@cornerstonejs/core', () => ({
-  ActorRenderMode: {
-    VTK_IMAGE: 'VTK_IMAGE',
-    VTK_VOLUME_SLICE: 'VTK_VOLUME_SLICE',
-  },
   Enums: {
     BlendModes: {
       COMPOSITE: 0,
     },
     ViewportType: {
-      ORTHOGRAPHIC: 'orthographic',
-      PLANAR_NEXT: 'planarNext',
+      PLANAR: 'planar',
     },
   },
 }));
 
-jest.mock('@kitware/vtk.js/Rendering/Core/ImageMapper', () => ({
-  __esModule: true,
-  default: {
-    newInstance: jest.fn(() => ({
-      setInputData: jest.fn(),
-      modified: jest.fn(),
-    })),
-  },
-}));
-
-jest.mock('@kitware/vtk.js/Rendering/Core/ImageSlice', () => ({
-  __esModule: true,
-  default: {
-    newInstance: jest.fn(() => ({
-      setMapper: jest.fn(),
-      getMapper: jest.fn(() => ({
-        setInputData: jest.fn(),
-        modified: jest.fn(),
-      })),
-      modified: jest.fn(),
-    })),
-  },
-}));
+jest.mock('./labelmapToCut', () => ({ getLabelmapToCut: jest.fn() }));
 
 jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport',
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(),
+    getVolumeViewportLabelmapImageMapperState: jest.fn(() => ({ key: 'z=0' })),
   })
+);
+
+jest.mock('../../../stateManagement/segmentation/getSegmentation', () => ({
+  getSegmentation: jest.fn(),
+}));
+
+jest.mock(
+  '../../../stateManagement/segmentation/getSegmentationRepresentation',
+  () => ({ getSegmentationRepresentations: jest.fn() })
 );
 
 jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapSegmentationState',
   () => ({
     getLabelmap: jest.fn(),
-    getOrCreateLabelmapVolume: jest.fn(),
     getLabelmaps: jest.fn(),
     getLabelmapForImageId: jest.fn(),
     getLabelmapForVolumeId: jest.fn(),
@@ -60,11 +42,10 @@ jest.mock('./volumeLabelmapSliceData', () => ({
   applyPlanarOverlayDepthOffset: jest.fn(),
   createSliceImageData: jest.fn(),
   getSliceRenderingCamera: jest.fn(),
-  getSliceState: jest.fn(),
 }));
 
 jest.mock('./volumeLabelmapResampledSliceData', () => ({
-  canCreateResampledSliceImageData: jest.fn(),
+  createEmptySliceImageData: jest.fn(),
   createPlanarSliceImageData: jest.fn(),
 }));
 
@@ -72,19 +53,28 @@ import {
   addVolumeLabelmapImageMapperActors,
   getLabelmapForActorReference,
   getVolumeLabelmapImageMapperRepresentationUIDs,
-  removeVolumeLabelmapImageMapperActors,
   updateVolumeLabelmapImageMapperActors,
 } from './volumeLabelmapImageMapper';
+import { invalidateLabelmapCuts } from '../../../stateManagement/segmentation/helpers/labelmapCutRevision';
 
-const { canRenderVolumeViewportLabelmapAsImage } = jest.requireMock(
+const {
+  canRenderVolumeViewportLabelmapAsImage,
+  getVolumeViewportLabelmapImageMapperState,
+} = jest.requireMock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport'
+);
+const { getLabelmapToCut } = jest.requireMock('./labelmapToCut');
+const { getSegmentation } = jest.requireMock(
+  '../../../stateManagement/segmentation/getSegmentation'
+);
+const { getSegmentationRepresentations } = jest.requireMock(
+  '../../../stateManagement/segmentation/getSegmentationRepresentation'
 );
 const {
   getLabelmap,
   getLabelmapForImageId,
   getLabelmapForVolumeId,
   getLabelmaps,
-  getOrCreateLabelmapVolume,
 } = jest.requireMock(
   '../../../stateManagement/segmentation/helpers/labelmapSegmentationState'
 );
@@ -92,10 +82,15 @@ const {
   applyPlanarOverlayDepthOffset,
   createSliceImageData,
   getSliceRenderingCamera,
-  getSliceState,
 } = jest.requireMock('./volumeLabelmapSliceData');
-const { canCreateResampledSliceImageData, createPlanarSliceImageData } =
+const { createEmptySliceImageData, createPlanarSliceImageData } =
   jest.requireMock('./volumeLabelmapResampledSliceData');
+
+const camera = {
+  focalPoint: [0, 0, 10],
+  viewPlaneNormal: [0, 0, 1],
+  viewUp: [0, 1, 0],
+};
 
 function makeSegmentation() {
   return {
@@ -104,70 +99,108 @@ function makeSegmentation() {
   } as never;
 }
 
-function makeOrthographicViewport() {
-  const overlayRenderer = {
-    setLayer: jest.fn(),
-    setPreserveDepthBuffer: jest.fn(),
-    setActiveCamera: jest.fn(),
-    setViewport: jest.fn(),
-    addActor: jest.fn(),
-    removeActor: jest.fn(),
-    getActors: jest.fn(() => []),
-  };
-  // Simulates addRenderer registering the overlay so the second getRenderer
-  // lookup returns it (matches the real offscreen render-window contract).
-  let overlayAdded = false;
-  const offscreen = {
-    getRenderer: jest.fn(() => (overlayAdded ? overlayRenderer : undefined)),
-    addRenderer: jest.fn(() => {
-      overlayAdded = true;
-    }),
-    removeRenderer: jest.fn(),
-    getRenderWindow: jest.fn(() => ({
-      getNumberOfLayers: jest.fn(() => 1),
-      setNumberOfLayers: jest.fn(),
-    })),
-  };
-  return {
-    id: 'vp-1',
-    type: 'orthographic',
-    getActors: jest.fn(() => []),
-    addActor: jest.fn(),
-    getRenderer: jest.fn(() => ({
-      removeActor: jest.fn(),
-      addActor: jest.fn(),
-      getActiveCamera: jest.fn(),
-      getViewport: jest.fn(() => [0, 0, 1, 1]),
-    })),
-    getRenderingEngine: jest.fn(() => ({
-      getOffscreenMultiRenderWindow: jest.fn(() => offscreen),
-    })),
-    _overlayRenderer: overlayRenderer,
-    _offscreen: offscreen,
-  };
-}
+/**
+ * The render plan layer of each labelmap display set of a test, and what
+ * `getCurrentMode` of it says: `stack` for a labelmap drawn as images,
+ * `volume` for one drawn from its volume.
+ */
+const labelmapLayers = new Map<
+  string,
+  { reslice: string; draw: string; mode: string }
+>();
 
-function makePlanarNextViewport() {
+afterEach(() => {
+  labelmapLayers.clear();
+});
+
+function makePlanarViewport() {
   return {
     id: 'vp-planar',
-    type: 'planarNext',
+    type: 'planar',
     addImages: jest.fn(async () => {}),
     getCurrentImageId: jest.fn(() => 'curr-image'),
     getActors: jest.fn(() => []),
+    getCurrentMode: jest.fn(
+      (displaySetId: string) => labelmapLayers.get(displaySetId)?.mode
+    ),
+    getRenderPlan: jest.fn(() =>
+      [...labelmapLayers].map(([displaySetId, layer]) => ({
+        displaySetId,
+        role: 'overlay',
+        reslice: layer.reslice,
+        slab: 0,
+        draw: layer.draw,
+      }))
+    ),
     render: jest.fn(),
+  };
+}
+
+/**
+ * An actor entry of an image slice that the viewport draws under or over a
+ * labelmap slice, such as the CT or the PT layer of a fusion view.
+ */
+function makeImageSliceEntry(uid: string) {
+  return {
+    uid,
+    actor: {
+      getClassName: () => 'vtkImageSlice',
+      getMapper: jest.fn(),
+      modified: jest.fn(),
+    },
+  };
+}
+
+/**
+ * An actor entry of a labelmap slice image on a planar viewport.
+ */
+function makeLabelmapSliceEntry(args: {
+  representationUID: string;
+  referencedId: string;
+  imageData?: unknown;
+  onVolume?: boolean;
+  visible?: boolean;
+}) {
+  let { imageData } = args;
+  const mapper = {
+    setInputData: jest.fn((next: unknown) => {
+      imageData = next;
+    }),
+    modified: jest.fn(),
+    getInputData: jest.fn(() => imageData),
+  };
+
+  labelmapLayers.set(args.representationUID, {
+    reslice: args.onVolume ? 'texture3d' : 'none',
+    draw: 'webgl',
+    mode: args.onVolume ? 'volume' : 'stack',
+  });
+
+  return {
+    uid: args.representationUID,
+    displaySetId: args.representationUID,
+    representationUID: args.representationUID,
+    referencedId: args.referencedId,
+    actor: {
+      getClassName: () => 'vtkImageSlice',
+      getMapper: jest.fn(() => mapper),
+      getVisibility: jest.fn(() => args.visible ?? true),
+      modified: jest.fn(),
+    },
   };
 }
 
 describe('getVolumeLabelmapImageMapperRepresentationUIDs', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    getSliceRenderingCamera.mockReturnValue(camera);
   });
 
   it('returns [] when the viewport cannot render as image mapper', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
     expect(
       getVolumeLabelmapImageMapperRepresentationUIDs(
-        makeOrthographicViewport() as never,
+        makePlanarViewport() as never,
         'seg-1',
         makeSegmentation()
       )
@@ -177,15 +210,12 @@ describe('getVolumeLabelmapImageMapperRepresentationUIDs', () => {
   it('skips layers whose volume cannot be created', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     getLabelmaps.mockReturnValue([{ labelmapId: 'a' }, { labelmapId: 'b' }]);
-    getOrCreateLabelmapVolume
+    getLabelmapToCut
       .mockReturnValueOnce(undefined)
-      .mockReturnValueOnce({
-        imageIds: ['v-0'],
-      });
-    getSliceState.mockReturnValue({ key: 'slice-key' });
+      .mockReturnValueOnce({ volume: { imageIds: ['v-0'] } });
 
     const uids = getVolumeLabelmapImageMapperRepresentationUIDs(
-      makeOrthographicViewport() as never,
+      makePlanarViewport() as never,
       'seg-1',
       makeSegmentation()
     );
@@ -194,80 +224,46 @@ describe('getVolumeLabelmapImageMapperRepresentationUIDs', () => {
     expect(uids[0]).toContain('b');
   });
 
-  it('omits the slice key when the viewport is the planar slice-rendering kind', () => {
+  it('names the layers of the labelmap, also for a plane beside its volume', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
-    getSliceState.mockReturnValue({ key: 'slice-key' });
-
-    const uids = getVolumeLabelmapImageMapperRepresentationUIDs(
-      makePlanarNextViewport() as never,
-      'seg-1',
-      makeSegmentation()
-    );
-    expect(uids).toHaveLength(1);
-    expect(uids[0]).not.toContain('slice-key');
-  });
-
-  it('keeps the planar UID for an off-axis view whose slice can be resampled', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
-    getSliceState.mockReturnValue(undefined);
-    canCreateResampledSliceImageData.mockReturnValue(true);
-
-    const uids = getVolumeLabelmapImageMapperRepresentationUIDs(
-      makePlanarNextViewport() as never,
-      'seg-1',
-      makeSegmentation()
-    );
-
-    expect(uids).toHaveLength(1);
-    expect(uids[0]).toContain('layer-1');
-  });
-
-  it('returns no planar UID when the off-axis view plane misses the volume', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
-    getSliceState.mockReturnValue(undefined);
-    canCreateResampledSliceImageData.mockReturnValue(false);
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
+    createPlanarSliceImageData.mockReturnValue(undefined);
 
     expect(
       getVolumeLabelmapImageMapperRepresentationUIDs(
-        makePlanarNextViewport() as never,
+        makePlanarViewport() as never,
+        'seg-1',
+        makeSegmentation()
+      )
+    ).toEqual(['seg-1-Labelmap-layer-1']);
+  });
+
+  it('names no layer before the viewport has a camera', () => {
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
+    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
+    getSliceRenderingCamera.mockReturnValue(undefined);
+
+    expect(
+      getVolumeLabelmapImageMapperRepresentationUIDs(
+        makePlanarViewport() as never,
         'seg-1',
         makeSegmentation()
       )
     ).toEqual([]);
-  });
-
-  it('does not resample an off-axis view on an orthographic viewport', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
-    getSliceState.mockReturnValue(undefined);
-    canCreateResampledSliceImageData.mockReturnValue(true);
-
-    expect(
-      getVolumeLabelmapImageMapperRepresentationUIDs(
-        makeOrthographicViewport() as never,
-        'seg-1',
-        makeSegmentation()
-      )
-    ).toEqual([]);
-    expect(canCreateResampledSliceImageData).not.toHaveBeenCalled();
   });
 });
 
 describe('addVolumeLabelmapImageMapperActors', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    getSliceRenderingCamera.mockReturnValue(camera);
   });
 
   it('is a no-op when the viewport cannot render as image mapper', async () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-    const viewport = makeOrthographicViewport();
+    const viewport = makePlanarViewport();
 
     await addVolumeLabelmapImageMapperActors({
       viewport: viewport as never,
@@ -276,27 +272,29 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     });
 
     expect(getLabelmaps).not.toHaveBeenCalled();
-    expect(viewport.addActor).not.toHaveBeenCalled();
+    expect(viewport.addImages).not.toHaveBeenCalled();
   });
 
-  it('skips layers that fail to resolve a labelmap volume or slice data', async () => {
+  it('skips a layer without a volume, and mounts an empty cut beside the volume', async () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    const viewport = makeOrthographicViewport();
+    const viewport = makePlanarViewport();
     getLabelmaps.mockReturnValue([
       { labelmapId: 'a' },
       { labelmapId: 'b' },
       { labelmapId: 'c' },
     ]);
-    getOrCreateLabelmapVolume
+    getLabelmapToCut
       .mockReturnValueOnce(undefined)
-      .mockReturnValueOnce({ imageIds: ['v-0'] })
-      .mockReturnValueOnce({ imageIds: ['v-0'] });
-    createSliceImageData
-      .mockReturnValueOnce(undefined) // layer b → skipped
-      .mockReturnValueOnce({
-        imageData: {},
-        state: { key: 'slice-c' },
-      });
+      .mockReturnValueOnce({ volume: { imageIds: ['v-0'] } })
+      .mockReturnValueOnce({ volume: { imageIds: ['v-0'] } });
+    const [empty, cut] = [{}, {}];
+    createPlanarSliceImageData
+      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce({ imageData: cut, sliceIndex: 0 });
+    createEmptySliceImageData.mockReturnValue({
+      imageData: empty,
+      sliceIndex: 0,
+    });
 
     await addVolumeLabelmapImageMapperActors({
       viewport: viewport as never,
@@ -304,22 +302,26 @@ describe('addVolumeLabelmapImageMapperActors', () => {
       segmentationId: 'seg-1',
     });
 
-    expect(viewport.addActor).toHaveBeenCalledTimes(1);
+    const images = viewport.addImages.mock.calls.map(
+      ([[{ imageData }]]: never[]) => imageData
+    );
+    expect(images).toHaveLength(2);
+    expect(images[0]).toBe(empty);
+    expect(images[1]).toBe(cut);
   });
 
   it('routes through addImages on planar-next viewports', async () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    const viewport = makePlanarNextViewport();
+    const viewport = makePlanarViewport();
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
+    getLabelmapToCut.mockReturnValue({
+      volume: {
+        imageIds: ['v-0', 'v-1'],
+      },
     });
     createPlanarSliceImageData.mockReturnValue({
       imageData: {},
       sliceIndex: 0,
-    });
-    getSliceRenderingCamera.mockReturnValue({
-      viewPlaneNormal: [0, 0, 1],
     });
 
     await addVolumeLabelmapImageMapperActors({
@@ -345,14 +347,88 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     expect(applyPlanarOverlayDepthOffset).toHaveBeenCalled();
   });
 
+  it('asks the planar slice mapper for the label outline at the faces of the volume', async () => {
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
+    const viewport = makePlanarViewport();
+    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
+    createPlanarSliceImageData.mockReturnValue({
+      imageData: {},
+      sliceIndex: 0,
+    });
+
+    await addVolumeLabelmapImageMapperActors({
+      viewport: viewport as never,
+      segmentation: makeSegmentation(),
+      segmentationId: 'seg-1',
+      outlineAtImageEdges: true,
+    });
+
+    const [stackInputs] = viewport.addImages.mock.calls[0];
+    const mapper = {
+      setInputData: jest.fn(),
+      modified: jest.fn(),
+      set: jest.fn(() => true),
+    };
+
+    stackInputs[0].callback({ imageActor: { getMapper: () => mapper } });
+
+    expect(mapper.set).toHaveBeenCalledWith(
+      { labelOutlineAtImageEdges: true },
+      true
+    );
+    expect(mapper.modified).toHaveBeenCalledTimes(2);
+  });
+
+  it('places a new planar slice after the image slices that the viewport already draws', async () => {
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
+    const viewport = makePlanarViewport();
+    const sliceImageData = {};
+
+    viewport.getActors = jest.fn(() => [
+      makeImageSliceEntry('ct'),
+      makeImageSliceEntry('pt'),
+    ]) as never;
+    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
+    createPlanarSliceImageData.mockReturnValue({
+      imageData: sliceImageData,
+      sliceIndex: 0,
+    });
+    getSliceRenderingCamera.mockReturnValue(camera);
+
+    await addVolumeLabelmapImageMapperActors({
+      viewport: viewport as never,
+      segmentation: makeSegmentation(),
+      segmentationId: 'seg-1',
+    });
+
+    const [stackInputs] = viewport.addImages.mock.calls[0];
+    const newImageActor = {
+      getClassName: () => 'vtkImageSlice',
+      getMapper: () => ({ setInputData: jest.fn(), modified: jest.fn() }),
+    };
+
+    stackInputs[0].callback({ imageActor: newImageActor });
+
+    expect(applyPlanarOverlayDepthOffset).toHaveBeenCalledWith(
+      newImageActor,
+      sliceImageData,
+      camera,
+      4
+    );
+  });
+
   it('gives the planar slice image of an off-axis view to addImages', async () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    const viewport = makePlanarNextViewport();
+    const viewport = makePlanarViewport();
     const resampledImageData = {};
 
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
+    getLabelmapToCut.mockReturnValue({
+      volume: {
+        imageIds: ['v-0', 'v-1'],
+      },
     });
     createPlanarSliceImageData.mockReturnValue({
       imageData: resampledImageData,
@@ -374,12 +450,14 @@ describe('addVolumeLabelmapImageMapperActors', () => {
 
   it('falls back to the image of the slice index when the planar viewport has no current image', async () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    const viewport = makePlanarNextViewport();
+    const viewport = makePlanarViewport();
 
     viewport.getCurrentImageId = jest.fn(() => undefined);
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
+    getLabelmapToCut.mockReturnValue({
+      volume: {
+        imageIds: ['v-0', 'v-1'],
+      },
     });
     createPlanarSliceImageData.mockReturnValue({
       imageData: {},
@@ -397,15 +475,13 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     expect(stackInputs[0].imageId).toBe('v-1');
   });
 
-  it('adds no planar actor for a layer without a slice image', async () => {
+  it('adds nothing before the viewport has a camera', async () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    const viewport = makePlanarNextViewport();
+    const viewport = makePlanarViewport();
 
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
-    });
-    createPlanarSliceImageData.mockReturnValue(undefined);
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
+    getSliceRenderingCamera.mockReturnValue(undefined);
 
     await addVolumeLabelmapImageMapperActors({
       viewport: viewport as never,
@@ -415,177 +491,217 @@ describe('addVolumeLabelmapImageMapperActors', () => {
 
     expect(viewport.addImages).not.toHaveBeenCalled();
   });
+
+  it('checks the cuts of the viewport before each of its draws, once', async () => {
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
+    const entry = makeLabelmapSliceEntry({
+      representationUID: 'seg-1-Labelmap-layer-1',
+      referencedId: 'layer-1',
+    });
+    const registerBeforeDrawTask = jest.fn();
+    const viewport = { ...makePlanarViewport(), registerBeforeDrawTask };
+
+    viewport.getActors = jest.fn(() => [entry]) as never;
+    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
+    createPlanarSliceImageData.mockReturnValue({
+      imageData: {},
+      sliceIndex: 0,
+    });
+    getSegmentation.mockReturnValue(makeSegmentation());
+    getSegmentationRepresentations.mockReturnValue([
+      { segmentationId: 'seg-1', type: 'Labelmap' },
+      { segmentationId: 'seg-1', type: 'Contour' },
+    ]);
+
+    const add = async () => {
+      await addVolumeLabelmapImageMapperActors({
+        viewport: viewport as never,
+        segmentation: makeSegmentation(),
+        segmentationId: 'seg-1',
+      });
+      const [[input]] = viewport.addImages.mock.lastCall as never;
+      (input as { callback: (args: unknown) => void }).callback({
+        imageActor: entry.actor,
+      });
+    };
+
+    await add();
+    await add();
+    expect(registerBeforeDrawTask).toHaveBeenCalledTimes(1);
+
+    const [beforeDraw] = registerBeforeDrawTask.mock.lastCall;
+    createPlanarSliceImageData.mockClear();
+    // The mount cut the labelmap for this view already.
+    beforeDraw();
+    expect(createPlanarSliceImageData).not.toHaveBeenCalled();
+    getVolumeViewportLabelmapImageMapperState.mockReturnValue({ key: 'z=1' });
+    beforeDraw();
+    beforeDraw();
+    expect(createPlanarSliceImageData).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('updateVolumeLabelmapImageMapperActors', () => {
+  const volume = { volumeId: 'mask', imageIds: ['v'] };
+  let viewport: ReturnType<typeof makePlanarViewport>;
+  let entry: ReturnType<typeof makeLabelmapSliceEntry>;
+
+  const update = () =>
+    updateVolumeLabelmapImageMapperActors({
+      viewport: viewport as never,
+      segmentation: makeSegmentation(),
+      segmentationId: 'seg-1',
+      outlineAtImageEdges: true,
+    });
+
   beforeEach(() => {
     jest.clearAllMocks();
-  });
-
-  it('is a no-op when the viewport cannot render as image mapper', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-    expect(() =>
-      updateVolumeLabelmapImageMapperActors({
-        viewport: makeOrthographicViewport() as never,
-        segmentation: makeSegmentation(),
-        segmentationId: 'seg-1',
-      })
-    ).not.toThrow();
-  });
-
-  it('updates only labelmap-tagged actor entries that match a layer', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-
-    const mapperA = { setInputData: jest.fn(), modified: jest.fn() };
-    const actorA = {
-      uid: 'seg-1-Labelmap-layer-a-slice1',
-      representationUID: 'seg-1-Labelmap-layer-a-slice1',
-      referencedId: 'layer-a',
-      actor: {
-        getMapper: jest.fn(() => mapperA),
-        modified: jest.fn(),
-      },
-    };
-    const actorOther = {
-      uid: 'other-rep',
-      representationUID: 'other-seg-Labelmap-x',
-      referencedId: 'x',
-      actor: { getMapper: jest.fn(), modified: jest.fn() },
-    };
-
+    getVolumeViewportLabelmapImageMapperState.mockReturnValue({ key: 'z=0' });
+    getSliceRenderingCamera.mockReturnValue(camera);
     getLabelmaps.mockReturnValue([
       { labelmapId: 'layer-a' },
-      { labelmapId: 'missing-actor' },
+      { labelmapId: 'without-actor' },
     ]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v'] });
-    createSliceImageData.mockReturnValue({
+    getLabelmapToCut.mockReturnValue({ volume });
+    createPlanarSliceImageData.mockImplementation(() => ({
       imageData: {},
-      state: { key: 'slice', sliceIndex: 0 },
-    });
-
-    const viewport = makeOrthographicViewport();
-    viewport.getActors = jest.fn(() => [actorA, actorOther]);
-
-    updateVolumeLabelmapImageMapperActors({
-      viewport: viewport as never,
-      segmentation: makeSegmentation(),
-      segmentationId: 'seg-1',
-    });
-
-    expect(mapperA.setInputData).toHaveBeenCalled();
-    expect(actorOther.actor.getMapper).not.toHaveBeenCalled();
-  });
-
-  it('gives planar actors the slice image of the planar slice data', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-
-    const mapper = { setInputData: jest.fn(), modified: jest.fn() };
-    const actorEntry = {
-      uid: 'seg-1-Labelmap-layer-a',
+      sliceIndex: 0,
+    }));
+    entry = makeLabelmapSliceEntry({
       representationUID: 'seg-1-Labelmap-layer-a',
       referencedId: 'layer-a',
-      actor: {
-        getMapper: jest.fn(() => mapper),
-        modified: jest.fn(),
-      },
-    };
-    const resampledImageData = {};
+    });
+    viewport = makePlanarViewport();
+    viewport.getActors = jest.fn(() => [entry]) as never;
+  });
 
-    getLabelmaps.mockReturnValue([{ labelmapId: 'layer-a' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v'] });
-    createPlanarSliceImageData.mockReturnValue({
-      imageData: resampledImageData,
+  it('cuts the actors of the segmentation that are drawn as images', () => {
+    const otherSegmentation = makeLabelmapSliceEntry({
+      representationUID: 'seg-2-Labelmap-layer-a',
+      referencedId: 'layer-a',
+    });
+    const onVolume = makeLabelmapSliceEntry({
+      representationUID: 'seg-1-Labelmap-layer-c',
+      referencedId: 'layer-a',
+      onVolume: true,
+    });
+
+    viewport.getActors = jest.fn(() => [
+      otherSegmentation,
+      onVolume,
+      entry,
+    ]) as never;
+    update();
+
+    expect(entry.actor.getMapper().setInputData).toHaveBeenCalledTimes(1);
+    expect(createSliceImageData).not.toHaveBeenCalled();
+    expect(otherSegmentation.actor.getMapper).not.toHaveBeenCalled();
+    expect(onVolume.actor.getMapper).not.toHaveBeenCalled();
+  });
+
+  it('cuts once for a view, and again for another plane, phase, volume or edit', () => {
+    const cuts = () => createPlanarSliceImageData.mock.calls.length;
+
+    update();
+    update();
+    expect(cuts()).toBe(1);
+
+    getVolumeViewportLabelmapImageMapperState.mockReturnValue({ key: 'z=1' });
+    update();
+    update();
+    expect(cuts()).toBe(2);
+
+    getLabelmapToCut.mockReturnValue({ volume, dimensionGroupNumber: 2 });
+    update();
+    update();
+    expect(cuts()).toBe(3);
+
+    getLabelmapToCut.mockReturnValue({
+      volume: { ...volume, volumeId: 'next' },
+    });
+    update();
+    update();
+    expect(cuts()).toBe(4);
+
+    invalidateLabelmapCuts(viewport as never);
+    update();
+    update();
+    expect(cuts()).toBe(5);
+  });
+
+  it('shows an empty cut beside the volume and stays mounted', () => {
+    const empty = {};
+
+    createPlanarSliceImageData.mockReturnValue(undefined);
+    createEmptySliceImageData.mockReturnValue({
+      imageData: empty,
       sliceIndex: 0,
     });
+    update();
 
-    const viewport = makePlanarNextViewport();
-    viewport.getActors = jest.fn(() => [actorEntry]);
-
-    updateVolumeLabelmapImageMapperActors({
-      viewport: viewport as never,
-      segmentation: makeSegmentation(),
-      segmentationId: 'seg-1',
-    });
-
-    expect(createSliceImageData).not.toHaveBeenCalled();
-    expect(mapper.setInputData).toHaveBeenCalledWith(resampledImageData);
-  });
-});
-
-describe('removeVolumeLabelmapImageMapperActors', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+    expect(entry.actor.getMapper().getInputData()).toBe(empty);
+    expect(createEmptySliceImageData).toHaveBeenCalledWith(volume, camera);
   });
 
-  it('does nothing for non-ORTHOGRAPHIC viewports', () => {
-    const viewport = makePlanarNextViewport();
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    removeVolumeLabelmapImageMapperActors(viewport as never, 'seg-1');
-    // Should not touch the rendering engine path
-    expect(viewport.getActors).not.toHaveBeenCalled();
+  it('leaves a hidden actor alone until it shows', () => {
+    entry.actor.getVisibility.mockReturnValue(false);
+    update();
+    expect(createPlanarSliceImageData).not.toHaveBeenCalled();
+
+    entry.actor.getVisibility.mockReturnValue(true);
+    update();
+    expect(createPlanarSliceImageData).toHaveBeenCalledTimes(1);
   });
 
-  it('does nothing when canRender returns false', () => {
+  it('keeps the cut of a slab that waits for its volume at the plane of the view', () => {
+    update();
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-    const viewport = makeOrthographicViewport();
-    removeVolumeLabelmapImageMapperActors(viewport as never, 'seg-1');
-    expect(viewport.getRenderingEngine).not.toHaveBeenCalled();
+    getVolumeViewportLabelmapImageMapperState.mockReturnValue({ key: 'slab' });
+    update();
+    expect(createPlanarSliceImageData).toHaveBeenCalledTimes(2);
+
+    // The labelmap of the images of a stack is not cut here.
+    const paired = makeLabelmapSliceEntry({
+      representationUID: 'seg-1-Labelmap-layer-a-stack',
+      referencedId: 'layer-a',
+    });
+    viewport.getActors = jest.fn(() => [paired]) as never;
+    update();
+    expect(paired.actor.getMapper).not.toHaveBeenCalled();
   });
 
-  it('removes the overlay renderer when no labelmap actors remain', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-
-    const overlayRenderer = {
-      removeActor: jest.fn(),
-      getActors: jest.fn(() => []),
-    };
-    const offscreen = {
-      getRenderer: jest.fn(() => overlayRenderer),
-      removeRenderer: jest.fn(),
-    };
-    const viewport = makeOrthographicViewport();
-    viewport.getRenderingEngine = jest.fn(() => ({
-      getOffscreenMultiRenderWindow: jest.fn(() => offscreen),
-    }));
-    viewport.getActors = jest.fn(() => [
-      {
-        representationUID: 'seg-1-Labelmap-layer-a',
-        referencedId: 'layer-a',
-        actor: {},
-      },
-    ]);
-
-    removeVolumeLabelmapImageMapperActors(viewport as never, 'seg-1');
-    expect(overlayRenderer.removeActor).toHaveBeenCalledTimes(1);
-    expect(offscreen.removeRenderer).toHaveBeenCalled();
+  it('does nothing when the viewport has no camera', () => {
+    getSliceRenderingCamera.mockReturnValue(undefined);
+    update();
+    expect(entry.actor.getMapper).not.toHaveBeenCalled();
   });
 
-  it('preserves the overlay renderer when actors from other segmentations remain', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
+  it('places the actor at each check, in front of every image slice of the viewport', () => {
+    const [ct, pt, remounted] = ['ct', 'pt', 'remounted'].map(
+      makeImageSliceEntry
+    );
+    const contour = {
+      uid: 'contour',
+      actor: { getClassName: () => 'vtkActor' },
+    };
+    const orderIn = (actors: unknown[]) => {
+      viewport.getActors = jest.fn(() => actors) as never;
+      update();
 
-    const overlayRenderer = {
-      removeActor: jest.fn(),
-      getActors: jest.fn(() => [{ id: 'still-there' }]),
+      return applyPlanarOverlayDepthOffset.mock.lastCall;
     };
-    const offscreen = {
-      getRenderer: jest.fn(() => overlayRenderer),
-      removeRenderer: jest.fn(),
-    };
-    const viewport = makeOrthographicViewport();
-    viewport.getRenderingEngine = jest.fn(() => ({
-      getOffscreenMultiRenderWindow: jest.fn(() => offscreen),
-    }));
-    viewport.getActors = jest.fn(() => [
-      {
-        representationUID: 'seg-1-Labelmap-layer-a',
-        referencedId: 'layer-a',
-        actor: {},
-      },
+
+    expect(orderIn([ct, contour, pt, entry])).toEqual([
+      entry.actor,
+      entry.actor.getMapper().getInputData(),
+      camera,
+      5,
     ]);
-
-    removeVolumeLabelmapImageMapperActors(viewport as never, 'seg-1');
-    expect(overlayRenderer.removeActor).toHaveBeenCalled();
-    expect(offscreen.removeRenderer).not.toHaveBeenCalled();
+    // Without a new cut, after a remount moved a layer to the end.
+    expect(orderIn([pt, entry, remounted])[3]).toBe(4);
+    expect(createPlanarSliceImageData).toHaveBeenCalledTimes(1);
   });
 });
 

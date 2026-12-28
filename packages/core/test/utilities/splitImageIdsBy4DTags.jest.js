@@ -116,6 +116,24 @@ describe('splitImageIdsBy4DTags - Multiframe 4D Functions', () => {
       ]);
     });
 
+    it('keeps the numbers of the whole file for a part of its frames', () => {
+      mockMetaDataGet.mockReturnValue({
+        NumberOfFrames: 6,
+        TimeSlotVector: [1, 1, 2, 2, 3, 3],
+        SliceVector: [1, 2, 1, 2, 1, 2],
+        NumberOfSlices: 2,
+      });
+      const frame = (n) => baseImageId.replace('/frames/1', `/frames/${n}`);
+      const { imageIdGroups } = splitImageIdsBy4DTags([frame(5), frame(6)]);
+
+      // A mask or a measurement on the third phase is not on the first one.
+      expect(imageIdGroups).toEqual([
+        [frame(1), frame(2)],
+        [frame(3), frame(4)],
+        [frame(5), frame(6)],
+      ]);
+    });
+
     it('should return null when TimeSlotVector length does not match NumberOfFrames', () => {
       const loggerWarnSpy = jest
         .spyOn(
@@ -213,6 +231,28 @@ describe('splitImageIdsBy4DTags - Multiframe 4D Functions', () => {
       loggerWarnSpy.mockRestore();
     });
   });
+
+  it.each([false, true])(
+    'reads temporal positions on instances and prioritizes an explicit provider (%s)',
+    (custom) => {
+      const ids = ['a0', 'b0', 'a1', 'b1'];
+      mockMetaDataGet.mockImplementation((type, imageId) => {
+        if (type === 'imagePlaneModule')
+          return { imagePositionPatient: [0, 0, Number(imageId[1])] };
+        if (type === 'instance')
+          return { TemporalPositionIdentifier: imageId[0] === 'a' ? 1 : 2 };
+        if (custom && type === 'TemporalPositionIdentifier')
+          return imageId[0] === 'a' ? 2 : 1;
+      });
+      const { splittingTag, imageIdGroups } = splitImageIdsBy4DTags(ids);
+      expect(splittingTag).toBe('TemporalPositionIdentifier');
+      const groups = [
+        ['a0', 'a1'],
+        ['b0', 'b1'],
+      ];
+      expect(imageIdGroups).toEqual(custom ? groups.reverse() : groups);
+    }
+  );
 
   describe('GE diffusion b-value', () => {
     it('splits by the b-value of the GEMS_PARM_01 block of a copied dcmjs 1.0 instance', () => {

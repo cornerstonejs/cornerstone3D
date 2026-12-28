@@ -1,3 +1,18 @@
+import type { DisplayTarget, DisplayReason } from '../display/types';
+
+export type DisplayModifiedEventDetail = {
+  target?: DisplayTarget;
+  viewportId?: string;
+  renderingEngineId?: string;
+};
+export type DisplayModifiedEventType =
+  Types.CustomEventType<DisplayModifiedEventDetail>;
+export type ChangeRefusedEventDetail = DisplayModifiedEventDetail & {
+  reason: DisplayReason;
+  collectionId?: string;
+};
+export type ChangeRefusedEventType =
+  Types.CustomEventType<ChangeRefusedEventDetail>;
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from './AnnotationTypes';
 import type IPoints from './IPoints';
@@ -114,11 +129,28 @@ type AnnotationAddedEventDetail = {
   annotation: Annotation;
 };
 
+export type AnnotationsAddedEventDetail = {
+  annotations: Annotation[];
+  collectionIds: string[];
+};
+export type AnnotationsAddedEventType =
+  Types.CustomEventType<AnnotationsAddedEventDetail>;
+export type CollectionRemovedEventDetail = {
+  collectionId: string;
+  annotationUIDs: string[];
+  segmentationIds: string[];
+};
+export type CollectionRemovedEventType =
+  Types.CustomEventType<CollectionRemovedEventDetail>;
+
 /**
  * The data that is passed to the event handler when a new annotation is completed
  * drawing on the viewport.
  */
 type AnnotationCompletedEventDetail = {
+  /** Present for a gesture. A viewport ID is local to its engine. */
+  viewportId?: string;
+  renderingEngineId?: string;
   /** The annotation that is being added to the annotations manager. */
   annotation: Annotation;
   changeType?: ChangeTypes.Completed;
@@ -145,10 +177,11 @@ type AnnotationModifiedEventDetail = {
  * The data that is passed to the event handler when an annotation is completed drawing.
  */
 type AnnotationRemovedEventDetail = {
+  /** Present for a gesture. A viewport ID is local to its engine. */
+  viewportId?: string;
+  renderingEngineId?: string;
   /** The annotation that is being added to the annotations manager. */
   annotation: Annotation;
-  /** annotationManagerUID */
-  annotationManagerUID: string;
 };
 
 /**
@@ -230,10 +263,13 @@ type ContourAnnotationCompletedEventDetail = AnnotationCompletedEventDetail & {
  * EventDetail for when a Segmentation Data is modified by a tool
  */
 type SegmentationDataModifiedEventDetail = {
+  /** Count of protected source locations skipped by the current copy operation. */
+  skippedVoxelCount?: number;
   /** unique id of the segmentationData */
   segmentationId: string;
-  /** array of slice indices in a labelmap which have been modified */
-  // TODO: This is labelmap-specific and needs to be a labelmap-specific event
+  /** Changed zero-based spatial slices in the edited labelmap grid for this
+   * operation, in volume order. Input images may have arrived in another
+   * order. An omitted list requires refreshing the whole affected layer. */
   modifiedSlicesToUse?: number[];
   /**
    * The segment index being modified as a primary action - other segments
@@ -247,9 +283,9 @@ type SegmentationDataModifiedEventDetail = {
    */
   voxelsUnchanged?: boolean;
   /**
-   * For a segmentation of a 4D series: the time point (dimension group number,
-   * starting at 1) of the modified data, or of the image volume that the
-   * labelmap now follows. Undefined for a segmentation of a 3D series.
+   * For a segmentation of a 4D series: the dimension group number (from 1)
+   * of the modified data, or of the image volume that the labelmap now
+   * follows. Undefined for a segmentation of a 3D series.
    */
   dimensionGroupNumber?: number;
 };
@@ -258,6 +294,7 @@ type SegmentationDataModifiedEventDetail = {
  * EventDetail for when a Segmentation is rendered by segmentation rendering engine
  */
 type SegmentationRenderedEventDetail = {
+  renderingEngineId?: string;
   /** unique id of the viewport */
   viewportId: string;
   /** unique id of the segmentation */
@@ -267,15 +304,29 @@ type SegmentationRenderedEventDetail = {
 };
 
 /**
- * EventDetail for when a Segmentation Representation for a toolGroup is modified
+ * EventDetail for when the cuts of a contour segmentation in a viewport are
+ * all drawn (`Events.SEGMENTATION_CONTOUR_CUTS_COMPLETED`)
  */
-type SegmentationRepresentationModifiedEventDetail = {
-  /** segmentationId */
-  segmentationId: string;
-  /** type of the segmentation */
-  type: string;
-  /** viewport */
+type SegmentationContourCutsCompletedEventDetail = {
+  renderingEngineId: string;
+  /** unique id of the viewport */
   viewportId: string;
+  /** unique id of the segmentation */
+  segmentationId: string;
+  /**
+   * The segments whose surface is cut with the slices of the plane on
+   * display, in ascending order. Empty for a viewport in the plane of the
+   * contours, which needs no cut.
+   */
+  segmentIndices: number[];
+  /**
+   * The segments that need a cut in the plane on display and get none,
+   * because the conversion of their contours to a surface failed or gave no
+   * surface, their contours lie on planes that are not parallel, the PolySeg
+   * add-on is not registered, or the cut failed. Each is reported once in the
+   * log with the reason. In ascending order.
+   */
+  failedSegmentIndices: number[];
 };
 
 /**
@@ -284,18 +335,6 @@ type SegmentationRepresentationModifiedEventDetail = {
 type SegmentationRemovedEventDetail = {
   /** the id of the removed segmentation */
   segmentationId: string;
-};
-
-/**
- * EventDetail for when a Segmentation Representation is removed
- */
-type SegmentationRepresentationRemovedEventDetail = {
-  /** segmentationId */
-  segmentationId: string;
-  /** type of the segmentation */
-  type: string;
-  /** viewport */
-  viewportId: string;
 };
 
 /**
@@ -317,7 +356,10 @@ type SegmentationAddedEventDetail = {
 /**
  * EventDetail for keyDown event
  */
-type KeyDownEventDetail = {
+type KeyDownEventDetail = Pick<
+  KeyboardEvent,
+  'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'repeat'
+> & {
   /** html element */
   element: HTMLDivElement;
   /** unique id of the viewport */
@@ -584,28 +626,22 @@ type SegmentationDataModifiedEventType =
   Types.CustomEventType<SegmentationDataModifiedEventDetail>;
 
 /**
- * Event for when Segmentation Representation is modified
- */
-type SegmentationRepresentationModifiedEventType =
-  Types.CustomEventType<SegmentationRepresentationModifiedEventDetail>;
-
-/**
  * Event for when Segmentation is removed
  */
 type SegmentationRemovedEventType =
   Types.CustomEventType<SegmentationRemovedEventDetail>;
 
 /**
- * Event for when Segmentation Representation is modified
- */
-type SegmentationRepresentationRemovedEventType =
-  Types.CustomEventType<SegmentationRepresentationRemovedEventDetail>;
-
-/**
  * Event for when Segmentation is rendered
  */
 type SegmentationRenderedEventType =
   Types.CustomEventType<SegmentationRenderedEventDetail>;
+
+/**
+ * Event for when the cuts of a contour segmentation in a viewport are all drawn
+ */
+type SegmentationContourCutsCompletedEventType =
+  Types.CustomEventType<SegmentationContourCutsCompletedEventDetail>;
 
 /**
  * Event for when Segmentation Global State is modified
@@ -755,15 +791,13 @@ export type {
   AnnotationInterpolationRemovedEventType,
   ContourAnnotationCompletedEventDetail,
   SegmentationDataModifiedEventType,
-  SegmentationRepresentationModifiedEventDetail,
-  SegmentationRepresentationModifiedEventType,
-  SegmentationRepresentationRemovedEventDetail,
-  SegmentationRepresentationRemovedEventType,
   SegmentationRemovedEventType,
   SegmentationRemovedEventDetail,
   SegmentationDataModifiedEventDetail,
   SegmentationRenderedEventType,
   SegmentationRenderedEventDetail,
+  SegmentationContourCutsCompletedEventType,
+  SegmentationContourCutsCompletedEventDetail,
   SegmentationModifiedEventType,
   SegmentationModifiedEventDetail,
   KeyDownEventDetail,

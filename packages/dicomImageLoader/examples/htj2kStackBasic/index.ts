@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
@@ -6,6 +6,7 @@ import {
   ProgressiveRetrieveImages,
   utilities,
   metaData,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -15,6 +16,7 @@ import {
 } from '../../../../utils/demo/helpers';
 
 const { imageRetrieveMetadataProvider } = utilities;
+const displaySetId = 'htj2kStackBasic:de';
 const { singleRetrieveStages, sequentialRetrieveStages } =
   ProgressiveRetrieveImages;
 
@@ -27,8 +29,8 @@ const { ViewportType, ImageQualityStatus } = Enums;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'HTJ2K Basic Display - Stack',
-  'Displays a single DICOM image in a Stack viewport after clicking the load button.'
+  'HTJ2K image loading',
+  'Click Load to display one HTJ2K DICOM image.'
 );
 
 const content = document.getElementById('content');
@@ -77,7 +79,7 @@ async function newImageFunction(evt) {
   } = image;
   const complete = status === ImageQualityStatus.FULL_RESOLUTION;
   if (complete) {
-    element.removeEventListener(Enums.Events.STACK_NEW_IMAGE, newImageFunction);
+    element.removeEventListener(Enums.Events.NEW_IMAGE, newImageFunction);
   }
   const completeText = statusNames[status] || `other ${status}`;
   const totalTime = Date.now() - startTime;
@@ -86,7 +88,7 @@ async function newImageFunction(evt) {
 
 async function showStack(
   stack: string[],
-  viewport,
+  viewport: PlanarViewport,
   retrieveConfiguration,
   name: string
 ) {
@@ -97,10 +99,13 @@ async function showStack(
   }
   timingInfo.innerHTML = `<p id="loading" style="margin:0">Loading ${name}</p>`;
   startTime = Date.now();
-  element.addEventListener(Enums.Events.STACK_NEW_IMAGE, newImageFunction);
+  element.addEventListener(Enums.Events.NEW_IMAGE, newImageFunction);
   const start = Date.now();
   // Set the stack on the viewport
-  await viewport.setStack(stack, 0, retrieveConfiguration);
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();
@@ -209,8 +214,8 @@ async function run() {
       '1.3.6.1.4.1.9590.100.1.2.19841440611855834937505752510708699165',
     SeriesInstanceUID:
       '1.3.6.1.4.1.9590.100.1.2.160160590111755920740089886004263812825',
-    // This study is not on the public store; run with ?useLocal=true against a
-    // local static DICOMweb server to load it.
+    // The public store has this study with the renditions that the configurations
+    // above retrieve. ?useLocal=true reads a local static DICOMweb server.
     wadoRsRoot:
       getLocalUrl() || 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
@@ -223,7 +228,7 @@ async function run() {
   const viewportId = 'stackViewport';
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -233,9 +238,11 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
 
   const createButton = (text, action) => {
     const button = document.createElement('button');

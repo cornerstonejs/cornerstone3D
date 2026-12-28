@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "display.forViewport: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance. Check callers of this saved or returned view"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "ViewportDisplay.setVisible: Choose an existing annotation, segmentation or segment. Use its display for shared changes or display.forViewport(viewport) for local changes. For bulk changes use batch. Initialize visibility on import for future records"
+      },
+      "count": 1
+    }
+  ]
+}

@@ -1,11 +1,11 @@
-import type { vec3 } from 'gl-matrix';
-import { StreamingDynamicImageVolume } from '../cache';
-import {
-  generateVolumePropsFromImageIds,
-  sortImageIdsAndGetSpacing,
-  splitImageIdsBy4DTags,
-  VoxelManager,
-} from '../utilities';
+import StreamingDynamicImageVolume from '../cache/classes/StreamingDynamicImageVolume';
+import { getVolumeDataType } from '../cache/volumeDataType';
+import splitImageIdsBy4DTags from '../utilities/splitImageIdsBy4DTags';
+import VoxelManager from '../utilities/VoxelManager';
+import { getDimensionGroupGrid } from './getDimensionGroupGrid';
+
+export const DYNAMIC_VOLUME_LOADER_SCHEME =
+  'cornerstoneStreamingDynamicImageVolume';
 
 interface IVolumeLoader {
   promise: Promise<StreamingDynamicImageVolume>;
@@ -15,7 +15,7 @@ interface IVolumeLoader {
 
 /**
  * It handles loading of a image by streaming in its imageIds. It will be the
- * volume loader if the schema for the volumeID is `cornerstoneStreamingImageVolume`.
+ * volume loader for the `cornerstoneStreamingDynamicImageVolume:` scheme.
  * This function returns a promise that resolves to the StreamingDynamicImageVolume instance.
  *
  * In order to use the cornerstoneStreamingDynamicImageVolumeLoader you should use
@@ -38,11 +38,15 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
   }
 
   const { imageIds } = options;
-  const { splittingTag, imageIdGroups } = splitImageIdsBy4DTags(imageIds);
-  const middleIndex = Math.floor(imageIdGroups.length / 2);
-  const volumeProps = generateVolumePropsFromImageIds(
-    imageIdGroups[middleIndex],
-    volumeId
+  const {
+    splittingTag,
+    imageIdGroups: groups,
+    sliceNumbers,
+  } = splitImageIdsBy4DTags(imageIds);
+  const { volumeProps, imageIdGroups } = getDimensionGroupGrid(
+    volumeId,
+    groups,
+    sliceNumbers
   );
   const {
     metadata: volumeMetadata,
@@ -52,27 +56,19 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
     sizeInBytes,
     origin,
     numberOfComponents,
-    dataType,
   } = volumeProps;
 
-  const scanAxisNormal = direction.slice(6, 9) as vec3;
-
-  const sortedImageIdGroups = imageIdGroups.map((imageIds) => {
-    const sortedImageIds = sortImageIdsAndGetSpacing(
-      imageIds,
-      scanAxisNormal
-    ).sortedImageIds;
-
-    return sortedImageIds;
-  });
-
-  const sortedFlatImageIds = sortedImageIdGroups.flat();
+  const sortedFlatImageIds = imageIdGroups.flat().filter(Boolean);
+  // One group supplies the spatial geometry. A different group can still need
+  // wider or fractional values, even when that one is cached.
+  const dataType = getVolumeDataType(sortedFlatImageIds, volumeMetadata);
 
   const voxelManager = VoxelManager.createScalarDynamicVolumeVoxelManager({
     dimensions,
-    imageIdGroups: sortedImageIdGroups,
+    imageIdGroups,
     dimensionGroupNumber: 1,
     numberOfComponents,
+    dataType,
   });
 
   let streamingImageVolume = new StreamingDynamicImageVolume(
@@ -86,7 +82,7 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
       direction,
       sizeInBytes,
       imageIds: sortedFlatImageIds,
-      imageIdGroups: sortedImageIdGroups,
+      imageIdGroups,
       splittingTag,
       voxelManager,
       numberOfComponents,

@@ -5,8 +5,9 @@ module.exports = function buildConfig(names, exampleBasePaths, destPath, root) {
   const rootPath = root.replace(/\\/g, '/');
   const fromRoot = (...segments) => `${rootPath}/${segments.join('/')}`;
 
-  const csRenderBasePath = fromRoot('packages/core/src/index');
-  const csToolsBasePath = fromRoot('packages/tools/src/index');
+  // Resolve both package roots and subpaths imported by workers.
+  const csRenderBasePath = fromRoot('packages/core/src');
+  const csToolsBasePath = fromRoot('packages/tools/src');
   const csAiBasePath = fromRoot('packages/ai/src/index');
   const csLabelmapInterpolationBasePath = fromRoot(
     'packages/labelmap-interpolation/src/index'
@@ -14,6 +15,7 @@ module.exports = function buildConfig(names, exampleBasePaths, destPath, root) {
   const csPolymorphicSegmentationBasePath = fromRoot(
     'packages/polymorphic-segmentation/src/index'
   );
+  const csPolySegWasmBasePath = fromRoot('packages/polyseg-wasm/src/index');
   const csAdaptersBasePath = fromRoot('packages/adapters/src/index');
   const csDICOMImageLoaderDistPath = fromRoot(
     'packages/dicomImageLoader/src/index'
@@ -76,6 +78,8 @@ module.exports = {
       __BASE_PATH__: "''",
     }),
     new rspack.CopyRspackPlugin({
+      // The local server reloads scripts so WebKit sees the isolation
+      // headers on decoder workers after navigating back to an example.
       patterns: [
         {
           from: '${root.replace(/\\/g, '/')}/utils/ExampleRunner/serve.json',
@@ -127,6 +131,10 @@ module.exports = {
         /\\/g,
         '/'
       )}',
+      '@cornerstonejs/polyseg-wasm$': '${csPolySegWasmBasePath.replace(
+        /\\/g,
+        '/'
+      )}',
       '@cornerstonejs/labelmap-interpolation': '${csLabelmapInterpolationBasePath.replace(
         /\\/g,
         '/'
@@ -146,8 +154,6 @@ module.exports = {
     modules,
     extensions: ['.ts', '.tsx', '.js', '.jsx'],
     fallback: {
-      fs: false,
-      path: require.resolve('path-browserify'),
       events: false,
       buffer: require.resolve('buffer'),
       // vtk.js 36 pulls in xmlbuilder2@4 -> @oozcitak/url which requires

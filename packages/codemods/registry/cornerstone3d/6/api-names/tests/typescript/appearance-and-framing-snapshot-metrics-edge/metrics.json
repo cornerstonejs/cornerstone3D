@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "presentation: the metrics of a snapshot go to a function here, and their pan and rawPan are canvasPan in 6.0"
+      },
+      "count": 1
+    }
+  ]
+}

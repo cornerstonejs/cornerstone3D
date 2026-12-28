@@ -1,7 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
-import { CONSTANTS } from '@cornerstonejs/core';
-
-const { EPSILON } = CONSTANTS;
+import EPSILON from '@cornerstonejs/core/constants/epsilon';
 
 /** Bounding box type */
 type BoundingBox =

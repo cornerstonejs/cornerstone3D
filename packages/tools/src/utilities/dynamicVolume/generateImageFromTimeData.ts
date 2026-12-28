@@ -1,10 +1,9 @@
 import type { Types } from '@cornerstonejs/core';
 import { Enums } from '@cornerstonejs/core';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.dynamicVolume.generateImageFromTimeData'
-);
+import {
+  getRequestedDimensionGroups,
+  requireDimensionGroupData,
+} from './dimensionGroupData';
 
 /**
  * Helper function to sum scalar data over specified dimension groups.
@@ -87,8 +86,39 @@ const operationFunctions = {
 };
 
 /**
+ * The operation and the dimension groups of a request, once it is sure that each
+ * group has all its voxels.
+ */
+function resolveOperation(
+  dynamicVolume: Types.IDynamicImageVolume,
+  operation: Enums.GenerateImageType,
+  options: { dimensionGroupNumbers?: number[]; frameNumbers?: number[] }
+) {
+  const dimensionGroups = getRequestedDimensionGroups(dynamicVolume, options);
+
+  if (dimensionGroups.length <= 1) {
+    throw new Error('Please provide two or more dimension groups');
+  }
+
+  const operationFunction = operationFunctions[operation];
+
+  if (!operationFunction) {
+    throw new Error(`Unsupported operation: ${operation}`);
+  }
+
+  requireDimensionGroupData(dynamicVolume, dimensionGroups);
+
+  return { dimensionGroups, operationFunction };
+}
+
+/**
  * Generates an array of scalar data for a series of dimension groups from a 4D volume,
  * performing AVERAGE, SUM or SUBTRACT operations.
+ *
+ * Every group must be fully loaded: a voxel that is not there yet would count as
+ * 0. Ask `dynamicVolume.isDimensionGroupLoaded(dimensionGroupNumber)` first, and
+ * again at each `DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED` of the volume. At
+ * `IMAGE_VOLUME_LOADING_COMPLETED` the load has ended, but images can have failed.
  *
  * @param dynamicVolume - volume to compute dimension group data from
  * @param operation - operation to perform on dimension group data, operations include
@@ -98,7 +128,8 @@ const operationFunctions = {
  * if left empty, all dimension groups will be used
  * @param options.frameNumbers - @deprecated Use dimensionGroupNumbers instead
  * @returns {Float32Array} The resulting array after performing the operation
- * @throws {Error} If the operation is not supported or if invalid dimension group numbers are provided
+ * @throws {Error} If the operation is not supported, if invalid dimension group numbers are provided,
+ * or if one of the groups is not fully loaded or has no image of a slice
  */
 function generateImageFromTimeData(
   dynamicVolume: Types.IDynamicImageVolume,
@@ -108,34 +139,13 @@ function generateImageFromTimeData(
     frameNumbers?: number[];
   }
 ): Float32Array {
-  const { dimensionGroupNumbers, frameNumbers } = options;
-
-  if (frameNumbers) {
-    cs3dLogger.warn(
-      'Warning: frameNumbers parameter is deprecated. Please use dimensionGroupNumbers instead.'
-    );
-  }
-
-  // Create array of dimension group numbers (1-based) if not provided
-  const dimensionGroups =
-    dimensionGroupNumbers ||
-    frameNumbers ||
-    Array.from({ length: dynamicVolume.numDimensionGroups }, (_, i) => i + 1);
-
-  if (dimensionGroups.length <= 1) {
-    throw new Error('Please provide two or more dimension groups');
-  }
-
+  const { dimensionGroups, operationFunction } = resolveOperation(
+    dynamicVolume,
+    operation,
+    options
+  );
   const voxelManager = dynamicVolume.voxelManager;
-  const arrayLength = voxelManager.getScalarDataLength();
-
-  const operationFunction = operationFunctions[operation];
-
-  if (!operationFunction) {
-    throw new Error(`Unsupported operation: ${operation}`);
-  }
-
-  const resultArray = new Float32Array(arrayLength);
+  const resultArray = new Float32Array(voxelManager.getScalarDataLength());
   operationFunction(voxelManager, dimensionGroups, (index, value) => {
     resultArray[index] = value;
   });
@@ -145,7 +155,9 @@ function generateImageFromTimeData(
 
 /**
  * Updates the scalar data for a target volume based on a series of dimension groups
- * from a 4D volume, performing AVERAGE, SUM or SUBTRACT operations.
+ * from a 4D volume, performing AVERAGE, SUM or SUBTRACT operations. Every group
+ * must be fully loaded, as for `generateImageFromTimeData`. When this throws, the
+ * target volume is unchanged.
  *
  * @param dynamicVolume - volume to compute dimension group data from
  * @param operation - operation to perform on dimension group data, operations include
@@ -155,7 +167,8 @@ function generateImageFromTimeData(
  * if left empty, all dimension groups will be used
  * @param options.frameNumbers - @deprecated Use dimensionGroupNumbers instead
  * @param options.targetVolume - the volume to update with the result of the operation
- * @throws {Error} If no target volume is provided or if the operation is not supported
+ * @throws {Error} If no target volume is provided, if the operation is not supported, or if one of the
+ * groups is not fully loaded or has no image of a slice
  */
 function updateVolumeFromTimeData(
   dynamicVolume: Types.IDynamicImageVolume,
@@ -166,36 +179,19 @@ function updateVolumeFromTimeData(
     targetVolume: Types.IImageVolume;
   }
 ): void {
-  const { dimensionGroupNumbers, frameNumbers, targetVolume } = options;
+  const { targetVolume } = options;
 
   if (!targetVolume) {
     throw new Error('A target volume must be provided');
   }
 
-  if (frameNumbers) {
-    cs3dLogger.warn(
-      'Warning: frameNumbers parameter is deprecated. Please use dimensionGroupNumbers instead.'
-    );
-  }
-
-  // Create array of dimension group numbers (1-based) if not provided
-  const dimensionGroups =
-    dimensionGroupNumbers ||
-    frameNumbers ||
-    Array.from({ length: dynamicVolume.numDimensionGroups }, (_, i) => i + 1);
-
-  if (dimensionGroups.length <= 1) {
-    throw new Error('Please provide two or more dimension groups');
-  }
-
+  const { dimensionGroups, operationFunction } = resolveOperation(
+    dynamicVolume,
+    operation,
+    options
+  );
   const voxelManager = dynamicVolume.voxelManager;
   const targetVoxelManager = targetVolume.voxelManager;
-
-  const operationFunction = operationFunctions[operation];
-
-  if (!operationFunction) {
-    throw new Error(`Unsupported operation: ${operation}`);
-  }
 
   operationFunction(voxelManager, dimensionGroups, (index, value) => {
     targetVoxelManager.setAtIndex(index, value);

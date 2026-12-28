@@ -1,0 +1,76 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "rendering.strictZSpacingForVolumeViewport: its name in 6.0 is rendering.strictSliceSpacing; init and setConfiguration still read the 5.x name when the new one is not given, and getConfiguration() holds only the new one"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "rendering.strictZSpacingForVolumeViewport: its name in 6.0 is rendering.strictSliceSpacing; init and setConfiguration still read the 5.x name when the new one is not given, and getConfiguration() holds only the new one"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "init: the key rendering.strictZSpacingForVolumeViewport: the object has strictSliceSpacing already, rendering.strictSliceSpacing wins over the 5.x key, also when it is false: keep the value you mean in strictSliceSpacing and delete the 5.x key"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "30",
+        "rule": "rendering.strictZSpacingForVolumeViewport: its name in 6.0 is rendering.strictSliceSpacing; init and setConfiguration still read the 5.x name when the new one is not given, and getConfiguration() holds only the new one"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "32",
+        "rule": "utilities: a rest element"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "33",
+        "rule": "utilities: a computed key"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "36",
+        "rule": "rendering.strictZSpacingForVolumeViewport: its name in 6.0 is rendering.strictSliceSpacing; init and setConfiguration still read the 5.x name when the new one is not given, and getConfiguration() holds only the new one"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "38",
+        "rule": "utilities[name]: a computed name; in 6.0 getCurrentVolumeViewportSlice is getCurrentSliceData and getVolumeViewportsContainingSameVolumes is getViewportsWithSameVolumes; the 5.x names are deprecated aliases"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "39",
+        "rule": "utilities[`getClosest${name}`]: a computed name; in 6.0 getClosestImageIdForStackViewport is getClosestSourceImageId; the 5.x name is a deprecated alias"
+      },
+      "count": 1
+    }
+  ]
+}

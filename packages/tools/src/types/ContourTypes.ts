@@ -17,6 +17,9 @@ export type BaseContourStyle = {
   renderFill?: boolean;
   /** fill alpha */
   fillAlpha?: number;
+  /** draw a contour of a single point as a circle with a cross; without it
+   * such a contour draws nothing */
+  renderOnePointAsCrosshairs?: boolean;
 };
 
 /**
@@ -60,6 +63,10 @@ export type ContourStyle = BaseContourStyle &
  * Contour segmentation data
  */
 export type ContourSegmentationData = {
+  /** The original series, including slices with no contour. */
+  referencedImageIds?: string[];
+  /** One frame for all contours in the segmentation. */
+  FrameOfReferenceUID?: string;
   // Ids of the contourSets that are part of this segmentation
   // in the cache
   geometryIds?: string[];

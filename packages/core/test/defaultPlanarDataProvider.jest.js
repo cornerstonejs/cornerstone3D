@@ -8,18 +8,15 @@ jest.mock('../src/loaders/imageLoader', () => ({
   loadAndCacheImage: jest.fn(async (imageId) => ({ imageId })),
 }));
 
-jest.mock(
-  '../src/RenderingEngine/GenericViewport/genericViewportDisplaySetAccess',
-  () => ({
-    __esModule: true,
-    getGenericViewportPlanarDisplaySet: jest.fn(),
-  })
-);
+jest.mock('../src/RenderingEngine/Viewports/displaySetAccess', () => ({
+  __esModule: true,
+  getVolumeOrImageDisplaySet: jest.fn(),
+}));
 
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import { createAndCacheVolume } from '../src/loaders/volumeLoader';
-import { getGenericViewportPlanarDisplaySet } from '../src/RenderingEngine/GenericViewport/genericViewportDisplaySetAccess';
-import { DefaultPlanarDataProvider } from '../src/RenderingEngine/GenericViewport/Planar/DefaultPlanarDataProvider';
+import { getVolumeOrImageDisplaySet } from '../src/RenderingEngine/Viewports/displaySetAccess';
+import { DefaultPlanarDataProvider } from '../src/RenderingEngine/Viewports/Planar/DefaultPlanarDataProvider';
 import { coreLog } from '../src/utilities/logger';
 
 const DATA_ID = 'display-set-1';
@@ -29,7 +26,7 @@ function makeImageIds(count) {
 }
 
 function registerDataSet(dataSet) {
-  getGenericViewportPlanarDisplaySet.mockReturnValue(dataSet);
+  getVolumeOrImageDisplaySet.mockReturnValue(dataSet);
 }
 
 function mockVolume(imageIds) {
@@ -46,16 +43,18 @@ describe('DefaultPlanarDataProvider', () => {
 
   describe('volume-slice payloads', () => {
     it('remaps initialImageIdIndex when the volume reorders the imageIds', async () => {
-      // The registered dataSet carries the caller's ordering; the cached volume
-      // sorts by position along the scan axis, here the exact reverse.
+      // The registered dataSet carries the caller's ordering, which the index
+      // of the mount indexes; the cached volume sorts by position along the
+      // scan axis, here the exact reverse.
       const dataSetImageIds = makeImageIds(30);
-      registerDataSet({ imageIds: dataSetImageIds, initialImageIdIndex: 12 });
+      registerDataSet({ imageIds: dataSetImageIds });
       mockVolume([...dataSetImageIds].reverse());
 
       const provider = new DefaultPlanarDataProvider();
       const payload = await provider.load(DATA_ID, {
         orientation: 'acquisition',
-        renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+        initialImageIdIndex: 12,
+        renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
         volumeId: 'volume-1',
       });
 
@@ -70,13 +69,14 @@ describe('DefaultPlanarDataProvider', () => {
 
     it('keeps the index unchanged when the volume preserves the ordering', async () => {
       const dataSetImageIds = makeImageIds(10);
-      registerDataSet({ imageIds: dataSetImageIds, initialImageIdIndex: 3 });
+      registerDataSet({ imageIds: dataSetImageIds });
       mockVolume([...dataSetImageIds]);
 
       const provider = new DefaultPlanarDataProvider();
       const payload = await provider.load(DATA_ID, {
         orientation: 'acquisition',
-        renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+        initialImageIdIndex: 3,
+        renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
         volumeId: 'volume-1',
       });
 
@@ -85,7 +85,7 @@ describe('DefaultPlanarDataProvider', () => {
 
     it('warns and keeps the original index when the imageId is not in the volume', async () => {
       const dataSetImageIds = makeImageIds(10);
-      registerDataSet({ imageIds: dataSetImageIds, initialImageIdIndex: 3 });
+      registerDataSet({ imageIds: dataSetImageIds });
       mockVolume(makeImageIds(10).map((id) => `${id}-other`));
       const warnSpy = jest
         .spyOn(
@@ -98,7 +98,8 @@ describe('DefaultPlanarDataProvider', () => {
         const provider = new DefaultPlanarDataProvider();
         const payload = await provider.load(DATA_ID, {
           orientation: 'acquisition',
-          renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+          initialImageIdIndex: 3,
+          renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
           volumeId: 'volume-1',
         });
 
@@ -119,7 +120,7 @@ describe('DefaultPlanarDataProvider', () => {
       const provider = new DefaultPlanarDataProvider();
       const payload = await provider.load(DATA_ID, {
         orientation: 'acquisition',
-        renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+        renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
         volumeId: 'volume-1',
       });
 
@@ -127,15 +128,36 @@ describe('DefaultPlanarDataProvider', () => {
     });
   });
 
-  describe('image payloads', () => {
-    it('keeps the dataSet ordering and index on the image branch', async () => {
-      const dataSetImageIds = makeImageIds(5);
-      registerDataSet({ imageIds: dataSetImageIds, initialImageIdIndex: 2 });
+  describe('the descriptor of the mount', () => {
+    it('loads the descriptor that the viewport read for the mount, without reading the registry', async () => {
+      const dataSetImageIds = makeImageIds(4);
+      registerDataSet({ imageIds: makeImageIds(9) });
 
       const provider = new DefaultPlanarDataProvider();
       const payload = await provider.load(DATA_ID, {
         orientation: 'acquisition',
-        renderMode: ActorRenderMode.VTK_IMAGE,
+        initialImageIdIndex: 1,
+        renderMode: PlanarRenderModeId.VTK_FRAME,
+        volumeId: undefined,
+        descriptor: { imageIds: dataSetImageIds },
+      });
+
+      expect(getVolumeOrImageDisplaySet).not.toHaveBeenCalled();
+      expect(payload.imageIds).toEqual(dataSetImageIds);
+      expect(payload.image.imageId).toBe('wadors:image-1');
+    });
+  });
+
+  describe('image payloads', () => {
+    it('keeps the dataSet ordering and index on the image branch', async () => {
+      const dataSetImageIds = makeImageIds(5);
+      registerDataSet({ imageIds: dataSetImageIds });
+
+      const provider = new DefaultPlanarDataProvider();
+      const payload = await provider.load(DATA_ID, {
+        orientation: 'acquisition',
+        initialImageIdIndex: 2,
+        renderMode: PlanarRenderModeId.VTK_FRAME,
         volumeId: undefined,
       });
 

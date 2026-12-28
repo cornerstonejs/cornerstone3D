@@ -1,15 +1,18 @@
 const info = require('./example-info.json');
 
-module.exports = function buildExampleMarkdown(names, exampleBasePaths) {
+module.exports = function buildExampleMarkdown(names) {
   let markdownResult = '';
 
-  const { examplesByCategory, categories, exampleDescriptions } = info;
+  const { examplesByCategory, categories } = info;
+  const built = new Set(names);
 
   Object.keys(categories).forEach((categoryId) => {
     const category = categories[categoryId];
-    const examples = examplesByCategory[categoryId];
+    const examples = Object.entries(
+      examplesByCategory[categoryId] ?? {}
+    ).filter(([id]) => built.has(id));
 
-    if (!examples) {
+    if (!examples.length) {
       return;
     }
 
@@ -23,11 +26,7 @@ module.exports = function buildExampleMarkdown(names, exampleBasePaths) {
 | -------    | ----------- |
     `;
 
-    Object.keys(examples).forEach((exampleId, index) => {
-      const example = examplesByCategory[categoryId][exampleId];
-      const { name, description } = example;
-      // const examplePath = exampleBasePaths[index]
-
+    examples.forEach(([exampleId, { name, description }]) => {
       const exampleLink = `[${name}](pathname:///live-examples/${exampleId}.html)`;
 
       markdownResult += `| ${exampleLink} | ${description} |\n`;

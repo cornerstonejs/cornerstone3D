@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="380" viewBox="0 0 680 380" role="img" aria-labelledby="mms-before-title mms-before-desc">
+  <title id="mms-before-title">5.x: fragmented rules for measurements and masks</title>
+  <desc id="mms-before-desc">Three viewports, CT, PET and CT + PET, share one frame of reference. In Cornerstone3D 5.x a Length drawn on the CT leaks onto the PET and the CT + PET. A mask made on the CT shows only on the CT; the PET and the CT + PET each need a manual add per viewport. Four rule cards: stack and volume viewports follow different rules (a volume viewport shows every annotation in the frame of reference, a stack viewport only those on its current image); stack and volume labelmaps are separate and wired per viewport; contours are not drawn without an attached contour tool; annotations and segments use different calls for display.</desc>
+  <defs>
+    <radialGradient id="hot">
+      <stop offset="0" stop-color="#fff0c0"/>
+      <stop offset=".35" stop-color="#ffa050"/>
+      <stop offset=".7" stop-color="#e07830" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#e07830" stop-opacity="0"/>
+    </radialGradient>
+    <g id="ct">
+      <rect x=".5" y=".5" width="195" height="125" rx="8" fill="#05090f" stroke="#2b4566"/>
+      <path d="M34 121H162" stroke="#26313d" stroke-width="2"/>
+      <ellipse cx="98" cy="72" rx="76" ry="44" fill="#4f5a66" stroke="#a3aebb" stroke-width="2"/>
+      <ellipse cx="66" cy="68" rx="24" ry="30" fill="#0a0f15"/>
+      <ellipse cx="130" cy="68" rx="24" ry="30" fill="#0a0f15"/>
+      <path d="M58 60l-9 14M74 62l7 16M122 76l-8 10M138 76l9 9" stroke="#26313d" stroke-width="1.2" fill="none"/>
+      <ellipse cx="98" cy="76" rx="13" ry="20" fill="#87929e"/>
+      <circle cx="105" cy="51" r="5" fill="#a6b0bb"/>
+      <circle cx="98" cy="106" r="7" fill="#e8edf2"/>
+      <circle cx="136" cy="58" r="4.5" fill="#a6b0bb"/>
+    </g>
+    <g id="pet">
+      <rect x=".5" y=".5" width="195" height="125" rx="8" fill="#05090f" stroke="#2b4566"/>
+      <ellipse cx="98" cy="72" rx="76" ry="44" fill="#1b110b" stroke="#5a3418" stroke-width="1.5"/>
+      <ellipse cx="98" cy="76" rx="13" ry="18" fill="#8a4016" opacity=".6"/>
+      <circle cx="136" cy="58" r="18" fill="url(#hot)"/>
+    </g>
+    <g id="fu">
+      <use href="#ct"/>
+      <ellipse cx="98" cy="72" rx="76" ry="44" fill="#e07830" opacity=".14"/>
+      <ellipse cx="98" cy="76" rx="13" ry="18" fill="#e07830" opacity=".3"/>
+      <circle cx="136" cy="58" r="18" fill="url(#hot)" opacity=".85"/>
+    </g>
+    <g id="rl" fill="#ffe49a">
+      <path d="M122 48L150 68" stroke="#ffe49a" stroke-width="2.2"/>
+      <circle cx="122" cy="48" r="2.8"/>
+      <circle cx="150" cy="68" r="2.8"/>
+    </g>
+    <path id="mk" d="M58 44C70 40 84 46 86 62S82 94 68 94 46 84 46 70 50 47 58 44Z" fill="#26d08a" fill-opacity=".42" stroke="#7af2b3" stroke-width="1.6"/>
+    <g id="plus" fill="none" stroke="#f08060" stroke-width="1.5">
+      <rect x="9.5" y="100.5" width="17" height="17" rx="3.5" stroke-dasharray="3 2"/>
+      <path d="M18 104.5v9M13.5 109h9"/>
+    </g>
+    <path id="g1" d="M288 27L304 13" stroke="#ffe49a" stroke-width="2"/>
+    <path id="g2" d="M289 21c0-5 4-9 8-9s8 4 8 9-4 8-8 8-8-3-8-8z" fill="#26d08a" fill-opacity=".45" stroke="#7af2b3" stroke-width="1.5"/>
+  </defs>
+  <rect x="1" y="1" width="678" height="378" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+    <rect x="16" y="14" width="46" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/>
+    <text x="39" y="31" font-size="14" font-weight="700" text-anchor="middle" fill="#f08060">5.x</text>
+    <text x="74" y="32" font-size="17" font-weight="700">Fragmented rules<tspan font-size="14" font-weight="400" fill="#9cb4d2"> · CT, PET, and CT + PET share one frame of reference</tspan></text>
+
+    <use href="#ct" x="16" y="50"/>
+    <use href="#pet" x="242" y="50"/>
+    <use href="#fu" x="468" y="50"/>
+    <g font-size="13" font-weight="700">
+      <text x="26" y="69">CT</text>
+      <text x="252" y="69">PET</text>
+      <text x="478" y="69">CT + PET</text>
+    </g>
+
+    <use href="#rl" x="16" y="50"/>
+    <use href="#rl" x="242" y="50"/>
+    <use href="#rl" x="468" y="50"/>
+    <use href="#mk" x="16" y="50"/>
+    <use href="#plus" x="242" y="50"/>
+    <use href="#plus" x="468" y="50"/>
+
+    <path d="M172 118Q262 72 351 96.3" fill="none" stroke="#f08060" stroke-width="2"/>
+    <path d="M358.5 98.4L349.6 100.5L352 91.9Z" fill="#f08060"/>
+    <rect x="336" y="57" width="96" height="22" rx="11" fill="#2e1c22" stroke="#c95d44"/>
+    <text x="384" y="72.5" font-size="13" font-weight="700" text-anchor="middle" fill="#f08060">Leaks to PET</text>
+
+    <path d="M260 168V195H278M486 168V195H468" fill="none" stroke="#f08060" stroke-width="1.5"/>
+    <rect x="278" y="184" width="190" height="22" rx="11" fill="#2e1c22" stroke="#c95d44"/>
+    <text x="373" y="199.5" font-size="13" font-weight="700" text-anchor="middle" fill="#f08060">Manual add per viewport</text>
+
+    <g fill="#2a1920" stroke="#c95d44" stroke-width="1.5">
+      <rect x="16" y="216" width="318" height="70" rx="10"/>
+      <rect x="346" y="216" width="318" height="70" rx="10"/>
+      <rect x="16" y="294" width="318" height="70" rx="10"/>
+      <rect x="346" y="294" width="318" height="70" rx="10"/>
+    </g>
+    <use href="#g1" x="16" y="216"/>
+    <use href="#g2" x="346" y="216"/>
+    <circle cx="312" cy="314" r="8" fill="none" stroke="#7af2b3" stroke-width="1.8"/>
+    <g fill="#ffe49a"><circle cx="628" cy="314" r="3.5"/><circle cx="652" cy="314" r="3.5" fill="#26d08a"/></g>
+    <g font-size="14" font-weight="700">
+      <text x="30" y="240">Stack ≠ Volume rules</text>
+      <text x="360" y="240">Manual per-viewport wiring</text>
+      <text x="30" y="318">Contours need tool group</text>
+      <text x="360" y="318">Separate APIs</text>
+    </g>
+    <g font-size="12.5" fill="#9cb4d2">
+      <text x="30" y="261">Volume: whole frame of reference</text>
+      <text x="30" y="277">Stack: current image only</text>
+      <text x="360" y="261">Separate stack &amp; volume labelmaps</text>
+      <text x="30" y="339">Not drawn without an attached contour tool</text>
+      <text x="360" y="339">Different calls for annotation</text>
+      <text x="360" y="355">vs. segment display</text>
+    </g>
+  </g>
+</svg>

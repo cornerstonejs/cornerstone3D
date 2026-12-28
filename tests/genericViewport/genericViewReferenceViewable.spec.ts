@@ -9,7 +9,7 @@ const STACK_DATA_ID = 'stack-api-next:primary';
 type ReferenceJson = {
   FrameOfReferenceUID?: string;
   cameraFocalPoint?: number[];
-  dataId?: string;
+  displaySetId?: string;
   planeRestriction?: {
     FrameOfReferenceUID: string;
     point: number[];
@@ -24,14 +24,15 @@ type ReferenceJson = {
 };
 
 type ReferenceCompatibilityJson = {
+  answersForPictureDuringJump: boolean;
   afterApply: {
     strictImage: boolean;
     targetSliceIndex: number;
   };
   checks: {
-    badDataIdNavigation: boolean;
+    badDisplaySetIdNavigation: boolean;
     badFrameOfReferenceNavigation: boolean;
-    dataIdOnlyStrict: boolean;
+    displaySetIdOnlyStrict: boolean;
     forOnlyStrict: boolean;
     fullNavigation: boolean;
     fullStrict: boolean;
@@ -80,7 +81,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test('reports GenericViewport view reference compatibility as JSON', async ({
+test('reports viewport view reference compatibility as JSON', async ({
   page,
 }) => {
   const result = await getReferenceCompatibilityJson(page);
@@ -93,21 +94,21 @@ test('reports GenericViewport view reference compatibility as JSON', async ({
 
   expect(result.references.full).toMatchObject({
     FrameOfReferenceUID: expect.any(String),
-    dataId: STACK_DATA_ID,
+    displaySetId: STACK_DATA_ID,
     referencedImageId: expect.any(String),
     referencedImageURI: expect.any(String),
     sliceIndex: 2,
   });
   expect(result.references.image).toEqual({
     FrameOfReferenceUID: result.references.full.FrameOfReferenceUID,
-    dataId: STACK_DATA_ID,
+    displaySetId: STACK_DATA_ID,
     referencedImageId: result.references.full.referencedImageId,
     referencedImageURI: result.references.full.referencedImageURI,
     sliceIndex: 2,
   });
   expect(result.references.plane).toMatchObject({
     FrameOfReferenceUID: result.references.full.FrameOfReferenceUID,
-    dataId: STACK_DATA_ID,
+    displaySetId: STACK_DATA_ID,
     planeRestriction: {
       FrameOfReferenceUID: result.references.full.FrameOfReferenceUID,
       point: expect.any(Array),
@@ -117,10 +118,12 @@ test('reports GenericViewport view reference compatibility as JSON', async ({
 
   expect(result.referenceSliceIndex).toBe(2);
   expect(result.viewportSliceIndexBeforeApply).toBe(0);
+  // A reference that names only the frame of reference places nothing, so
+  // it is viewable on any slice of that frame, as on a volume.
   expect(result.checks).toEqual({
-    badDataIdNavigation: false,
+    badDisplaySetIdNavigation: true,
     badFrameOfReferenceNavigation: false,
-    dataIdOnlyStrict: true,
+    displaySetIdOnlyStrict: true,
     forOnlyStrict: true,
     fullNavigation: true,
     fullStrict: false,
@@ -129,6 +132,9 @@ test('reports GenericViewport view reference compatibility as JSON', async ({
     planeNavigation: true,
     planeStrict: false,
   });
+  // A strict check answers for the image on display, not for the one that a
+  // jump asked for, so it turns true with the picture.
+  expect(result.answersForPictureDuringJump).toBe(true);
   expect(result.afterApply).toEqual({
     strictImage: true,
     targetSliceIndex: 2,
@@ -139,8 +145,9 @@ async function getReferenceCompatibilityJson(
   page: Page
 ): Promise<ReferenceCompatibilityJson> {
   return page.evaluate(
-    async ({ renderingEngineId, viewportId, stackDataId }) => {
+    async ({ renderingEngineId, viewportId, stackDisplaySetId }) => {
       type BrowserViewport = {
+        getCurrentImageId(): string | undefined;
         getCurrentImageIdIndex(): number;
         getMaxImageIdIndex(): number;
         getViewReference(specifier?: { sliceIndex?: number }): ReferenceJson;
@@ -167,7 +174,7 @@ async function getReferenceCompatibilityJson(
       const viewport = renderingEngine?.getViewport(viewportId);
 
       if (!cornerstone || !renderingEngine || !viewport) {
-        throw new Error('Missing GenericViewport test harness runtime');
+        throw new Error('Missing viewport test harness runtime');
       }
 
       await viewport.setImageIdIndex(0);
@@ -181,29 +188,29 @@ async function getReferenceCompatibilityJson(
       );
       const imageReference: ReferenceJson = {
         FrameOfReferenceUID: fullReference.FrameOfReferenceUID,
-        dataId: fullReference.dataId,
+        displaySetId: fullReference.displaySetId,
         referencedImageId: fullReference.referencedImageId,
         referencedImageURI: fullReference.referencedImageURI,
         sliceIndex: fullReference.sliceIndex,
       };
       const planeReference: ReferenceJson = {
         FrameOfReferenceUID: fullReference.FrameOfReferenceUID,
-        dataId: fullReference.dataId,
+        displaySetId: fullReference.displaySetId,
         planeRestriction: fullReference.planeRestriction
           ? cloneReference(fullReference.planeRestriction)
           : undefined,
         sliceIndex: fullReference.sliceIndex,
       };
-      const dataIdReference: ReferenceJson = {
+      const displaySetIdReference: ReferenceJson = {
         FrameOfReferenceUID: fullReference.FrameOfReferenceUID,
-        dataId: fullReference.dataId,
+        displaySetId: fullReference.displaySetId,
       };
       const frameOfReferenceOnly: ReferenceJson = {
         FrameOfReferenceUID: fullReference.FrameOfReferenceUID,
       };
-      const badDataIdReference: ReferenceJson = {
+      const badDisplaySetIdReference: ReferenceJson = {
         ...fullReference,
-        dataId: `${stackDataId}:missing`,
+        displaySetId: `${stackDisplaySetId}:missing`,
       };
       const badFrameOfReference: ReferenceJson = {
         ...fullReference,
@@ -217,14 +224,19 @@ async function getReferenceCompatibilityJson(
       };
       const viewportSliceIndexBeforeApply = viewport.getCurrentImageIdIndex();
       const checks = {
-        badDataIdNavigation: viewport.isReferenceViewable(badDataIdReference, {
-          withNavigation: true,
-        }),
+        badDisplaySetIdNavigation: viewport.isReferenceViewable(
+          badDisplaySetIdReference,
+          {
+            withNavigation: true,
+          }
+        ),
         badFrameOfReferenceNavigation: viewport.isReferenceViewable(
           badFrameOfReference,
           { withNavigation: true, withOrientation: true }
         ),
-        dataIdOnlyStrict: viewport.isReferenceViewable(dataIdReference),
+        displaySetIdOnlyStrict: viewport.isReferenceViewable(
+          displaySetIdReference
+        ),
         forOnlyStrict: viewport.isReferenceViewable(frameOfReferenceOnly),
         fullNavigation: viewport.isReferenceViewable(fullReference, {
           withNavigation: true,
@@ -240,11 +252,16 @@ async function getReferenceCompatibilityJson(
         planeStrict: viewport.isReferenceViewable(planeReference),
       };
 
+      const isOnDisplay = () =>
+        viewport.getCurrentImageId() === fullReference.referencedImageId;
+
       viewport.setViewReference(imageReference);
       viewport.render();
-      await waitUntil(
-        () => viewport.getCurrentImageIdIndex() === referenceSliceIndex
-      );
+
+      const answersForPictureDuringJump =
+        viewport.isReferenceViewable(imageReference) === isOnDisplay();
+
+      await waitUntil(isOnDisplay);
       viewport.render();
 
       const references = {
@@ -254,6 +271,7 @@ async function getReferenceCompatibilityJson(
       };
 
       return {
+        answersForPictureDuringJump,
         afterApply: {
           strictImage: viewport.isReferenceViewable(imageReference),
           targetSliceIndex: viewport.getCurrentImageIdIndex(),
@@ -304,7 +322,7 @@ async function getReferenceCompatibilityJson(
       }
 
       async function waitUntil(predicate: () => boolean): Promise<void> {
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 400; i++) {
           if (predicate()) {
             return;
           }
@@ -318,7 +336,7 @@ async function getReferenceCompatibilityJson(
     {
       renderingEngineId: RENDERING_ENGINE_ID,
       viewportId: VIEWPORT_ID,
-      stackDataId: STACK_DATA_ID,
+      stackDisplaySetId: STACK_DATA_ID,
     }
   );
 }

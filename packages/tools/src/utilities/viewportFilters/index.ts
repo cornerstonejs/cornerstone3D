@@ -1,11 +1,11 @@
 import filterViewportsWithFrameOfReferenceUID from './filterViewportsWithFrameOfReferenceUID';
 import filterViewportsWithToolEnabled from './filterViewportsWithToolEnabled';
-import getViewportIdsWithToolToRender from './getViewportIdsWithToolToRender';
+import getViewportsWithToolToRender from './getViewportsWithToolToRender';
 import filterViewportsWithParallelNormals from './filterViewportsWithParallelNormals';
 
 export {
   filterViewportsWithToolEnabled,
   filterViewportsWithFrameOfReferenceUID,
-  getViewportIdsWithToolToRender,
+  getViewportsWithToolToRender,
   filterViewportsWithParallelNormals,
 };

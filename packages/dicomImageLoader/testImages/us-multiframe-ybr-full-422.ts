@@ -2,36 +2,41 @@ import { Enums, type Types } from '@cornerstonejs/core';
 import { tags } from './us-multiframe-ybr-full-422.wado-rs-tags';
 import type { IWadoRsTest, IWadoUriTest } from './tests.models';
 
+const ULTRASOUND_REGION = {
+  physicalDeltaX: 0.041258670759110834,
+  physicalDeltaY: 0.041258670759110834,
+  physicalUnitsXDirection: 3,
+  physicalUnitsYDirection: 3,
+  regionDataType: 1,
+  regionFlags: 2,
+  regionLocationMaxX1: 788,
+  regionLocationMaxY1: 592,
+  regionLocationMinX0: 11,
+  regionLocationMinY0: 30,
+  regionSpatialFormat: 1,
+};
+
+/** What the legacy metadata provider says, with the tags that the file misses. */
 const CALIBRATION_MODULE = {
   sequenceOfUltrasoundRegions: [
     {
-      physicalDeltaX: 0.041258670759110834,
-      physicalDeltaY: 0.041258670759110834,
-      physicalUnitsXDirection: 3,
-      physicalUnitsYDirection: 3,
+      ...ULTRASOUND_REGION,
       referencePixelX0: null,
       referencePixelY0: null,
       referencePhysicalPixelValueX: undefined,
       referencePhysicalPixelValueY: undefined,
       transducerFrequency: undefined,
-      regionDataType: 1,
-      regionFlags: 2,
-      regionLocationMaxX1: 788,
-      regionLocationMaxY1: 592,
-      regionLocationMinX0: 11,
-      regionLocationMinY0: 30,
-      regionSpatialFormat: 1,
     },
   ],
 };
 
 const EXPECTED_IMAGE: Types.IImage = {
   // @ts-expect-error Extra fields not defined in IImage
-  calibration: CALIBRATION_MODULE,
+  calibration: { sequenceOfUltrasoundRegions: [ULTRASOUND_REGION] },
   color: true,
   columnPixelSpacing: 1,
   columns: 800,
-  dataType: 'Uint8Array',
+  dataType: 'Uint8ClampedArray',
   data: jasmine.any(Object),
   // @ts-expect-error Extra fields not defined in IImage
   decodeTimeInMS: jasmine.any(Number),
@@ -52,13 +57,14 @@ const EXPECTED_IMAGE: Types.IImage = {
     decodeTimeInMS: jasmine.any(Number),
     greenPaletteColorLookupTableData: undefined,
     greenPaletteColorLookupTableDescriptor: undefined,
+    highBit: 7,
     // @ts-expect-error jasmine matcher
     imageId: jasmine.any(String),
     largestPixelValue: 255,
     photometricInterpretation: 'YBR_FULL_422',
     // @ts-expect-error jasmine matcher
-    pixelData: jasmine.any(Uint8Array),
-    pixelDataLength: 960000,
+    pixelData: jasmine.any(Uint8ClampedArray),
+    pixelDataLength: 1440000,
     pixelRepresentation: 0,
     planarConfiguration: 0,
     redPaletteColorLookupTableData: undefined,
@@ -75,10 +81,10 @@ const EXPECTED_IMAGE: Types.IImage = {
   minPixelValue: 0,
   numberOfComponents: 3,
   preScale: undefined,
-  rgba: undefined,
+  rgba: false,
   rowPixelSpacing: 1,
   rows: 600,
-  sizeInBytes: 960000,
+  sizeInBytes: 1440000,
   slope: 1,
   voiLUTFunction: undefined,
   width: 800,
@@ -107,6 +113,8 @@ const WADO_URI_IMAGE_PLANE_MODULE: Types.ImagePlaneModule = {
   rows: 600,
   sliceLocation: undefined,
   sliceThickness: undefined,
+  spacingBetweenSlices: undefined,
+  hasPixelSpacing: false,
   usingDefaultValues: true,
 };
 // Should be `Types.ImagePixelModule` the actual metadata doesn't conform to it.
@@ -146,10 +154,12 @@ const MULTIFRAME_MODULE = {
 };
 const TEST_NAME = 'US Multiframe YBR Full 422';
 
+// The RGB values of the frames, computed from the file with the equations of
+// PS3.3 C.7.6.3.1.2 outside of the loader.
 const FRAME_1_PIXEL_DATA_HASH =
-  '969155018b2b569d530b22bfdc537650c7162c56bad3783f1d1ecab2d558abf0';
+  '61a7604d8c642293c8eef82bbed95e82125f3c9e940d46ee029001d357f3a0b3';
 const FRAME_78_PIXEL_DATA_HASH =
-  '31f6c10f923f9b970dc81e7bd6b2a68376abceeb47b91efa6ea481391df1c6c0';
+  '802c5dd537f7adff670e09538f026df26818278cf695f9ab2b818f6329649411';
 
 export const WADOURI_TEST: IWadoUriTest = {
   name: TEST_NAME,

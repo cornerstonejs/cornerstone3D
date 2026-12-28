@@ -1,4 +1,5 @@
 import transformWorldToIndex from './transformWorldToIndex';
+import { getViewportVolume } from './getViewportDimensionGroup';
 import transformIndexToWorld from './transformIndexToWorld';
 import uuidv4 from './uuidv4';
 import { createLocalVolume } from '../loaders/volumeLoader';
@@ -7,6 +8,7 @@ import type {
   AABB3,
   PixelDataTypedArray,
   PixelDataTypedArrayString,
+  IViewport,
   Point3,
 } from '../types';
 
@@ -17,12 +19,17 @@ function createSubVolume(
   referencedVolumeId: string,
   boundsIJK: AABB3,
   options: {
+    viewport?: IViewport;
     targetBuffer?: {
       type: PixelDataTypedArrayString;
     };
   } = {}
 ) {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
+  const source = cache.getVolume(referencedVolumeId);
+  const referencedVolume =
+    source && options.viewport
+      ? getViewportVolume(options.viewport, source)
+      : source;
 
   if (!referencedVolume) {
     throw new Error(
@@ -69,13 +76,16 @@ function createSubVolume(
         : undefined,
   };
 
+  // Read the source first: a large one can fail to give its voxels in one array,
+  // and then no sub-volume stays in the cache.
+  const refVolumeData =
+    referencedVolume.voxelManager.getCompleteScalarDataArray() as PixelDataTypedArray;
+
   const subVolume = createLocalVolume(uuidv4(), subVolumeOptions);
 
   const subVolumeData = subVolume.voxelManager.getCompleteScalarDataArray();
   const subVolumeSliceSize = dimensions[0] * dimensions[1];
   const refVolumeSliceSize = refVolumeDim[0] * refVolumeDim[1];
-  const refVolumeData =
-    referencedVolume.voxelManager.getCompleteScalarDataArray() as PixelDataTypedArray;
 
   for (let z = 0; z < dimensions[2]; z++) {
     for (let y = 0; y < dimensions[1]; y++) {
@@ -109,8 +119,8 @@ function createSubVolume(
   }
 
   subVolume.voxelManager.setCompleteScalarDataArray(subVolumeData);
-
-  // cache.putVolumeSync(subVolume.volumeId, subVolume);
+  // The copied values are in the same unit, for example SUV.
+  subVolume.scaling = referencedVolume.scaling;
 
   return subVolume;
 }

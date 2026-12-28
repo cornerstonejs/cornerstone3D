@@ -115,9 +115,11 @@ describe('getCalibratedUnits', function () {
       points = [
         [0, 0, 0],
         [3, 10, 0],
-      ]
+      ],
+      viewPlaneNormal = [0, 0, -1]
     ) => {
       const annotation = {
+        metadata: { viewPlaneNormal },
         data: {
           handles: { points },
           cachedStats: { target: {} },
@@ -133,6 +135,7 @@ describe('getCalibratedUnits', function () {
             },
           }),
           _calculateHeight: HeightTool.prototype._calculateHeight,
+          _getHeightAxis: HeightTool.prototype._getHeightAxis,
           _isInsideVolume: () => true,
         },
         annotation,
@@ -167,7 +170,8 @@ describe('getCalibratedUnits', function () {
         [
           [0, 0, 0],
           [3, 0, 10],
-        ]
+        ],
+        [0, -1, 0]
       );
       expect(height).toBeCloseTo(10, 6);
     });

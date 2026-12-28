@@ -1,9 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -11,7 +11,6 @@ import {
   setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import { viewportSupportsStackCompatibility } from '../../src/utilities/viewportCapabilities';
 
 // This is for debugging purposes
 console.warn(
@@ -41,16 +40,18 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 
 const imageSliceSync = 'IMAGE_SLICE_SYNCHRONIZER_ID';
 const renderingEngineId = 'myRenderingEngine';
+const stackDisplaySetId = 'imageSliceSynchronization:stack';
+const volumeDisplaySetId = 'imageSliceSynchronization:volume';
 const viewportIds = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_VOLUME_1',
+  'CT_ACQUISITION_1',
+  'CT_ACQUISITION_2',
+  'CT_ACQUISITION_3',
 ];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Image Slice Synchronization of Stack and  Volume Viewports',
-  'This example demonstrates how to synchronize the image slice of a stack viewport (first two) with the image slice of a volume viewport (right most) or another stack viewport. When you scroll through the stack, the other viewports will scroll to the same image slice. Each viewport can be source or target of the synchronization.'
+  'Synchronize slices',
+  'Scroll any of the three views to move the others to the matching slice.'
 );
 
 const size = '512px';
@@ -166,17 +167,17 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element1,
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element2,
     },
     {
       viewportId: viewportIds[2],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.ACQUISITION,
@@ -192,18 +193,22 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId)
   );
 
-  const vp1 = renderingEngine.getViewport(viewportIds[0]);
-  const vp2 = renderingEngine.getViewport(viewportIds[1]);
+  const vp1 = renderingEngine.getViewport<PlanarViewport>(viewportIds[0]);
+  const vp2 = renderingEngine.getViewport<PlanarViewport>(viewportIds[1]);
 
-  if (
-    !viewportSupportsStackCompatibility(vp1) ||
-    !viewportSupportsStackCompatibility(vp2)
-  ) {
-    throw new Error('Image slice sync requires stack-compatible viewports');
-  }
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds,
+  });
 
-  await vp1.setStack(imageIds);
-  await vp2.setStack(imageIds, 50);
+  await vp1.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
+  await vp2.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
+  await vp2.setImageIdIndex(50);
 
   cornerstoneTools.utilities.stackPrefetch.enable(vp1.element);
   cornerstoneTools.utilities.stackPrefetch.enable(vp2.element);
@@ -216,7 +221,16 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportIds[2]]);
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  const vp3 = renderingEngine.getViewport<PlanarViewport>(viewportIds[2]);
+
+  await vp3.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

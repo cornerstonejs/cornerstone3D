@@ -17,18 +17,15 @@ function generateLinearModalityLUT(slope, intercept) {
 }
 
 function generateNonLinearModalityLUT(modalityLUT) {
-  const minValue = modalityLUT.lut[0];
-  const maxValue = modalityLUT.lut[modalityLUT.lut.length - 1];
-  const maxValueMapped = modalityLUT.firstValueMapped + modalityLUT.lut.length;
-
-  return (storedPixelValue) => {
-    if (storedPixelValue < modalityLUT.firstValueMapped) {
-      return minValue;
-    } else if (storedPixelValue >= maxValueMapped) {
-      return maxValue;
-    }
-
-    return modalityLUT.lut[storedPixelValue];
+  const { lut, firstValueMapped = 0 } = modalityLUT;
+  return (value: number) => {
+    const index = Math.max(
+      0,
+      Math.min(lut.length - 1, value - firstValueMapped)
+    );
+    const left = Math.floor(index);
+    if (left === index) return lut[left];
+    return lut[left] + (lut[left + 1] - lut[left]) * (index - left);
   };
 }
 

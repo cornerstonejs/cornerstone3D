@@ -1,5 +1,5 @@
 import { BaseTool } from './base';
-import { getEnabledElement } from '@cornerstonejs/core';
+import { getEnabledElement, PlanarViewport } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { mat4, vec3 } from 'gl-matrix';
@@ -22,7 +22,7 @@ const DIRECTIONS = {
  *
  */
 class VolumeRotateTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   _configuration: unknown;
 
   constructor(
@@ -111,7 +111,11 @@ class VolumeRotateTool extends BaseTool {
       focalPoint: newFocalPoint,
     });
 
-    viewport.render();
+    if (viewport instanceof PlanarViewport) {
+      viewport.render({ interactive: true });
+    } else {
+      viewport.render();
+    }
   }
 }
 

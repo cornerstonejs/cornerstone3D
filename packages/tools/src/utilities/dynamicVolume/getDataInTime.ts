@@ -1,16 +1,18 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities, cache } from '@cornerstonejs/core';
 import { getVoxelOverlap } from '../segmentation/utilities';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.dynamicVolume.getDataInTime'
-);
+import {
+  getRequestedDimensionGroups,
+  requireDimensionGroupData,
+} from './dimensionGroupData';
 
 /**
  * Gets the scalar data for a series of dimension groups for either a single
  * coordinate or a segmentation mask, it will return the an array of scalar
  * data for a single coordinate or an array of arrays for a segmentation.
+ *
+ * Every group must hold the slices that are read, that of the coordinate or those
+ * under the mask. A slice that is still loading, or that failed, has no values.
  *
  * @param dynamicVolume - 4D volume to compute dimension group data from
  * @param options - dimensionGroupNumbers: which dimension groups to use (1-based), if left
@@ -18,7 +20,12 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  *        Note: dimensionGroupNumber starts at 1 in 4D DICOM specification
  * maskVolumeId: segmentationId to get dimension group data of
  * worldCoordinate: world coordinate to get dimension group data of
- * @returns
+ * @returns For a coordinate, its value in each requested group. For a mask
+ * `[values, ijkCoords]`: `ijkCoords[n]` is the index of a marked voxel in the mask,
+ * and `values[n]` has its value in each requested group. When the mask has another
+ * grid, this is the mean of the voxels of the volume that lie under the voxel of
+ * the mask, or NaN when there are none.
+ * @throws {Error} If one of the groups does not hold a slice that is read, or does not exist
  */
 function getDataInTime(
   dynamicVolume: Types.IDynamicImageVolume,
@@ -33,16 +40,7 @@ function getDataInTime(
   let dataInTime;
 
   // if dimensionGroupNumbers is not provided, all dimension groups are selected (1-based)
-  const dimensionGroups =
-    options.dimensionGroupNumbers ||
-    options.frameNumbers ||
-    Array.from({ length: dynamicVolume.numDimensionGroups }, (_, i) => i + 1);
-
-  if (options.frameNumbers) {
-    cs3dLogger.warn(
-      'Warning: frameNumbers parameter is deprecated. Please use dimensionGroupNumbers instead.'
-    );
-  }
+  const dimensionGroups = getRequestedDimensionGroups(dynamicVolume, options);
 
   // You only need to provide either maskVolumeId OR worldCoordinate.
   // Throws error if neither maskVolumeId or worldCoordinate is given,
@@ -98,6 +96,8 @@ function _getDimensionGroupDataCoordinate(dimensionGroups, coordinate, volume) {
     throw new Error('outside bounds');
   }
 
+  requireDimensionGroupData(volume, dimensionGroups, [index[2]]);
+
   // calculate offset for index
   const yMultiple = dimensions[0];
   const zMultiple = dimensions[0] * dimensions[1];
@@ -152,6 +152,14 @@ function _getDimensionGroupDataMask(
   // if the segmentation mask is the same size as the dynamic volume (one dimension group)
   // means we can just return the scalar data for the non-zero voxels
   if (isSameVolume) {
+    const [columns, rows] = segmentationVolume.dimensions;
+
+    requireDimensionGroupData(
+      dynamicVolume,
+      dimensionGroups,
+      new Set(nonZeroVoxelIndices.map((i) => Math.floor(i / (columns * rows))))
+    );
+
     for (let i = 0; i < nonZeroVoxelIndices.length; i++) {
       const valuesInTime = [];
       const index = nonZeroVoxelIndices[i];
@@ -174,6 +182,7 @@ function _getDimensionGroupDataMask(
   // then we need to consider each voxel in the segmentation mask and check if it
   // overlaps with the other volume, and if so we need to average the values of the
   // overlapping voxels.
+  const checkedSlices = new Set<number>();
   const callback = ({
     pointLPS: segPointLPS,
     value: segValue,
@@ -194,44 +203,43 @@ function _getDimensionGroupDataMask(
       segPointLPS
     );
 
+    const [, , [firstSlice, lastSlice]] = overlapIJKMinMax;
+
+    for (let k = firstSlice; k <= lastSlice; k++) {
+      if (!checkedSlices.has(k)) {
+        requireDimensionGroupData(dynamicVolume, dimensionGroups, [k]);
+        checkedSlices.add(k);
+      }
+    }
+
     // count represents the number of voxels of the dynamic volume that represents
     // one voxel of the segmentation mask
     let count = 0;
-    const perDimensionGroupSum = new Map();
-
-    // Pre-initialize the Map
-    dimensionGroups.forEach((dimensionGroupNumber) =>
-      perDimensionGroupSum.set(dimensionGroupNumber, 0)
-    );
+    // One sum for each requested group, as a group can be requested twice. `map`
+    // would make sums of whole numbers when the groups come as a typed array.
+    const sums = new Array<number>(dimensionGroups.length).fill(0);
 
     const averageCallback = ({ index }) => {
       for (let i = 0; i < dimensionGroups.length; i++) {
-        const value = dynamicVolume.voxelManager.getAtIndexAndDimensionGroup(
+        sums[i] += dynamicVolume.voxelManager.getAtIndexAndDimensionGroup(
           index,
           dimensionGroups[i]
-        );
-        const dimensionGroupNumber = dimensionGroups[i];
-        perDimensionGroupSum.set(
-          dimensionGroupNumber,
-          perDimensionGroupSum.get(dimensionGroupNumber) + value
         );
       }
       count++;
     };
 
-    dynamicVolume.voxelManager.forEach(averageCallback, {
-      imageData: dynamicVolume.imageData,
-      boundsIJK: overlapIJKMinMax,
-    });
+    // forEach takes the two limits of an axis in any order
+    if (overlapIJKMinMax.every(([first, last]) => first <= last)) {
+      dynamicVolume.voxelManager.forEach(averageCallback, {
+        imageData: dynamicVolume.imageData,
+        boundsIJK: overlapIJKMinMax,
+      });
+    }
 
-    // average the values
-    const averageValues = [];
-    perDimensionGroupSum.forEach((sum) => {
-      averageValues.push(sum / count);
-    });
-
-    ijkCoords.push(segPointIJK);
-    nonZeroVoxelValuesInTime.push(averageValues);
+    // The loop over the mask reuses its point for the next voxel.
+    ijkCoords.push([...segPointIJK]);
+    nonZeroVoxelValuesInTime.push(sums.map((sum) => sum / count));
   };
 
   // Since we have the non-zero voxel indices of the segmentation mask,

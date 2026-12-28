@@ -1,0 +1,36 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1" /><title>
+  Cornerstone CT • NLST
+</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #121820;
+    color: white;
+    font: 14px system-ui;
+  }
+  main {
+    display: grid;
+    grid-template-columns: repeat(2, 288px);
+  }
+  main > div {
+    width: 288px;
+    height: 288px;
+    flex: none;
+    background: black;
+  }
+  p {
+    padding: 8px;
+    margin: 0;
+  }
+</style>
+<p>NLST · CT and lung segmentation · CC BY 4.0</p>
+<main>
+  <div id="base"></div>
+  <div id="mask"></div>
+</main>
+<p id="status">Loading</p>
+<script type="module" src="./scan.js"></script>

@@ -1,9 +1,10 @@
 import cache from '../cache/cache';
 import Events from '../enums/Events';
 import MetadataModules from '../enums/MetadataModules';
-import { ImageQualityStatus } from '../enums';
+import { ImageQualityStatus, RequestType } from '../enums';
 import eventTarget from '../eventTarget';
 import genericMetadataProvider from '../utilities/genericMetadataProvider';
+import ProgressiveIterator from '../utilities/ProgressiveIterator';
 import { getBufferConfiguration } from '../utilities/getBufferConfiguration';
 import triggerEvent from '../utilities/triggerEvent';
 import uuidv4 from '../utilities/uuidv4';
@@ -24,7 +25,10 @@ import type {
   RetrieveOptions,
 } from '../types';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
+import imageRetrievalPoolManager from '../requestPool/imageRetrievalPoolManager';
+import { expectedImageQuality } from './retrieveQuality';
 import * as metaData from '../metaData';
+import { applyModalityLUT } from '../utilities/applyModalityLUT';
 import VoxelManagerEnum from '../enums/VoxelManagerEnum';
 import { getConfiguration } from '../init';
 
@@ -84,6 +88,113 @@ function getRequestedImageQualityStatus(
 }
 
 /**
+ * The quality that each request ends with. Consumers share the request of an
+ * image, and one of them can be a reduced stage of a progressive load, which
+ * never becomes the full image that another consumer needs.
+ */
+const expectedQualities = new WeakMap<IImageLoadObject, ImageQualityStatus>();
+
+/**
+ * Lets the download of an image pass the ones that wait before it, when the user
+ * asks for an image that a background load has asked for already. Like the image
+ * loaders, it takes a request without a type for one of the user.
+ */
+function hurryRetrieval(
+  imageId: string,
+  {
+    requestType = RequestType.Interaction,
+    additionalDetails,
+    priority,
+  }: ImageLoaderOptions
+): void {
+  if (requestType === RequestType.Interaction) {
+    imageRetrievalPoolManager.moveToInteraction(
+      imageId,
+      additionalDetails,
+      priority
+    );
+  }
+}
+
+/**
+ * Loads an image with `load`, after the request of another consumer that asks
+ * for a lower quality than these options. The cache holds one request for each
+ * image, so the better one waits for it. The reduced image is delivered
+ * meanwhile, as a step of the iterator of the promise.
+ *
+ * @param signal - once aborted, no better request starts
+ */
+function loadAtRequestedQuality(
+  imageId: string,
+  options: ImageLoaderOptions,
+  load: () => Promise<IImage>,
+  signal?: AbortSignal
+): Promise<IImage> {
+  const quality = expectedImageQuality(options.retrieveOptions);
+  const reduced = options.ignoreCache
+    ? undefined
+    : cache.getImageLoadObject(imageId);
+
+  if (reduced && !cache.isLoaded(imageId)) {
+    hurryRetrieval(imageId, options);
+  }
+
+  if (
+    !reduced ||
+    (expectedQualities.get(reduced) ?? ImageQualityStatus.FULL_RESOLUTION) >=
+      quality
+  ) {
+    return load();
+  }
+
+  const endReducedRequest = () => {
+    if (
+      cache.getImageLoadObject(imageId) === reduced &&
+      !(cache.isLoaded(imageId) && cache.getImage(imageId, quality))
+    ) {
+      cache.setPartialImage(imageId, undefined, true);
+    }
+  };
+
+  if (cache.isLoaded(imageId)) {
+    endReducedRequest();
+    return load();
+  }
+
+  const iterator = new ProgressiveIterator<IImage>('requested quality');
+
+  iterator.generate(async (it) => {
+    let failure: unknown;
+    const image = await reduced.promise.catch((error) => {
+      failure = error;
+      return undefined;
+    });
+
+    if (signal?.aborted) {
+      if (!image) {
+        throw failure;
+      }
+      it.add(image, true);
+      return;
+    }
+
+    if (image?.imageQualityStatus < quality) {
+      it.add(image);
+    }
+    endReducedRequest();
+    it.add(await loadAtRequestedQuality(imageId, options, load, signal), true);
+  });
+
+  const promise = iterator.getDonePromise();
+
+  // A consumer of the iterator learns of a failure there, and leaves this
+  // promise alone.
+  promise.catch(() => undefined);
+
+  return promise;
+}
+
+/**
  * Loads an image using a registered Cornerstone Image Loader.
  *
  * The image loader that is used will be
@@ -122,26 +233,48 @@ function loadImageFromImageLoader(
       promise: Promise.resolve(cachedImage),
     };
 
+    expectedQualities.set(
+      imageLoadObject,
+      expectedImageQuality(options.retrieveOptions)
+    );
     handleImageLoadPromise(imageLoadObject.promise, imageId);
 
     return imageLoadObject;
   }
 
-  // Determine the appropriate image loader based on the image scheme
-  const scheme = imageId.split(':')[0];
-  const loader = imageLoaders[scheme] || unknownImageLoader;
-
-  if (!loader) {
-    throw new Error(
-      `loadImageFromImageLoader: No image loader found for scheme '${scheme}'`
-    );
-  }
-
-  // Load the image using the selected loader
-  const imageLoadObject = loader(imageId, options);
+  const imageLoadObject = requestImage(imageId, options);
+  expectedQualities.set(
+    imageLoadObject,
+    expectedImageQuality(options.retrieveOptions)
+  );
   handleImageLoadPromise(imageLoadObject.promise, imageId);
 
   return imageLoadObject;
+}
+
+/**
+ * Asks the loader that is registered for the scheme of an image. A scheme without
+ * a loader, and a loader that throws, fail the request like a loader that rejects:
+ * the volume or the stage that waits for the image then ends with a failed frame.
+ */
+function requestImage(
+  imageId: string,
+  options: ImageLoaderOptions
+): IImageLoadObject {
+  const scheme = imageId.split(':')[0];
+  const loader = imageLoaders[scheme] || unknownImageLoader;
+
+  try {
+    if (!loader) {
+      throw new Error(
+        `loadImageFromImageLoader: No image loader found for scheme '${scheme}'`
+      );
+    }
+
+    return loader(imageId, options);
+  } catch (error) {
+    return { promise: Promise.reject(error) };
+  }
 }
 
 function handleImageLoadPromise(
@@ -150,6 +283,7 @@ function handleImageLoadPromise(
 ): void {
   Promise.resolve(imagePromise)
     .then((image: IImage) => {
+      applyModalityLUT(image);
       ensureVoxelManager(image);
       triggerEvent(eventTarget, Events.IMAGE_LOADED, { image });
     })
@@ -175,7 +309,10 @@ function ensureVoxelManager(image: IImage): void {
     image.voxelManager = voxelManager;
     image.getPixelData = () =>
       voxelManager.getScalarData() as PixelDataTypedArray;
-    delete image.imageFrame.pixelData;
+    // A loader of images that are not DICOM gives no image frame.
+    if (image.imageFrame) {
+      delete image.imageFrame.pixelData;
+    }
   }
 }
 
@@ -184,6 +321,8 @@ function ensureVoxelManager(image: IImage): void {
  * which will resolve to the loaded image object or fail if an error occurred.
  * The loaded image is not stored in the cache.
  *
+ * When another consumer has a request of a lower quality in flight, the promise
+ * waits for the quality that these options ask for (`loadAndCacheImage`).
  *
  * @param imageId - A Cornerstone Image Object's imageId
  * @param options - Options to be passed to the Image Loader
@@ -198,7 +337,11 @@ export function loadImage(
     throw new Error('loadImage: parameter imageId must not be undefined');
   }
 
-  return loadImageFromImageLoader(imageId, options).promise;
+  return loadAtRequestedQuality(
+    imageId,
+    options,
+    () => loadImageFromImageLoader(imageId, options).promise
+  );
 }
 
 /**
@@ -206,28 +349,46 @@ export function loadImage(
  * which will resolve to the loaded image object or fail if an error occurred.
  * The image is stored in the cache.
  *
+ * Consumers share one request for each image. When the one in flight asks for a
+ * lower quality than these options, such as the lossy stage of a progressive
+ * load, the image is asked for again after it, and the promise resolves with
+ * the better image. Its iterator (`ProgressiveIterator.as`) delivers the reduced
+ * image first.
+ *
  * @param imageId -  A Cornerstone Image Object's imageId
  * @param options - Options to be passed to the Image Loader
+ * @param signal - once aborted, no request starts after the one in flight
  *
  * @returns Image Loader Object
  */
 export function loadAndCacheImage(
   imageId: string,
-  options: ImageLoaderOptions = { priority: 0, requestType: 'prefetch' }
+  options: ImageLoaderOptions = { priority: 0, requestType: 'prefetch' },
+  signal?: AbortSignal
 ): Promise<IImage> {
   if (imageId === undefined) {
     throw new Error(
       'loadAndCacheImage: parameter imageId must not be undefined'
     );
   }
-  const imageLoadObject = loadImageFromImageLoader(imageId, options);
 
-  // if not inside cache, store it
-  if (!cache.getImageLoadObject(imageId)) {
-    cache.putImageLoadObject(imageId, imageLoadObject);
-  }
+  return loadAtRequestedQuality(
+    imageId,
+    options,
+    () => {
+      const imageLoadObject = loadImageFromImageLoader(imageId, options);
 
-  return imageLoadObject.promise;
+      // if not inside cache, store it
+      if (!cache.getImageLoadObject(imageId)) {
+        cache
+          .putImageLoadObject(imageId, imageLoadObject)
+          .catch(() => undefined);
+      }
+
+      return imageLoadObject.promise;
+    },
+    signal
+  );
 }
 
 /**
@@ -303,15 +464,6 @@ export function createAndCacheDerivedImage(
     skipCreateBuffer || isRleRepresentation ? 1 : length
   );
   const derivedImageId = imageId;
-  const referencedImagePlaneMetadata = metaData.get(
-    MetadataModules.IMAGE_PLANE,
-    referencedImageId
-  );
-
-  genericMetadataProvider.add(derivedImageId, {
-    type: MetadataModules.IMAGE_PLANE,
-    metadata: referencedImagePlaneMetadata,
-  });
 
   const referencedImageGeneralSeriesMetadata = metaData.get(
     MetadataModules.GENERAL_SERIES,
@@ -346,7 +498,7 @@ export function createAndCacheDerivedImage(
     },
   });
 
-  const localImage = createAndCacheLocalImage(imageId, {
+  const localImage = cacheLocalImage(imageId, 'new', {
     scalarData: imageScalarData,
     onCacheAdd,
     skipCreateBuffer,
@@ -363,6 +515,15 @@ export function createAndCacheDerivedImage(
     direction: imagePlaneModule.imageOrientationPatient,
     frameOfReferenceUID: imagePlaneModule.frameOfReferenceUID,
     referencedImageId: referencedImageId,
+  });
+
+  // createAndCacheLocalImage stores a plane module built only from the geometry
+  // passed to it. Store the plane of the source after it, so that the derived
+  // image keeps the slice thickness and the spacing between slices: a volume of
+  // a single image takes its depth from them.
+  genericMetadataProvider.add(derivedImageId, {
+    type: MetadataModules.IMAGE_PLANE,
+    metadata: imagePlaneModule,
   });
 
   localImage.referencedImageId = referencedImageId;
@@ -399,26 +560,51 @@ export function createAndCacheDerivedImages(
       'createAndCacheDerivedImages: parameter imageIds must be list of image Ids'
     );
   }
-  const derivedImageIds = [];
-  const images = referencedImageIds.map((referencedImageId, index) => {
-    const newOptions: DerivedImageOptions = {
-      imageId:
-        options?.getDerivedImageId?.(referencedImageId) ||
-        `derived:${uuidv4()}`,
-      ...options,
-    };
-    derivedImageIds.push(newOptions.imageId);
-    return createAndCacheDerivedImage(referencedImageId, {
-      ...newOptions,
-      instanceNumber: index + 1,
+  const images: IImage[] = [];
+
+  try {
+    referencedImageIds.forEach((referencedImageId, index) => {
+      const newOptions: DerivedImageOptions = {
+        imageId:
+          options?.getDerivedImageId?.(referencedImageId) ||
+          `derived:${uuidv4()}`,
+        ...options,
+      };
+      images.push(
+        createAndCacheDerivedImage(referencedImageId, {
+          ...newOptions,
+          instanceNumber: index + 1,
+        })
+      );
     });
-  });
+  } catch (error) {
+    // The cache does not evict a derived image, and the caller gets no ids, so
+    // take back the images of a call that failed, as in a full cache.
+    images
+      .filter(({ imageId }) => cache.getImageLoadObject(imageId))
+      .forEach(({ imageId }) =>
+        cache.removeImageLoadObject(imageId, { force: true })
+      );
+    throw error;
+  }
 
   return images;
 }
 
 export function createAndCacheLocalImage(
   imageId: string,
+  options: LocalImageOptions
+): IImage {
+  return cacheLocalImage(imageId, 'supplied', options);
+}
+
+/**
+ * @param pixels - 'new' when this module made `scalarData` for the image, so
+ * that it holds only zeros
+ */
+function cacheLocalImage(
+  imageId: string,
+  pixels: 'new' | 'supplied',
   options: LocalImageOptions
 ): IImage {
   const {
@@ -461,7 +647,6 @@ export function createAndCacheLocalImage(
   } as ImagePlaneModuleMetadata;
 
   const length = width * height;
-  const numberOfComponents = scalarData.length / length;
 
   let scalarDataToUse;
   if (scalarData) {
@@ -479,17 +664,16 @@ export function createAndCacheLocalImage(
     }
 
     scalarDataToUse = scalarData;
-  } else if (!skipCreateBuffer) {
-    // Todo: need to handle numberOfComponents > 1
+  } else {
     const { TypedArrayConstructor } = getBufferConfiguration(
       targetBuffer?.type,
       length
     );
 
-    const imageScalarData = new TypedArrayConstructor(length);
-
-    scalarDataToUse = imageScalarData;
+    scalarDataToUse = new TypedArrayConstructor(skipCreateBuffer ? 1 : length);
   }
+
+  const numberOfComponents = scalarData ? scalarData.length / length : 1;
 
   // Determine bit depth based on scalarData type
   let bitsAllocated, bitsStored, highBit;
@@ -515,7 +699,7 @@ export function createAndCacheLocalImage(
 
   // Prepare ImagePixelModuleMetadata
   const imagePixelModule = {
-    samplesPerPixel: 1,
+    samplesPerPixel: numberOfComponents,
     photometricInterpretation:
       scalarDataToUse.length > dimensions[0] * dimensions[1]
         ? 'RGB'
@@ -525,6 +709,7 @@ export function createAndCacheLocalImage(
     bitsAllocated,
     bitsStored,
     highBit,
+    pixelRepresentation: scalarDataToUse instanceof Int16Array ? 1 : 0,
   } as ImagePixelModuleMetadata;
 
   const metadata = {
@@ -581,11 +766,14 @@ export function createAndCacheLocalImage(
     voxelManager.setFromScalarData(scalarDataToUse);
   }
 
-  // Calculate min and max pixel values
+  // Calculate min and max pixel values. The first pixel of a blank image tells
+  // both: a search would take longer than all the rest of a new mask.
   let minPixelValue = scalarDataToUse[0];
   let maxPixelValue = scalarDataToUse[0];
+  const isBlank = pixels === 'new' || !scalarData;
+  const searchedPixels = isBlank ? 1 : scalarDataToUse.length;
 
-  for (let i = 1; i < scalarDataToUse.length; i++) {
+  for (let i = 1; i < searchedPixels; i++) {
     if (scalarDataToUse[i] < minPixelValue) {
       minPixelValue = scalarDataToUse[i];
     }
@@ -620,7 +808,7 @@ export function createAndCacheLocalImage(
     // An RLE image has no up-front size (its runs grow as voxels are written),
     // so it is charged the same nominal figure `addInstanceToImage` uses rather
     // than the size of the 1-element stand-in buffer above.
-    sizeInBytes: isRle ? DEFAULT_RLE_SIZE : scalarData.byteLength,
+    sizeInBytes: isRle ? DEFAULT_RLE_SIZE : scalarDataToUse.byteLength,
     referencedImageId,
   } as IImage;
 
@@ -658,7 +846,9 @@ export function cancelLoadImage(imageId: string): void {
   // cancel image loading if in progress
   const imageLoadObject = cache.getImageLoadObject(imageId);
 
-  if (imageLoadObject) {
+  // `cancelFn` is optional: the wadouri and wadors loaders and putImageSync
+  // leave it undefined.
+  if (imageLoadObject?.cancelFn) {
     imageLoadObject.cancelFn();
   }
 }
@@ -677,40 +867,48 @@ export function cancelLoadImages(imageIds: string[]): void {
 }
 
 /**
- * Removes all the ongoing image loads by calling the `cancel` method on each
- * imageLoadObject. If no `cancel` method is available, it will be ignored.
- *
+ * Removes every request that waits in the image load pool, and cancels the
+ * images and the volumes that the requests are for: the `cancelFn` of the load
+ * object of an image, when its loader gives one, and `cancelLoading` of a
+ * volume. A volume that still waits for the headers of its images is not made,
+ * and its promise rejects. Requests that already run go on.
  */
 export function cancelLoadAll(): void {
   const requestPool = imageLoadPoolManager.getRequestPool();
+  const imageIds = new Set<string>();
+  const volumeIds = new Set<string>();
 
-  Object.keys(requestPool).forEach((type: string) => {
-    const requests = requestPool[type];
+  // Read the whole pool first: a volume removes its requests when it cancels.
+  Object.values(requestPool).forEach((requestsByPriority) => {
+    Object.values(requestsByPriority)
+      .flat()
+      .forEach(({ additionalDetails: { imageId, volumeId } }) => {
+        if (imageId) {
+          imageIds.add(imageId as string);
+        }
+        if (volumeId) {
+          volumeIds.add(volumeId as string);
+        }
+      });
+  });
 
-    Object.keys(requests).forEach((priority) => {
-      const requestDetails = requests[priority].pop();
-      if (!requestDetails) {
-        return;
-      }
+  imageIds.forEach((imageId) => {
+    cache.getImageLoadObject(imageId)?.cancelFn?.();
+  });
 
-      const additionalDetails = requestDetails.additionalDetails;
-      const { imageId, volumeId } = additionalDetails;
+  volumeIds.forEach((volumeId) => {
+    const volume = cache.getVolume(volumeId);
 
-      let loadObject;
+    if (volume) {
+      volume.cancelLoading?.();
+    } else {
+      cache.getVolumeLoadObject(volumeId)?.cancelFn?.();
+    }
+  });
 
-      if (imageId) {
-        loadObject = cache.getImageLoadObject(imageId);
-      } else if (volumeId) {
-        loadObject = cache.getVolumeLoadObject(volumeId);
-      }
-      if (loadObject) {
-        loadObject.cancel();
-      }
-    });
-    // resetting the pool types to be empty
+  // TODO: Clear retrieval and decoding queues as well
+  Object.keys(requestPool).forEach((type) => {
     imageLoadPoolManager.clearRequestStack(type);
-
-    // TODO: Clear retrieval and decoding queues as well
   });
 }
 

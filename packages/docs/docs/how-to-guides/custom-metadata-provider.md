@@ -15,6 +15,10 @@ the following core concepts:
 
 ## Introduction
 
+For DICOM images you rarely need this: [Load Images](../tutorials/load-images.md) hands the metadata over
+with one call for each instance. Write a provider for metadata that DICOM does not have, or to answer
+instead of the default.
+
 Cornerstone **DOES NOT** deal with fetching of the metadata. It uses the registered
 metadata providers (in the order of priority) to call each providers passing the `imageId` and
 `type` of the metadata to be fetched. Usually, the metadata provider has a method to add parsed metadata to its cache.
@@ -37,10 +41,12 @@ for scaling factors of PT images.
 We need to store the metadata in a cache, and we need a method to add the metadata.
 
 ```js
+import { utilities as csUtils } from '@cornerstonejs/core';
+
 const scalingPerImageId = {};
 
 function add(imageId, scalingMetaData) {
-  const imageURI = csUtils.imageIdToImageURI(imageId);
+  const imageURI = csUtils.imageIdToURI(imageId);
   scalingPerImageId[imageURI] = scalingMetaData;
 }
 ```
@@ -65,7 +71,7 @@ and it will return the metadata for the `imageId` if it exists in the cache.
 ```js
 function get(type, imageId) {
   if (type === 'scalingModule') {
-    const imageURI = csUtils.imageIdToImageURI(imageId);
+    const imageURI = csUtils.imageIdToURI(imageId);
     return scalingPerImageId[imageURI];
   }
 }
@@ -76,16 +82,18 @@ function get(type, imageId) {
 Finally, we need to register the provider with cornerstone.
 
 ```js title="/src/myCustomProvider.js"
+import { utilities as csUtils } from '@cornerstonejs/core';
+
 const scalingPerImageId = {};
 
 function add(imageId, scalingMetaData) {
-  const imageURI = csUtils.imageIdToImageURI(imageId);
+  const imageURI = csUtils.imageIdToURI(imageId);
   scalingPerImageId[imageURI] = scalingMetaData;
 }
 
 function get(type, imageId) {
   if (type === 'scalingModule') {
-    const imageURI = csUtils.imageIdToImageURI(imageId);
+    const imageURI = csUtils.imageIdToURI(imageId);
     return scalingPerImageId[imageURI];
   }
 }
@@ -94,13 +102,11 @@ export { add, get };
 ```
 
 ```js title="src/registerProvider.js"
-import myCustomProvider from './myCustomProvider';
+import { metaData } from '@cornerstonejs/core';
+import { get } from './myCustomProvider';
 
 const priority = 100;
-cornerstone.metaData.addProvider(
-  myCustomProvider.get.bind(myCustomProvider),
-  priority
-);
+metaData.addProvider(get, priority);
 ```
 
 ## Usage Example
@@ -112,8 +118,39 @@ metadata for the imageId and use it (e.g., to properly show SUV values for tools
 
 ```js
 // Retrieve this metaData
-const imagePlaneModule = cornerstone.metaData.get(
-  'scalingModule',
-  'scheme://imageId'
-);
+const scalingModule = metaData.get('scalingModule', 'scheme://imageId');
 ```
+
+A factor has to be a finite number above 0. Otherwise it is ignored, and the
+values keep the unit of the file, such as Bq/mL. Add the factors before the
+images load, because the image loader applies them.
+
+## Tell whether the pixel size is known
+
+If your provider answers `imagePlaneModule`, let it say whether the file states a
+pixel size. Many files do not, for example photos and some X-rays. A provider
+then usually fills in 1, and nobody can tell this from a real spacing of 1 mm:
+
+```ts
+import { metaData } from '@cornerstonejs/core';
+
+function planeProvider(type: string, imageId: string) {
+  const plane = type === 'imagePlaneModule' && planeOf(imageId);
+  if (!plane) return;
+
+  const known = !!plane.pixelSpacing;
+  const [row, column] = plane.pixelSpacing ?? [1, 1];
+  return {
+    ...plane,
+    pixelSpacing: [row, column],
+    rowPixelSpacing: row,
+    columnPixelSpacing: column,
+    hasPixelSpacing: known,
+  };
+}
+
+metaData.addProvider(planeProvider, 100);
+```
+
+With `hasPixelSpacing: false`, lengths are in `px` and the volume of a segment is a
+number of `voxels`. When the user calibrates the image, they are in mm again.

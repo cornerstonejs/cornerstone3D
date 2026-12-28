@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { eventTarget } from '@cornerstonejs/core';
+import * as dicomParser from 'dicom-parser';
 import { logging } from '@cornerstonejs/utils';
 
 import { metadataForDataset } from '../imageLoader/wadouri/metaData/metaDataProvider';
@@ -246,6 +247,7 @@ describe('wadouri dataSet-layer', () => {
         expect(result.columnPixelSpacing).toBe(0.9);
         expect(result.sliceThickness).toBe(5);
         expect(result.sliceLocation).toBe(12.5);
+        expect(result.hasPixelSpacing).toBe(true);
         expect(result.usingDefaultValues).toBe(false);
       });
 
@@ -264,10 +266,55 @@ describe('wadouri dataSet-layer', () => {
         expect(result.pixelSpacing).toBeUndefined();
         expect(result.rowPixelSpacing).toBe(1);
         expect(result.columnPixelSpacing).toBe(1);
+        expect(result.hasPixelSpacing).toBe(false);
         expect(result.usingDefaultValues).toBe(true);
         expect(result.rowCosines).toBeNull();
         expect(result.columnCosines).toBeNull();
         expect(result.imageOrientationPatient).toBeUndefined();
+      });
+
+      // NM can state a negative value for slices in reverse order.
+      it.each([
+        ['4.5', 4.5],
+        ['-4.5', undefined],
+        ['0', undefined],
+      ])('takes a SpacingBetweenSlices of %s as %s', (value, expected) => {
+        const dataSet = fakeDataSet(
+          { x00180088: value },
+          { x00180088: { length: 1 } }
+        );
+
+        expect(
+          metadataForDataset('imagePlaneModule', 'imageId', dataSet as any)
+            .spacingBetweenSlices
+        ).toBe(expected);
+      });
+
+      it('reads the depth of a slice from the Pixel Measures Sequence', () => {
+        const measures = fakeDataSet(
+          { x00180050: '5', x00180088: '4.5' },
+          { x00180050: { length: 1 }, x00180088: { length: 1 } }
+        );
+        const dataSet = fakeDataSet(
+          {},
+          { x00289110: { items: [{ dataSet: measures }] } }
+        );
+
+        expect(
+          metadataForDataset('imagePlaneModule', 'imageId', dataSet as any)
+        ).toMatchObject({ sliceThickness: 5, spacingBetweenSlices: 4.5 });
+      });
+
+      it.each(['0\\0', '\\'])('takes a spacing of "%s" as none', (spacing) => {
+        const dataSet = fakeDataSet({ x00280030: spacing });
+
+        expect(
+          metadataForDataset('imagePlaneModule', 'imageId', dataSet as any)
+        ).toMatchObject({
+          rowPixelSpacing: 1,
+          columnPixelSpacing: 1,
+          hasPixelSpacing: false,
+        });
       });
     });
 
@@ -794,6 +841,35 @@ describe('wadouri dataSet-layer', () => {
         );
         expect(result.frameTime).toBeCloseTo(33.33);
       });
+
+      it('returns cineRate and numberOfFrames like the wadors provider', () => {
+        const dataSet = fakeDataSet({
+          x00180040: '30',
+          x00280008: '120',
+          x00181063: '33.33',
+        });
+        const result = metadataForDataset(
+          'cineModule',
+          'imageId',
+          dataSet as any
+        );
+        expect(result.cineRate).toBe(30);
+        expect(result.numberOfFrames).toBe(120);
+        expect(result.frameTime).toBeCloseTo(33.33);
+      });
+
+      it('returns undefined fields when the cine tags are absent', () => {
+        const result = metadataForDataset(
+          'cineModule',
+          'imageId',
+          fakeDataSet() as any
+        );
+        expect(result).toStrictEqual({
+          cineRate: undefined,
+          numberOfFrames: undefined,
+          frameTime: undefined,
+        });
+      });
     });
 
     describe('NM_MULTIFRAME_GEOMETRY module', () => {
@@ -830,6 +906,37 @@ describe('wadouri dataSet-layer', () => {
 
         expect(result.isNMReconstructable).toBe(false);
       });
+
+      it.each(['RECON TOMO', 'RECON GATED TOMO'])(
+        'is false and does not throw for %s when Modality is missing',
+        (imageSubType) => {
+          // Real dicom-parser DataSet holding only ImageType (0008,0008), so
+          // dataSet.string('x00080060') returns undefined as for a real file.
+          const imageType = `ORIGINAL\\PRIMARY\\${imageSubType}`;
+          const dataSet = new (dicomParser as any).DataSet(
+            dicomParser.littleEndianByteArrayParser,
+            new TextEncoder().encode(imageType),
+            {
+              x00080008: {
+                tag: 'x00080008',
+                vr: 'CS',
+                length: imageType.length,
+                dataOffset: 0,
+              },
+            }
+          );
+
+          const result = metadataForDataset(
+            'nmMultiframeGeometryModule',
+            'imageId',
+            dataSet
+          );
+
+          expect(result.modality).toBeUndefined();
+          expect(result.imageSubType).toBe(imageSubType);
+          expect(result.isNMReconstructable).toBe(false);
+        }
+      );
     });
 
     describe('PET_ISOTOPE module', () => {
@@ -895,15 +1002,10 @@ describe('wadouri dataSet-layer', () => {
         });
       });
 
-      // NOTE: see "suspected product bugs" in the final report - PET_IMAGE
-      // resolves x00541300/x00181242 to a *string value* first, and uses that
-      // resolved value as the tag argument to floatString/intString, instead of
-      // reading those tags directly. This test characterizes the actual
-      // (surprising) behavior rather than the presumably-intended one.
-      it('characterizes the double-indirection lookup for frameReferenceTime/actualFrameDuration', () => {
+      it('reads frameReferenceTime (DS) and actualFrameDuration (IS) from their own tags', () => {
         const dataSet = fakeDataSet({
-          x00541300: 'x00181242', // value of frameReferenceTime tag reused as a tag name
-          x00181242: '55.5', // this is what actually gets floatString'd
+          x00541300: '12345.678',
+          x00181242: '180000',
         });
 
         const result = metadataForDataset(
@@ -912,12 +1014,8 @@ describe('wadouri dataSet-layer', () => {
           dataSet as any
         );
 
-        // frameReferenceTime = floatString(string('x00541300')) = floatString('x00181242') = 55.5
-        expect(result.frameReferenceTime).toBeCloseTo(55.5);
-        // actualFrameDuration = intString(string('x00181242')) = intString('55.5'),
-        // and tag '55.5' does not exist, so the resolved value is undefined
-        // rather than the (presumably intended) parsed integer duration.
-        expect(result.actualFrameDuration).toBeUndefined();
+        expect(result.frameReferenceTime).toBeCloseTo(12345.678);
+        expect(result.actualFrameDuration).toBe(180000);
       });
 
       it('returns undefined fields when the underlying tags are absent', () => {
@@ -953,6 +1051,31 @@ describe('wadouri dataSet-layer', () => {
 
         expect(result).toEqual(getUSEnhancedRegions(dataSet as any));
         expect(result[0].physicalDeltaX).toBeCloseTo(0.1);
+      });
+
+      it('reads the reference pixel physical values as the doubles they are', () => {
+        // FD elements of a region: 0.5 seconds and -69.5 cm/sec
+        const byteArray = new Uint8Array(16);
+        const view = new DataView(byteArray.buffer);
+        view.setFloat64(0, 0.5, true);
+        view.setFloat64(8, -69.5, true);
+        const region = new (dicomParser as any).DataSet(
+          (dicomParser as any).littleEndianByteArrayParser,
+          byteArray,
+          {
+            x00186028: { tag: 'x00186028', dataOffset: 0, length: 8 },
+            x0018602a: { tag: 'x0018602a', dataOffset: 8, length: 8 },
+          }
+        );
+        const dataSet = fakeDataSet(
+          {},
+          { x00186011: { items: [{ dataSet: region }] } }
+        );
+
+        expect(getUSEnhancedRegions(dataSet as any)[0]).toMatchObject({
+          referencePhysicalPixelValueX: 0.5,
+          referencePhysicalPixelValueY: -69.5,
+        });
       });
 
       it('CALIBRATION returns sequenceOfUltrasoundRegions only for US modality', () => {
@@ -1639,28 +1762,31 @@ describe('wadouri dataSet-layer', () => {
       );
     });
 
-    it('forces samplesPerPixel to 2 for YBR_FULL_422 photometric interpretation', () => {
-      const warnSpy = jest
-        .spyOn(logging.loaderLog.getLogger('wadouri'), 'warn')
-        .mockImplementation(() => {});
-      // rows=1, cols=2 -> with samplesPerPixel forced to 2: pixelsPerFrame=4 bytes/frame (8-bit)
-      const dataSet = dataSetWithPixelData(0, [1, 2, 3, 4, 5, 6, 7, 8], {
-        x00280100: 8,
-        x00280010: 1,
-        x00280011: 2,
-        x00280002: 3, // would be 6 bytes/frame if not overridden to 2
-        x00280004: 'YBR_FULL_422',
-      });
+    it.each(['YBR_FULL_422', 'YBR_PARTIAL_422'])(
+      'forces samplesPerPixel to 2 for %s photometric interpretation',
+      (photometricInterpretation) => {
+        const warnSpy = jest
+          .spyOn(logging.loaderLog.getLogger('wadouri'), 'warn')
+          .mockImplementation(() => {});
+        // rows=1, cols=2 -> with samplesPerPixel forced to 2: pixelsPerFrame=4 bytes/frame (8-bit)
+        const dataSet = dataSetWithPixelData(0, [1, 2, 3, 4, 5, 6, 7, 8], {
+          x00280100: 8,
+          x00280010: 1,
+          x00280011: 2,
+          x00280002: 3, // would be 6 bytes/frame if not overridden to 2
+          x00280004: photometricInterpretation,
+        });
 
-      const frame0 = getUncompressedImageFrame(dataSet as any, 0);
-      const frame1 = getUncompressedImageFrame(dataSet as any, 1);
+        const frame0 = getUncompressedImageFrame(dataSet as any, 0);
+        const frame1 = getUncompressedImageFrame(dataSet as any, 1);
 
-      expect(Array.from(frame0)).toEqual([1, 2, 3, 4]);
-      expect(Array.from(frame1)).toEqual([5, 6, 7, 8]);
-      expect(warnSpy).toHaveBeenCalled();
+        expect(Array.from(frame0)).toEqual([1, 2, 3, 4]);
+        expect(Array.from(frame1)).toEqual([5, 6, 7, 8]);
+        expect(warnSpy).toHaveBeenCalled();
 
-      warnSpy.mockRestore();
-    });
+        warnSpy.mockRestore();
+      }
+    );
 
     it('does not validate that a full frame is available past the start offset (documents current behavior)', () => {
       // Only 2 bytes remain for a frame that should be 4 bytes (2x2x1, 8-bit).
@@ -1843,6 +1969,97 @@ describe('wadouri dataSet-layer', () => {
 
       expect(dataSetCacheManager.getInfo().numberOfDataSetsCached).toBe(0);
       expect(dataSetCacheManager.getInfo().cacheSizeInBytes).toBe(0);
+    });
+  });
+
+  describe('value representations read with real dicom-parser DataSets', () => {
+    /**
+     * Builds a real little endian dicom-parser DataSet, so the typed accessors
+     * (uint16, double, intString, ...) read the encoded bytes the way they do
+     * for a loaded instance. The fake data set above returns values as given
+     * and so cannot show an accessor that does not match the tag's VR.
+     */
+    function realDataSet(
+      entries: Record<string, { vr: string; value: string | number }>
+    ) {
+      const chunks: Uint8Array[] = [];
+      const elements = {};
+      let offset = 0;
+      for (const [tag, { vr, value }] of Object.entries(entries)) {
+        let bytes: Uint8Array;
+        if (vr === 'FD') {
+          bytes = new Uint8Array(8);
+          new DataView(bytes.buffer).setFloat64(0, value as number, true);
+        } else {
+          let text = String(value);
+          if (text.length % 2) {
+            text += ' ';
+          }
+          bytes = new TextEncoder().encode(text);
+        }
+        elements[tag] = { tag, vr, length: bytes.length, dataOffset: offset };
+        chunks.push(bytes);
+        offset += bytes.length;
+      }
+      const byteArray = new Uint8Array(offset);
+      let position = 0;
+      for (const chunk of chunks) {
+        byteArray.set(chunk, position);
+        position += chunk.length;
+      }
+      return new (dicomParser as any).DataSet(
+        dicomParser.littleEndianByteArrayParser,
+        byteArray,
+        elements
+      );
+    }
+
+    it('NM_MULTIFRAME_GEOMETRY parses NumberOfFrames (IS) as text', () => {
+      const dataSet = realDataSet({
+        x00080060: { vr: 'CS', value: 'NM' },
+        x00080008: { vr: 'CS', value: 'ORIGINAL\\PRIMARY\\RECON TOMO' },
+        x00280008: { vr: 'IS', value: '10' },
+      });
+
+      const result = metadataForDataset(
+        'nmMultiframeGeometryModule',
+        'imageId',
+        dataSet
+      );
+
+      expect(result.numberOfFrames).toBe(10);
+    });
+
+    it('PET_IMAGE reads FrameReferenceTime (DS) and ActualFrameDuration (IS)', () => {
+      const dataSet = realDataSet({
+        x00181242: { vr: 'IS', value: '180000' },
+        x00541300: { vr: 'DS', value: '12345.678' },
+      });
+
+      const result = metadataForDataset('petImageModule', 'imageId', dataSet);
+
+      expect(result.frameReferenceTime).toBeCloseTo(12345.678);
+      expect(result.actualFrameDuration).toBe(180000);
+    });
+
+    it('getUSEnhancedRegions reads the reference pixel physical values (FD) as doubles', () => {
+      const regionItem = realDataSet({
+        x00186028: { vr: 'FD', value: 1.5 },
+        x0018602a: { vr: 'FD', value: -2.25 },
+        x0018602c: { vr: 'FD', value: 0.1 },
+        x0018602e: { vr: 'FD', value: 0.2 },
+      });
+      const dataSet = fakeDataSet(
+        {},
+        { x00186011: { items: [{ dataSet: regionItem }] } }
+      );
+
+      const [region] = getUSEnhancedRegions(dataSet as any);
+
+      expect(region.physicalDeltaX).toBeCloseTo(0.1);
+      expect(region.physicalDeltaY).toBeCloseTo(0.2);
+      expect(region.referencePhysicalPixelValueX).toBe(1.5);
+      expect(region.referencePhysicalPixelValueY).toBe(-2.25);
     });
   });
 });

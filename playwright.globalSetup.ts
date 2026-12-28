@@ -13,6 +13,7 @@ function runBuildExamples() {
       './utils/ExampleRunner/build-all-examples-cli.js',
       '--build',
       '--fromRoot',
+      '--test-fixtures',
       '--packages',
       packages,
     ],

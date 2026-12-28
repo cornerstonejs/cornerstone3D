@@ -8,99 +8,55 @@ summary: Feature that prevents modification of specified segments, protecting co
 
 ![](../../../assets/segment-locking.png)
 
-You can lock specific segments in a segmentation to prevent them from being modified by any tools.
+Use the same commands for measurements, segmentations and segments.
+A lock button changes the user lock. It affects every pane and participates
+in undo. Use `setReadOnly` for a restriction controlled by the application.
 
-For example, consider the following image with an overlaid labelmap:
+```ts
+import { context, segmentation, setReadOnly } from '@cornerstonejs/tools';
 
-- Left image: shows `segment index 1`
-- Middle image: shows the result when `segment index 2` is drawn on top of `segment index 1`
-- Right image: shows the result when `segment index 1` is locked and `segment index 2` is drawn on top of `segment index 1`
+const target = { segmentationId, segmentIndex };
+const view = context.forViewport(viewport);
+const segment = segmentation.get(segmentationId)?.segment(segmentIndex);
+segment?.lock();
+console.log(view.inspect(target)?.locked);
+segment?.unlock();
 
-As shown in the locked scenario (right image), when segment index 1 is locked, it cannot be modified by new drawings.
-
-![segment-locking-example]
-
-## API
-
-The locking API has been updated in version 2.x to provide clearer method names and functionality:
-
-```js
-import { segmentation } from '@cornerstonejs/tools';
-
-// Lock/unlock a segment index in a segmentation
-segmentation.locking.setSegmentIndexLocked(
-  segmentationId,
-  segmentIndex,
-  locked
-);
-
-// Get all locked segment indices for a segmentation
-const lockedIndices =
-  segmentation.locking.getLockedSegmentIndices(segmentationId);
-
-// Check if a segment index is locked
-const isLocked = segmentation.locking.isSegmentIndexLocked(
-  segmentationId,
-  segmentIndex
-);
+setReadOnly({ segmentationId }, true);
+const result = view.check('paint', target);
+if (!result.allowed) console.log(result.reason); // readOnly
+setReadOnly({ segmentationId }, false);
 ```
 
-### Example Usage
+A protected segmentation protects its segments and their contours.
+Removing a read-only restriction keeps the user's own locks. To prevent
+gestures only in one pane, use `view.configure({ editing: false })`.
+See [editing and undo](../../../migration-guides/6x/for-agents/6-display-layer.md#keep-editing-simple).
 
-```js
-// Lock segment 1 in a segmentation
-segmentation.locking.setSegmentIndexLocked('segmentation1', 1, true);
+## A locked segment keeps its voxels
 
-// Check if segment 1 is locked
-const isLocked = segmentation.locking.isSegmentIndexLocked('segmentation1', 1);
-console.log(`Segment 1 is ${isLocked ? 'locked' : 'unlocked'}`);
+No edit changes the voxels of a locked segment, on any layer: not the brush,
+the eraser, the scissors, a prediction, or a call from your application. The
+painted segment stops at the edge of the locked one.
 
-// Get all locked segments
-const lockedIndices =
-  segmentation.locking.getLockedSegmentIndices('segmentation1');
-console.log('Locked segment indices:', lockedIndices);
+Undo respects locks too. If the next step would change a locked segment, Undo
+stops there and does not skip to an older step. Unlock the segment to go on.
 
-// Unlock segment 1
-segmentation.locking.setSegmentIndexLocked('segmentation1', 1, false);
-```
+## Choose which segments an edit may overwrite
 
-### Key Changes in Version 2.x
+`overwriteMode` decides what happens to the other segments under an edit:
 
-1. Renamed `getLockedSegments` to `getLockedSegmentIndices` for clarity
-2. The locked state is now stored in the segment data structure:
+| `overwriteMode`   | These lose voxels         | These keep their voxels    |
+| ----------------- | ------------------------- | -------------------------- |
+| `'all'` (default) | all unlocked segments     | locked segments            |
+| `'visible'`       | visible unlocked segments | hidden and locked segments |
+| `'none'`          | none                      | every other segment        |
 
-```js
-{
-  segments: {
-    [segmentIndex]: {
-      locked: boolean,
-      // other segment properties...
-    }
-  }
-}
-```
+A mask can also have labels that belong to no segment, for example when your
+application imports it with only a part of the segment list. `'none'` keeps
+those too. The other modes can replace them.
 
-Note that the locking state applies to the segmentation as a whole, not to specific representations or viewports. If a segment is locked, it will be locked across all viewports and representations.
-
-## Locked segments stop the brush
-
-The brush, the threshold brush and the scissors do not change the voxels of a
-locked segment, on any layer of the segmentation. The painted segment stops at
-the edge of the locked segment, and a locked segment never causes a new
-labelmap layer.
-
-## Protected segments and overlap
-
-The `overwriteMode` setting of the segmentation configuration protects the
-segments that the brush does not overwrite:
-
-| `overwriteMode`   | Segments that the brush overwrites | Protected segments          |
-| ----------------- | ---------------------------------- | --------------------------- |
-| `'all'` (default) | all unlocked segments              | none                        |
-| `'visible'`       | visible unlocked segments          | hidden segments             |
-| `'none'`          | none                               | all other unlocked segments |
-
-```js
+```ts
 import { init } from '@cornerstonejs/tools';
 
 init({
@@ -108,36 +64,48 @@ init({
 });
 ```
 
-When a stroke would overwrite a protected segment that is not locked, the brush
-moves the painted segment to a new labelmap layer, and the two segments overlap.
-The protected segment keeps its voxels. The move and the stroke are one undo
-step.
+This holds for brushes, scissors, thresholds, predictions and
+`segmentation.modifySegment`, which can also take a mode for one call.
+
+To change the mode while the application runs, for example with an "Allow
+overlap" button, set it again:
+
+```ts
+const allowed = segmentation.getOverwriteMode() === 'none';
+segmentation.setOverwriteMode(allowed ? 'all' : 'none');
+```
+
+The new mode holds from the next edit. Whatever has begun keeps its mode: a
+stroke in progress, a running calculation, and a preview until it is accepted
+or rejected. The setting is no undo step, and Undo and Redo do not depend on it.
+
+**The eraser follows it too.** With `'all'` it clears every unlocked segment
+under it. With `'visible'` it leaves the hidden ones. With `'none'` it clears
+only the selected segment.
 
 ## Overlapping segments
 
-Two segments can overlap only when they are on different labelmap layers. To put
-a segment on a layer of its own before a stroke, call
-`segmentation.helpers.moveSegmentToPrivateLabelmap`:
+With `'none'`, a tumor painted inside the liver belongs to both segments. Remove
+the tumor later and the liver is still whole. One labelmap image holds one
+number for each voxel, so the library moves the painted segment to a labelmap
+layer of its own when the overlap starts. The move belongs to the stroke: one
+Undo takes back both.
 
-```js
-import { segmentation } from '@cornerstonejs/tools';
+You do not have to prepare anything. If you want the layer earlier, for example
+because your application writes its mask images itself, ask for it:
 
+```ts
 const labelmapId = segmentation.helpers.moveSegmentToPrivateLabelmap(
   segmentationId,
-  segmentIndex,
-  { recordHistory: true }
+  segmentIndex
 );
 ```
 
-- The function moves the voxels and the binding of the segment to a new layer,
-  and returns the id of that layer.
-- If the segment is already the only segment on its layer, the segment stays on
-  that layer.
-- With `recordHistory: true`, the move is one undo step. Undo puts the segment
-  back on its previous layer.
-- The function triggers `SEGMENTATION_DATA_MODIFIED`.
+- The call returns the ID of the layer that holds the segment, or `undefined`
+  when the move is refused. A segment that is already alone stays where it is.
+- Nothing changes on screen, so the move takes no press of Undo, and Redo keeps
+  working. It belongs to the step before it.
+- The call triggers `SEGMENTATION_DATA_MODIFIED`.
 
-After the move, a stroke of that segment can paint over the other segments,
-unless they are locked. Use `overwriteMode: 'none'` to keep the voxels of the
-other segments under the overlap. The brush uses the same move when a stroke
-would overwrite a protected segment.
+See [Edit segments](../../../migration-guides/6x/for-humans/10-edit-segments.md)
+for examples with each mode.

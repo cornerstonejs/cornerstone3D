@@ -151,44 +151,62 @@ describe('VoxelManager', () => {
     }
   });
 
-  // @bill - fix this please
-  xit('createImageVolumeVoxelManager', () => {
-    const imageIds = ['image1', 'image2', 'image3', 'image4'];
-    const mockCache = {
-      getImage: jest.fn().mockImplementation((imageId) => ({
-        voxelManager: {
-          getScalarData: () => new Uint8Array(dimensions[0] * dimensions[1]),
-        },
-        minPixelValue: 0,
-        maxPixelValue: 255,
-      })),
-    };
-    global.cache = mockCache;
-
-    const map = VoxelManager.createImageVolumeVoxelManager({
-      dimensions,
-      imageIds,
-    });
-    map.setAtIJKPoint(ijkPoint, 128);
-    expect(map.getAtIJKPoint(ijkPoint)).toBe(128);
+  it('createImageVolumeVoxelManager writes through to exactly one cached slice', () => {
+    const [width, height, depth] = dimensions;
+    const slices = Array.from(
+      { length: depth },
+      () => new Uint8Array(width * height)
+    );
+    const imageIds = slices.map((_, k) => 'write-through-' + k);
+    try {
+      slices.forEach((scalarData, k) => {
+        const voxelManager = VoxelManager.createImageVoxelManager({
+          width,
+          height,
+          scalarData,
+          numberOfComponents: 1,
+        });
+        cache.putImageSync(imageIds[k], {
+          imageId: imageIds[k],
+          width,
+          height,
+          voxelManager,
+          getPixelData: () => scalarData,
+          sizeInBytes: scalarData.byteLength,
+        });
+      });
+      const map = VoxelManager.createImageVolumeVoxelManager({
+        dimensions,
+        imageIds,
+        numberOfComponents: 1,
+      });
+      map.setAtIJKPoint(ijkPoint, 128);
+      expect(map.getAtIJKPoint(ijkPoint)).toBe(128);
+      const [i, j] = ijkPoint;
+      expect(slices.map((data) => data[j * width + i])).toEqual([0, 0, 128, 0]);
+    } finally {
+      imageIds.forEach((id) => {
+        if (cache.getImage(id)) cache.removeImageLoadObject(id);
+      });
+    }
   });
 
-  // @bill - fix this please
-  xit('createHistoryVoxelManager', () => {
-    const sourceMap = VoxelManager.createMapVoxelManager({
+  it('createHistoryVoxelManager retains the original label until the edit is reverted', () => {
+    const source = VoxelManager.createMapVoxelManager({
       dimension: dimensions,
     });
-    const historyMap = VoxelManager.createHistoryVoxelManager({
-      sourceVoxelManager: sourceMap,
-    });
+    source.setAtIJKPoint(ijkPoint, 7);
+    const history = VoxelManager.createHistoryVoxelManager(source);
+    history.setAtIJKPoint(ijkPoint, 1);
+    expect(history.getAtIJKPoint(ijkPoint)).toBe(7);
+    expect(source.getAtIJKPoint(ijkPoint)).toBe(1);
 
-    historyMap.setAtIJKPoint(ijkPoint, 1);
-    expect(historyMap.getAtIJKPoint(ijkPoint)).toBe(1);
-    expect(sourceMap.getAtIJKPoint(ijkPoint)).toBe(1);
-
-    historyMap.setAtIJKPoint(ijkPoint, 2);
-    expect(historyMap.getAtIJKPoint(ijkPoint)).toBe(2);
-    expect(sourceMap.getAtIJKPoint(ijkPoint)).toBe(2);
+    history.setAtIJKPoint(ijkPoint, 2);
+    expect(history.getAtIJKPoint(ijkPoint)).toBe(7);
+    expect(source.getAtIJKPoint(ijkPoint)).toBe(2);
+    history.setAtIJKPoint(ijkPoint, 7);
+    expect(history.getAtIJKPoint(ijkPoint)).toBeUndefined();
+    expect(source.getAtIJKPoint(ijkPoint)).toBe(7);
   });
 
   describe('LazyVoxelManager', () => {

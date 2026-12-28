@@ -1,3 +1,13 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
 import { ChangeTypes, Events } from '../../enums';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -5,13 +15,9 @@ import type { Types } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -23,8 +29,8 @@ import {
   drawHeight as drawHeightSvg,
 } from '../../drawingSvg';
 import { state } from '../../store/state';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import {
   resetElementCursor,
@@ -43,6 +49,7 @@ import type {
 import type { LengthAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
+import getViewportICamera from '../../utilities/getViewportICamera';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -89,10 +96,19 @@ const { transformWorldToIndex } = csUtils;
 class HeightTool extends AnnotationTool {
   static toolName = 'Height';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const height = finite(stats.height);
+    const unit = text(stats.unit);
+    if (height === undefined || unit === undefined) return;
+    const values: ToolMeasurements['Height'] = { height, unit };
+    return values;
+  }
+
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -151,24 +167,25 @@ class HeightTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -230,14 +247,14 @@ class HeightTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
@@ -247,7 +264,7 @@ class HeightTool extends AnnotationTool {
 
     const enabledElement = getEnabledElement(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -273,14 +290,14 @@ class HeightTool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
@@ -291,7 +308,7 @@ class HeightTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
@@ -300,8 +317,13 @@ class HeightTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
-      this.editData;
+    const {
+      annotation,
+      viewportsToRender,
+      newAnnotation,
+      hasMoved,
+      movingTextBox,
+    } = this.editData;
     const { data } = annotation;
 
     if (newAnnotation && !hasMoved) {
@@ -316,24 +338,37 @@ class HeightTool extends AnnotationTool {
     this._deactivateDraw(element);
     resetElementCursor(element);
 
-    const enabledElement = getEnabledElement(element);
-    const { renderingEngine } = enabledElement;
-
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
+    if (this.configuration.preventHandleOutsideImage) {
+      // The flag is shared by all heights and follows the last repaint. Decide
+      // from the final handles of this one. Its text can be anywhere.
+      const { viewport } = getEnabledElement(element);
+      const image = this.getTargetImageData(this.getTargetId(viewport, data));
+      this.isHandleOutsideImage =
+        !movingTextBox &&
+        !!image &&
+        !this._isInsideVolume(
+          transformWorldToIndex(image.imageData, data.handles.points[0]),
+          transformWorldToIndex(image.imageData, data.handles.points[1]),
+          image.dimensions
+        );
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    this.doneEditMemo();
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
+
+    triggerAnnotationRender(viewportsToRender);
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
+    } else if (movingTextBox && hasMoved) {
+      triggerAnnotationModified(
+        annotation,
+        element,
+        ChangeTypes.HandlesUpdated
+      );
     }
 
     this.editData = null;
     this.isDrawing = false;
+    this.doneEditMemo();
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -343,13 +378,13 @@ class HeightTool extends AnnotationTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
     } = this.editData;
     const { data } = annotation;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     if (movingTextBox) {
       // Drag mode - moving text box
       const { deltaPoints } = eventDetail as EventTypes.MouseDragEventDetail;
@@ -390,34 +425,7 @@ class HeightTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-  };
-
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      const enabledElement = getEnabledElement(element);
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _activateModify = (element: HTMLDivElement) => {
@@ -564,7 +572,7 @@ class HeightTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     // Todo: We don't need this anymore, filtering happens in triggerAnnotationRender
     if (!annotations?.length) {
@@ -586,6 +594,7 @@ class HeightTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -624,10 +633,6 @@ class HeightTool extends AnnotationTool {
           renderingEngine,
           enabledElement
         );
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       if (
@@ -700,43 +705,57 @@ class HeightTool extends AnnotationTool {
     return renderStatus;
   };
 
-  _calculateHeight(pos1, pos2) {
-    const dx = pos2[0] - pos1[0];
-    const dy = pos2[1] - pos1[1];
-    const dz = pos2[2] - pos1[2];
-    //SAGITAL X alway 0
-    //CORONAL Y alway 0
-    //AXIAL Z alway 0
+  /**
+   * The world axis that the height is measured along, from the normal of the
+   * slice: z on sagittal and coronal slices, y on axial ones, and undefined on
+   * an oblique slice. The handles cannot tell: a height drawn straight up keeps
+   * two of its three coordinates.
+   */
+  _getHeightAxis(viewPlaneNormal?: Types.Point3): number | undefined {
+    const normalAxis = [0, 1, 2].find((axis) =>
+      csUtils.isEqual(Math.abs(viewPlaneNormal?.[axis]), 1)
+    );
+    if (normalAxis === undefined) {
+      return;
+    }
+    return normalAxis === 2 ? 1 : 2;
+  }
 
-    //SAGITAL:
-    if (dx == 0) {
-      //SAGITAL when it reaches 0 takes the measurement of Y, to correct it we return 0.
-      if (dy != 0) {
-        //SAGITAL use Z:
-        return Math.abs(dz);
-      } else {
-        return 0;
-      }
+  /**
+   * The calibrated height from pos1 to pos2, or undefined on an oblique slice.
+   * It is measured in index space, as in the other tools: from pos1 to pos1
+   * moved along the height axis as far as pos2.
+   */
+  _calculateHeight(
+    imageData,
+    pos1: Types.Point3,
+    pos2: Types.Point3,
+    calibrate,
+    viewPlaneNormal: Types.Point3
+  ): number | undefined {
+    const axis = this._getHeightAxis(viewPlaneNormal);
+    if (axis === undefined) {
+      return;
     }
-    //SAGITAL AND CORONAL use Z:
-    //CORONAL:
-    else if (dy == 0) {
-      //CORONAL use Z:
-      return Math.abs(dz);
-    }
-    //AXIAL
-    else if (dz == 0) {
-      //AXIAL use Y:
-      return Math.abs(dy);
-    }
+    const end = [...pos1] as Types.Point3;
+    end[axis] = pos2[axis];
+    return HeightTool.calculateLengthInIndex(calibrate, [
+      imageData.worldToIndex(pos1),
+      imageData.worldToIndex(end),
+    ]);
   }
 
   _calculateCachedStats(annotation, renderingEngine, enabledElement) {
     const data = annotation.data;
-    const { element } = enabledElement.viewport;
+    const { viewport } = enabledElement;
+    const { element } = viewport;
+    const finishPass = startStatsPass(annotation);
 
     const worldPos1 = data.handles.points[0];
     const worldPos2 = data.handles.points[1];
+    const viewPlaneNormal =
+      annotation.metadata.viewPlaneNormal ??
+      getViewportICamera(viewport).viewPlaneNormal;
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
 
@@ -762,19 +781,15 @@ class HeightTool extends AnnotationTool {
       const calibrate = getCalibratedLengthUnitsAndScale(image, handles);
       const { unit } = calibrate;
 
-      // Move worldPos1 along the measured world axis (Y when axial, else Z),
-      // then measure that segment in index space, as the other tools do.
-      const worldHeight = this._calculateHeight(worldPos1, worldPos2);
-      const heightEnd = [...worldPos1] as Types.Point3;
-      heightEnd[worldPos1[2] === worldPos2[2] ? 1 : 2] += worldHeight;
-      const height =
-        worldHeight &&
-        HeightTool.calculateLengthInIndex(calibrate, [
-          imageData.worldToIndex(worldPos1),
-          imageData.worldToIndex(heightEnd),
-        ]);
+      const height = this._calculateHeight(
+        imageData,
+        worldPos1,
+        worldPos2,
+        calibrate,
+        viewPlaneNormal
+      );
 
-      const outside = this._isInsideVolume(index1, index2, dimensions);
+      const outside = !this._isInsideVolume(index1, index2, dimensions);
       this.isHandleOutsideImage = outside;
 
       // TODO -> Do we instead want to clip to the bounds of the volume and only include that portion?
@@ -787,6 +802,7 @@ class HeightTool extends AnnotationTool {
         unit,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

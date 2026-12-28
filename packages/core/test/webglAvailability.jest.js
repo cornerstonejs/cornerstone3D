@@ -187,7 +187,7 @@ describe('the cooldown of a browser that does not block', () => {
 
   it('states the end of the wait in the failure that starts it', () => {
     mockContexts();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     const details = [];
     const onFailure = (event) => details.push(event.detail);
@@ -352,7 +352,7 @@ describe('the block of Chromium', () => {
   it('forgets that WebGL is off once a context is created', () => {
     window.localStorage.setItem(WEBGL_UNAVAILABLE_KEY, String(Date.now()));
     mockContexts(true);
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
 
     expect(window.localStorage.getItem(WEBGL_UNAVAILABLE_KEY)).toBeNull();
 
@@ -360,6 +360,29 @@ describe('the block of Chromium', () => {
     noteContextCreationRefused('', true);
 
     expect(getWebGLBlock()?.reason).toBe('chrome');
+  });
+
+  it('draws auto planar layers on the CPU while starting with WebGL blocked and returns to GPU when available', async () => {
+    mockContexts();
+    startWebGLBlock(Date.now() + 1000, 'chrome');
+    init.resetInitialization();
+
+    try {
+      init.init();
+      expect(init.getRenderBackend()).toBe('auto');
+      expect(init.getEffectiveRenderBackend()).toBe('cpu');
+      expect(init.getEffectiveRenderBackend('gpu')).toBe('gpu');
+      expect(getContextSpy).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+
+      expect(init.getRenderBackend()).toBe('auto');
+      expect(init.getEffectiveRenderBackend()).toBe('gpu');
+      expect(init.getEffectiveRenderBackend('cpu')).toBe('cpu');
+    } finally {
+      init.resetInitialization();
+    }
   });
 
   it('switches a page that started during the wait to CPU rendering when WebGL stays off', async () => {
@@ -370,14 +393,15 @@ describe('the block of Chromium', () => {
     try {
       init.init();
 
-      expect(init.getShouldUseCPURendering()).toBe(false);
+      expect(init.isWebGLUnavailable()).toBe(false);
+      expect(init.getEffectiveRenderBackend()).toBe('cpu');
 
       jest.advanceTimersByTime(UNTIL_GIVE_UP_MS);
       await Promise.resolve();
 
-      expect(init.getShouldUseCPURendering()).toBe(true);
+      expect(init.isWebGLUnavailable()).toBe(true);
     } finally {
-      init.setUseCPURendering(false, false);
+      init.setRenderBackend('auto');
       init.resetInitialization();
     }
   });
@@ -731,7 +755,7 @@ describe('a refused context outside Chromium', () => {
 describe('the detection during a wait', () => {
   it('creates no context, keeps WebGL from the stored record, and detects again at the end', () => {
     mockContexts();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     resetRenderingCapabilities();
     startWebGLBlock(Date.now() + 60000, 'cooldown');
     getContextSpy.mockClear();
@@ -756,7 +780,7 @@ describe('the detection during a wait', () => {
   it('keeps the GPU path when Chromium refuses the first context of a page', () => {
     asChromium();
     mockContexts();
-    detectRenderingCapabilities();
+    void detectRenderingCapabilities().norm16;
     resetRenderingCapabilities();
     mockContexts(false);
 
@@ -849,10 +873,16 @@ describe('a render window with no context', () => {
       expect(getContextSpy.mock.calls.length).toBe(asked);
 
       jest.advanceTimersByTime(1000);
-      /** jsdom has no WebGL2 type, so vtk.js asks for `webgl` here. */
+      // vtk.js 38 creates WebGL2 contexts only. jsdom has no WebGL2 type.
+      const WebGL2 = globalThis.WebGL2RenderingContext;
+      globalThis.WebGL2RenderingContext = class {};
       getContextSpy.mockImplementation(() => ({}));
 
-      expect(renderWindow.get3DContext()).toBeTruthy();
+      try {
+        expect(renderWindow.get3DContext()).toBeTruthy();
+      } finally {
+        globalThis.WebGL2RenderingContext = WebGL2;
+      }
     } finally {
       renderWindow.delete();
     }

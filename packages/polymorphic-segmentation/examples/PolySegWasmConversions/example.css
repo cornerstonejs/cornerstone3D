@@ -1,0 +1,74 @@
+body {
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  color: #18344a;
+  background: #f5f8fa;
+  margin: 0 auto;
+  padding: 20px;
+  max-width: 980px;
+}
+#demo-title {
+  margin: 0;
+  font-size: 30px;
+  letter-spacing: -0.03em;
+}
+#demo-description {
+  color: #466380;
+  margin: 6px 0 20px;
+}
+#demo-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+#demo-toolbar :is(select, button) {
+  border: 1px solid #cadae5;
+  background: white;
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+#demo-toolbar button {
+  cursor: pointer;
+  background: #08665e;
+  border-color: #08665e;
+  color: white;
+}
+#demo-toolbar :disabled {
+  opacity: 0.65;
+}
+#demo-toolbar output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-left: auto;
+}
+#content {
+  background: #0d1a29;
+  border-radius: 10px;
+  color: #ceebe9;
+  overflow: hidden;
+  text-align: center;
+}
+#content > div,
+#content > canvas {
+  width: 100%;
+  height: min(66vh, 660px);
+  position: relative;
+}
+#content > canvas {
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+#content > input {
+  width: min(65%, 640px);
+  accent-color: #5cdbce;
+  vertical-align: middle;
+  margin: 15px 12px;
+}
+#content > output {
+  font-variant-numeric: tabular-nums;
+}

@@ -64,9 +64,10 @@ export function createPolylineShape(
 
   // A single ring is Point3[], so polyline[0][0] is a number; an array of rings
   // is Point3[][], so polyline[0][0] is itself an array.
-  const inputRings: Point3[][] = Array.isArray((polyline as Point3[][])[0]?.[0])
-    ? (polyline as Point3[][])
-    : [polyline as Point3[]];
+  const inputRings: Point3[][] =
+    typeof polyline[0]?.[0] !== 'number'
+      ? (polyline as Point3[][])
+      : [polyline as Point3[]];
 
   if (inputRings.some((ring) => !ring?.length || ring.length < 3)) {
     throw new Error('Every polyline ring needs at least three points');

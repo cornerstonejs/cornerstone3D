@@ -1,90 +1,59 @@
-import type { Types } from '@cornerstonejs/core';
 import {
-  Enums,
   cache,
-  eventTarget,
+  Enums,
   getWebWorkerManager,
   triggerEvent,
+  eventTarget,
+  type Types,
 } from '@cornerstonejs/core';
-import * as cornerstoneTools from '@cornerstonejs/tools';
-import type { Types as ToolsTypes } from '@cornerstonejs/tools';
+import {
+  Enums as ToolEnums,
+  type Types as ToolTypes,
+} from '@cornerstonejs/tools';
+import { runPolySegTask } from '../utilities/runPolySegTask';
+import type { Destination } from './referenceGrid';
 
-const { WorkerTypes } = cornerstoneTools.Enums;
-
-const workerManager = getWebWorkerManager();
-
-const triggerWorkerProgress = (eventTarget, progress) => {
-  triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
-    progress,
-    type: WorkerTypes.POLYSEG_SURFACE_TO_LABELMAP,
-  });
-};
-
-export async function convertSurfaceToVolumeLabelmap(
-  surfaceRepresentationData: ToolsTypes.SurfaceSegmentationData,
-  segmentationVolume: Types.IImageVolume
+export async function convertSurfaceToLabelmap(
+  data: ToolTypes.SurfaceSegmentationData,
+  segmentIndices: number[],
+  destination: Destination
 ) {
-  const { geometryIds } = surfaceRepresentationData;
-  if (!geometryIds?.size) {
-    throw new Error('No geometry IDs found for surface representation');
-  }
-
-  const segmentsInfo = new Map() as Map<
-    number,
-    {
-      points: number[];
-      polys: number[];
-    }
-  >;
-
-  geometryIds.forEach((geometryId, segmentIndex) => {
-    const geometry = cache.getGeometry(geometryId);
-    const geometryData = geometry.data as Types.ISurface;
-    const points = geometryData.points;
-    const polys = geometryData.polys;
-
-    segmentsInfo.set(segmentIndex, {
-      points,
-      polys,
+  function report(progress: number, id?: number, error?: string) {
+    triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
+      progress,
+      type: ToolEnums.WorkerTypes.POLYSEG_SURFACE_TO_LABELMAP,
+      ...(error && { id, error }),
     });
-  });
-
-  const { dimensions, direction, origin, spacing, voxelManager } =
-    segmentationVolume;
-
-  triggerWorkerProgress(eventTarget, 0);
-
-  const newScalarData = await workerManager.executeTask(
-    'polySeg',
-    'convertSurfacesToVolumeLabelmap',
-    {
-      segmentsInfo,
-      dimensions,
-      spacing,
-      direction,
-      origin,
-    },
-    {
-      callbacks: [
-        (progress) => {
-          triggerWorkerProgress(eventTarget, progress);
-        },
-      ],
+  }
+  const segmentsInfo = new Map<
+    number,
+    Pick<Types.SurfaceData, 'points' | 'polys'>
+  >();
+  for (const [index, geometryId] of data.geometryIds) {
+    if (!segmentIndices.includes(index)) continue;
+    const surface = cache.getGeometry(geometryId)?.data as Types.ISurface;
+    if (!surface?.points || !surface.polys) {
+      report(100, index, 'Missing surface geometry ' + geometryId);
+      continue;
     }
-  );
-
-  triggerWorkerProgress(eventTarget, 100);
-
-  voxelManager.setCompleteScalarDataArray(newScalarData);
-
-  // update the scalarData in the volume as well
-  segmentationVolume.modified();
-
-  return {
-    volumeId: segmentationVolume.volumeId,
-  };
-}
-
-export async function convertSurfaceToStackLabelmap() {
-  // TODO
+    segmentsInfo.set(index, { points: surface.points, polys: surface.polys });
+  }
+  if (!segmentsInfo.size)
+    throw new Error('No surface geometry available to convert');
+  return runPolySegTask(async () => {
+    report(0);
+    try {
+      const output = await getWebWorkerManager().executeTask(
+        'polySeg',
+        'convertSurfacesToVolumeLabelmap',
+        { ...destination, segmentsInfo },
+        { callbacks: [report] }
+      );
+      report(100);
+      return output;
+    } catch (error) {
+      report(100, undefined, String(error));
+      throw error;
+    }
+  });
 }

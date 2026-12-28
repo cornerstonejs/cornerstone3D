@@ -1,8 +1,9 @@
 import type { vec3 } from 'gl-matrix';
 import type { vtkImageData } from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type BoundsIJK from '../types/BoundsIJK';
-import type { CPUImageData, Point3 } from '../types';
+import type { CPUImageData, IVoxelManager, Point3 } from '../types';
 import { createPositionCallback } from './createPositionCallback';
+import { createSliceReader } from './volumeSliceReader';
 
 export type PointInShape = {
   value: number;
@@ -45,6 +46,57 @@ export interface PointInShapeOptions {
 }
 
 /**
+ * The voxels of a volume between the bounds, as they are now, because the
+ * callback of a shape can change the volume. `getCompleteScalarDataArray`
+ * copies every slice of it, and a shape can lie on a few of them.
+ *
+ * @returns nothing for voxels of several values, for bounds that are not whole
+ * voxels of the volume, and when no slice between them has an image
+ */
+function copyVoxelsInBounds(
+  voxelManager: IVoxelManager<number>,
+  bounds: BoundsIJK
+): Pick<IVoxelManager<number>, 'toIndex' | 'getAtIndex'> | undefined {
+  if (voxelManager.numberOfComponents !== 1) {
+    return;
+  }
+
+  const { dimensions, frameSize } = voxelManager;
+  const isInVolume = bounds.every(
+    ([min, max], axis) =>
+      Number.isInteger(min) &&
+      Number.isInteger(max) &&
+      min >= 0 &&
+      max < dimensions[axis]
+  );
+
+  if (!isInVolume) {
+    return;
+  }
+
+  const [first, last] = bounds[2];
+  const readSlice = createSliceReader(voxelManager);
+  const slices = [];
+
+  for (let k = first; k <= last; k++) {
+    slices.push(readSlice(k)?.slice());
+  }
+
+  if (!slices.some(Boolean)) {
+    return;
+  }
+
+  return {
+    toIndex: (pointIJK) => voxelManager.toIndex(pointIJK),
+    getAtIndex: (index) => {
+      const k = Math.floor(index / frameSize);
+      // A volume has 0 where an image has not arrived.
+      return slices[k - first]?.[index - k * frameSize] ?? 0;
+    },
+  };
+}
+
+/**
  * For each point in the image (If boundsIJK is not provided, otherwise, for each
  * point in the provided bounding box), It runs the provided callback IF the point
  * passes the provided criteria to be inside the shape (which is defined by the
@@ -67,6 +119,16 @@ export function pointInShapeCallback(
 ): Array<PointInShape> | undefined {
   const { pointInShapeFn, callback, boundsIJK, returnPoints = false } = options;
 
+  const dimensions = imageData.getDimensions();
+
+  // The iteration bounds are inclusive, so the last voxel is dimension - 1
+  const defaultBoundsIJK: BoundsIJK = [
+    [0, dimensions[0] - 1],
+    [0, dimensions[1] - 1],
+    [0, dimensions[2] - 1],
+  ];
+  const bounds = boundsIJK || defaultBoundsIJK;
+
   let scalarData;
 
   // if getScalarData is a method on imageData
@@ -81,19 +143,25 @@ export function pointInShapeCallback(
       // @ts-ignore
       const { voxelManager } = imageData.get('voxelManager') || {};
       if (voxelManager) {
+        const voxelsInBounds = copyVoxelsInBounds(voxelManager, bounds);
+
+        if (voxelsInBounds) {
+          const points = iterateOverPointsInShapeVoxelManager({
+            voxelManager: voxelsInBounds,
+            imageData,
+            bounds,
+            pointInShapeFn,
+            callback,
+            returnPoints,
+          });
+
+          return returnPoints ? points : undefined;
+        }
+
         scalarData = voxelManager.getCompleteScalarDataArray();
       }
     }
   }
-
-  const dimensions = imageData.getDimensions();
-
-  const defaultBoundsIJK = [
-    [0, dimensions[0]],
-    [0, dimensions[1]],
-    [0, dimensions[2]],
-  ];
-  const bounds = boundsIJK || defaultBoundsIJK;
 
   const pointsInShape = iterateOverPointsInShape({
     imageData,
@@ -156,11 +224,11 @@ export function iterateOverPointsInShape({
           pointsInShape.push({
             value,
             index,
-            pointIJK,
+            pointIJK: [...pointIJK],
             pointLPS: pointLPS.slice(),
           });
 
-          callback({ value, index, pointIJK, pointLPS });
+          callback?.({ value, index, pointIJK, pointLPS });
         }
       }
     }

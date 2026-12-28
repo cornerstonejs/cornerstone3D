@@ -1,6 +1,9 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
+import type { InitializedOperationData } from '../BrushStrategy';
+import regionFill from '../compositions/regionFill';
+import setValue from '../compositions/setValue';
 
 import {
   createBrushFillPredicate,
@@ -13,7 +16,7 @@ import {
 const { VoxelManager } = csUtils;
 const { isVoxelCenterInSlab, getVoxelThicknessAlongNormal } = csUtils.voxelSlab;
 
-const IDENTITY_DIRECTION = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const IDENTITY_DIRECTION: Types.Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /**
  * Just enough of a labelmap's vtkImageData for the fill builders, which read
@@ -68,6 +71,36 @@ function makeImageData(
 
 type Visited = { pointIJK: Types.Point3; pointLPS: Types.Point3 };
 
+it.each([-1, 1])(
+  'selects the higher slice in the tilted mask at a tie (normal %i)',
+  (sign) => {
+    const dimensions: Types.Point3 = [15, 15, 5];
+    const imageData = makeImageData(dimensions, {
+      direction: [1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8],
+      spacing: [1, 1, 4],
+      origin: [11, -8, 30],
+    });
+    for (const k of [0.4999, 0.5, 0.5001, 1.5]) {
+      const centerWorld = Array.from(
+        imageData.indexToWorld([7, 7, k])
+      ) as Types.Point3;
+      const fill = createCircleBrushFill({
+        segmentationImageData: imageData,
+        viewPlaneNormal: [0, -sign * 0.6, sign * 0.8],
+        viewUp: [0, 0.8, 0.6],
+        centerWorld,
+        xRadius: 2.2,
+        yRadius: 2.2,
+      });
+      const visited = collect(fill, dimensions);
+      expect(new Set(visited.map(({ pointIJK }) => pointIJK[2]))).toEqual(
+        new Set([Math.round(k)])
+      );
+      expect(visited).toHaveLength(13);
+    }
+  }
+);
+
 /** Every voxel a fill paints, in visit order. */
 function collect(
   fill: ReturnType<typeof createCircleBrushFill>,
@@ -76,7 +109,7 @@ function collect(
   const voxelManager = VoxelManager.createScalarVolumeVoxelManager({
     dimensions,
     scalarData: new Uint8Array(dimensions[0] * dimensions[1] * dimensions[2]),
-  });
+  }) as Types.IVoxelManager<number>;
 
   const visited: Visited[] = [];
 
@@ -217,6 +250,112 @@ describe('brushVoxelSlab', () => {
           ).toBe(true);
         }
       }
+    });
+
+    describe('on the slices of a one-step traversal of an oblique view (#2912)', () => {
+      const spacing: Types.Point3 = [1, 1, 1.5];
+      const volume = {
+        dimensions,
+        direction: IDENTITY_DIRECTION,
+        spacing,
+        origin: [0, 0, 0] as Types.Point3,
+      };
+
+      /**
+       * The painted voxels that a slice shows: those nearest to a point of
+       * the slice plane, sampled every 0.1 mm around the brush.
+       */
+      function shownOnPlane(
+        imageData: ReturnType<typeof makeImageData>,
+        painted: Set<string>,
+        planePoint: Types.Point3,
+        viewPlaneNormal: Types.Point3
+      ): Set<string> {
+        const viewUp: Types.Point3 = [0, 1, 0];
+        const viewRight = vec3.cross(vec3.create(), viewUp, viewPlaneNormal);
+        const shown = new Set<string>();
+
+        for (let u = -8; u <= 8; u += 0.1) {
+          for (let v = -8; v <= 8; v += 0.1) {
+            const point = vec3.scaleAndAdd(
+              vec3.create(),
+              vec3.scaleAndAdd(vec3.create(), planePoint, viewRight, u),
+              viewUp,
+              v
+            );
+            const key = imageData
+              .worldToIndex(point as Types.Point3)
+              .map(Math.round)
+              .join(',');
+
+            if (painted.has(key)) {
+              shown.add(key);
+            }
+          }
+        }
+
+        return shown;
+      }
+
+      function paintAndLook(degrees: number, step: (normal) => number) {
+        const imageData = makeImageData(dimensions, { spacing });
+        const viewPlaneNormal = obliqueNormal(degrees);
+        const painted = new Set(
+          keys(
+            collect(
+              createCircleBrushFill({
+                segmentationImageData: imageData,
+                viewUp: [0, 1, 0],
+                viewPlaneNormal,
+                centerWorld: center,
+                xRadius: 5,
+                yRadius: 5,
+              }),
+              dimensions
+            )
+          )
+        );
+        const neighbour = (sign: number) =>
+          vec3.scaleAndAdd(
+            vec3.create(),
+            center,
+            viewPlaneNormal,
+            sign * step(viewPlaneNormal)
+          ) as Types.Point3;
+
+        return {
+          own: shownOnPlane(imageData, painted, center, viewPlaneNormal),
+          next: shownOnPlane(imageData, painted, neighbour(1), viewPlaneNormal),
+          previous: shownOnPlane(
+            imageData,
+            painted,
+            neighbour(-1),
+            viewPlaneNormal
+          ),
+        };
+      }
+
+      it.each([17, 35, 45, 62])(
+        'shows a fill of one slice at %i degrees on that slice only, with the step of one voxel thickness',
+        (degrees) => {
+          const { own, next, previous } = paintAndLook(degrees, (normal) =>
+            getVoxelThicknessAlongNormal(volume, normal)
+          );
+
+          expect(own.size).toBeGreaterThan(0);
+          expect(next.size).toBe(0);
+          expect(previous.size).toBe(0);
+        }
+      );
+
+      it('shows the fill on the next and the previous slice with the l2 step of 5.x', () => {
+        const { next, previous } = paintAndLook(45, (normal) =>
+          csUtils.getSpacingInNormalDirection(volume, normal)
+        );
+
+        expect(next.size).toBeGreaterThan(0);
+        expect(previous.size).toBeGreaterThan(0);
+      });
     });
 
     it('paints every layer through a thick slab', () => {
@@ -686,6 +825,86 @@ describe('brushVoxelSlab', () => {
       expect(
         selectByPredicate(fill, imageData, { useWorld: false }).sort()
       ).toEqual(painted);
+    });
+  });
+});
+
+describe('the built-in brush writer', () => {
+  const dimensions: Types.Point3 = [96, 80, 29];
+  const centerIJK: Types.Point3 = [45, 39, 14];
+  const centerWorld: Types.Point3 = [45, 39, 35];
+  function sphere(normal: Types.Point3) {
+    const image = makeImageData(dimensions, { spacing: [1, 1, 2.5] });
+    const fill = createSphereBrushFill({
+      segmentationImageData: image,
+      viewUp: [0, 1, 0],
+      viewPlaneNormal: normal,
+      centerWorld,
+      xRadius: 25,
+      yRadius: 25,
+      strokeCentersWorld: [[9, 31, 32.5], centerWorld],
+    });
+    const pixels = VoxelManager.createScalarVolumeVoxelManager({
+      dimensions,
+      scalarData: new Uint16Array(
+        dimensions[0] * dimensions[1] * dimensions[2]
+      ),
+    }) as Types.IVoxelManager<number>;
+    const data = {
+      brushVoxelSlabFill: fill,
+      centerIJK,
+      segmentationVoxelManager: pixels,
+      segmentIndex: 7,
+      labelValue: 600,
+      brushStrategy: { setValue: setValue.setValue },
+    } as unknown as InitializedOperationData;
+    return { data, pixels, fill };
+  }
+
+  it.each([
+    ['axial', [0, 0, 1]],
+    ['sagittal', [1, 0, 0]],
+    ['oblique', [0.6, 0, 0.8]],
+  ] as [string, Types.Point3][])(
+    'fills a clipped 50 mm sphere in the %s view without fetching unused values',
+    (_, normal) => {
+      const { data, pixels, fill } = sphere(normal);
+      const expected = new Uint16Array(pixels.getScalarDataLength());
+      const slices = new Set<number>();
+      forEachBrushFillVoxel(fill, pixels, ({ index, pointIJK }) => {
+        expected[index] = 600;
+        slices.add(pointIJK[2]);
+      });
+      expect(slices.size).toBeGreaterThanOrEqual(20);
+      let reads = 0;
+      const read = pixels.getAtIndex;
+      pixels.getAtIndex = (index) => {
+        reads++;
+        return read(index);
+      };
+      regionFill.fill(data);
+      const actual = pixels.getScalarData();
+      expect(actual.every((v, i) => v === expected[i])).toBe(true);
+      expect(new Set(pixels.modifiedSlices)).toEqual(slices);
+      expect(pixels.getPoints()).toEqual([centerIJK]);
+      expect(reads).toBe(0);
+    }
+  );
+
+  it('keeps callback inputs and threshold filtering for a custom writer', () => {
+    const { data, pixels } = sphere([0, 0, 1]);
+    const i = pixels.toIndex(centerIJK);
+    pixels.setAtIndex(i, 650);
+    const write = jest.fn();
+    data.brushStrategy.setValue = write;
+    data.brushStrategy.createIsInThreshold = () => (index) => index === i;
+    regionFill.fill(data);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith(data, {
+      index: i,
+      value: 650,
+      pointIJK: centerIJK,
+      pointLPS: centerWorld,
     });
   });
 });

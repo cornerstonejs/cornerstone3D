@@ -1,0 +1,44 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools. An unknown collection is rejected. Keep editing disabled until the collection exists and you have verified its read-only state"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "segmentation.addSegmentations: move config fields beside segmentationId. Resolve spreads, unknown fields or duplicate keys first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "display.unload: The preview only unloaded collections. Calling unload with an annotation or segmentation now deletes its data everywhere. Review the target and use unload only for intentional cleanup"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "display.unload: The preview only unloaded collections. Calling unload with an annotation or segmentation now deletes its data everywhere. Review the target and use unload only for intentional cleanup"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools. An unknown collection is rejected. Keep editing disabled until the collection exists and you have verified its read-only state"
+      },
+      "count": 1
+    }
+  ]
+}

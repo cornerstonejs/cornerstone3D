@@ -199,6 +199,41 @@ function expectDrawnSlices(pixelsForSlice) {
 describe('SEG source frame round trip', () => {
   afterEach(() => jest.restoreAllMocks());
 
+  it.each(SEG_TYPES)(
+    'keeps the acquired planes and references of tilted CT in %s SEG',
+    async (_type, options) => {
+      const angle = Math.PI / 12;
+      const orientation = [1, 0, 0, 0, Math.cos(angle), -Math.sin(angle)];
+      const source = makeReferencedSource(SLICE_COUNT, {
+        orientationForSlice: () => orientation,
+        positionForSlice: (k) => [0, 0, 2.5 * k],
+        pixelSpacingForSlice: () => [0.7, 0.7],
+      });
+      const dataset = write(source, options);
+      for (const group of perFrame(dataset)) {
+        const position = firstItem(
+          group.PlanePositionSequence
+        ).ImagePositionPatient.map(Number);
+        const slice = position[2] / 2.5;
+        expect([4, 9]).toContain(slice);
+        expect(position.slice(0, 2)).toEqual([0, 0]);
+        expect(getFrameSourceReference(group).ReferencedSOPInstanceUID).toBe(
+          source.sopInstanceUid(slice)
+        );
+        const plane = firstItem(
+          group.PlaneOrientationSequence ??
+            sharedGroup(dataset).PlaneOrientationSequence
+        );
+        plane.ImageOrientationPatient.forEach((value, i) =>
+          expect(Number(value)).toBeCloseTo(orientation[i], 5)
+        );
+      }
+      expectDrawnSlices(await readSlices(source, dataset));
+      removeDerivation(dataset);
+      expectDrawnSlices(await readSlices(source, dataset));
+    }
+  );
+
   describe.each(SOURCES)('%s', (_, sourceOptions) => {
     describe.each(SEG_TYPES)('%s SEG', (_type, segOptions) => {
       it('saves every value that identifies the source frame', () => {

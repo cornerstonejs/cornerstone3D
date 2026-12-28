@@ -3,10 +3,8 @@ import {
   getEnabledElement,
   utilities as csUtils,
   cache,
-  getRenderingEngine,
-  BaseVolumeViewport,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import { drawPolyline as drawPolylineSvg } from '../../drawingSvg';
 import {
@@ -21,8 +19,9 @@ import type {
   SVGDrawingHelper,
 } from '../../types';
 
-import triggerAnnotationRenderForViewportUIDs from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import getViewportICamera from '../../utilities/getViewportICamera';
+import { voxelSliceAxis } from '../../utilities/planar/thresholdProjection';
 import { growCut } from '../../utilities/segmentation';
 import type { GrowCutBoundingBoxOptions } from '../../utilities/segmentation/growCut';
 import type {
@@ -45,7 +44,7 @@ type WholeBodySegmentToolData = GrowCutToolData & {
 };
 
 class WholeBodySegmentTool extends GrowCutBaseTool {
-  static toolName;
+  static toolName: string;
   protected growCutData: WholeBodySegmentToolData | null;
 
   constructor(
@@ -53,7 +52,6 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     defaultToolProps: ToolProps = {
       supportedInteractionTypes: ['Mouse', 'Touch'],
       configuration: {
-        isPartialVolume: true,
         /**
          * Range that shall be used to set voxel as positive seeds
          */
@@ -88,18 +86,18 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     const { element, currentPoints } = eventData;
     const { world: worldPoint } = currentPoints;
     const enabledElement = getEnabledElement(element);
-    const { viewport, renderingEngine } = enabledElement;
+    const { viewport } = enabledElement;
     const linePoints = this._getHorizontalLineWorldPoints(
       enabledElement,
       worldPoint
     );
 
-    await super.preMouseDownCallback(evt);
+    if (!(await super.preMouseDownCallback(evt))) return false;
     this.growCutData.horizontalLines = [linePoints, linePoints];
     this._activateDraw(element);
 
     hideElementCursor(element);
-    triggerAnnotationRenderForViewportUIDs([viewport.id]);
+    triggerAnnotationRender(viewport);
 
     return true;
   }
@@ -117,7 +115,7 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
 
     this.growCutData.horizontalLines[1] = linePoints;
 
-    triggerAnnotationRenderForViewportUIDs([viewport.id]);
+    triggerAnnotationRender(viewport);
   };
 
   private _endCallback = async (evt: EventTypes.InteractionEventType) => {
@@ -127,12 +125,10 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     const { viewport } = enabledElement;
 
     this._deactivateDraw(element);
-    await this.runGrowCut();
-
-    this.growCutData = null;
-
+    const job = this.runGrowCut();
     resetElementCursor(element);
-    triggerAnnotationRenderForViewportUIDs([viewport.id]);
+    triggerAnnotationRender(viewport);
+    await job;
   };
 
   renderAnnotation(
@@ -191,13 +187,10 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
 
   protected async getGrowCutLabelmap(growCutData): Promise<Types.IImageVolume> {
     const {
-      segmentation: { segmentIndex, referencedVolumeId },
-      renderingEngineId,
-      viewportId,
+      segmentation: { referencedVolumeId },
+      viewport,
       horizontalLines,
     } = growCutData;
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(viewportId);
     const [line1, line2] = horizontalLines;
     const worldSquarePoints = [line1[0], line1[1], line2[1], line2[0]];
     const referencedVolume = cache.getVolume(referencedVolumeId);
@@ -223,8 +216,7 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
 
     const config = this.configuration;
     const options: GrowCutBoundingBoxOptions = {
-      positiveSeedValue: segmentIndex,
-      negativeSeedValue: 255,
+      ...growCutData.options,
       negativePixelRange: config.negativePixelRange,
       positivePixelRange: config.positivePixelRange,
     };
@@ -236,16 +228,16 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     );
   }
 
-  protected getRemoveIslandData(): RemoveIslandData {
-    const {
-      segmentation: { segmentIndex, referencedVolumeId, labelmapVolumeId },
-    } = this.growCutData;
-    const referencedVolume = cache.getVolume(referencedVolumeId);
-    const labelmapVolume = cache.getVolume(labelmapVolumeId);
+  protected getRemoveIslandData(
+    data: GrowCutToolData,
+    pixels: Types.IVoxelManager<number>
+  ): RemoveIslandData {
+    const reference = csUtils.getViewportVolume(
+      data.viewport,
+      cache.getVolume(data.segmentation.referencedVolumeId)
+    );
     const referencedVolumeData =
-      referencedVolume.voxelManager.getCompleteScalarDataArray();
-    const labelmapData =
-      labelmapVolume.voxelManager.getCompleteScalarDataArray();
+      reference.voxelManager.getCompleteScalarDataArray();
     const { islandPixelRange } = this.configuration.islandRemoval;
     const islandPointIndexes = [];
 
@@ -255,8 +247,8 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     // the expected island.
     //
     // TODO: improve how it looks for pixels in the islands that need to be segmented
-    for (let i = 0, len = labelmapData.length; i < len; i++) {
-      if (labelmapData[i] !== segmentIndex) {
+    for (let i = 0, len = referencedVolumeData.length; i < len; i++) {
+      if (!pixels.getAtIndex(i)) {
         continue;
       }
 
@@ -320,14 +312,21 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     vecDirection: Types.Point3
   ) {
     const volume = this._getViewportVolume(viewport);
-    const { dimensions } = volume;
+    const { dimensions, direction } = volume;
     const ijkPoint: Types.Point3 = transformWorldToIndex(
       volume.imageData,
       worldEdgePoint
     );
-    const axis = vecDirection.findIndex((n) => csUtils.isEqual(Math.abs(n), 1));
+    const axis = voxelSliceAxis(direction, vecDirection);
+    const voxelDirection = direction.slice(axis * 3, axis * 3 + 3);
+    const isAlong = (cosine: number) => csUtils.isEqual(Math.abs(cosine), 1);
 
-    if (axis === -1) {
+    // The box follows the voxel axes. An oblique view has no box, but a view
+    // along a patient axis of a slightly tilted series still has one.
+    if (
+      !vecDirection.some(isAlong) &&
+      !isAlong(vec3.dot(vecDirection, voxelDirection as Types.Point3))
+    ) {
       throw new Error('Non-orthogonal direction vector');
     }
 
@@ -395,12 +394,18 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     return { topLeft, bottomRight };
   }
 
+  /**
+   * The volume that a viewport draws from: the volume of `getVolumeId`,
+   * which a viewport that draws its images as they are does not have.
+   */
   private _getViewportVolume(viewport: Types.IViewport) {
-    if (!(viewport instanceof BaseVolumeViewport)) {
-      throw new Error('Viewport is not a BaseVolumeViewport');
+    const volumeViewport = viewport as PlanarViewport;
+    const volumeId = volumeViewport.getVolumeId?.();
+
+    if (!volumeId) {
+      throw new Error('Viewport does not show a volume');
     }
 
-    const volumeId = viewport.getAllVolumeIds()[0];
     return cache.getVolume(volumeId);
   }
 
@@ -410,14 +415,14 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
   ): [Types.Point3, Types.Point3] {
     const { viewport } = enabledElement;
     const volume = this._getViewportVolume(viewport);
-    const { dimensions } = volume;
+    const { dimensions, direction } = volume;
     const ijkPoint: Types.Point3 = transformWorldToIndex(
       volume.imageData,
       worldPoint
     );
     const { viewUp, viewPlaneNormal } = getViewportICamera(viewport);
     const vecRow = vec3.cross(vec3.create(), viewUp, viewPlaneNormal);
-    const axis = vecRow.findIndex((n) => csUtils.isEqual(Math.abs(n), 1));
+    const axis = voxelSliceAxis(direction, vecRow);
     const ijkLineP1: Types.Point3 = [...ijkPoint];
     const ijkLineP2: Types.Point3 = [...ijkPoint];
 

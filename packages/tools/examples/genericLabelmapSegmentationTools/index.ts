@@ -5,6 +5,7 @@ import {
   ProgressiveRetrieveImages,
   utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -14,15 +15,8 @@ import {
   addSliderToToolbar,
   ctVoiRange,
 } from '../../../../utils/demo/helpers';
-import {
-  getBooleanUrlParam,
-  getStringUrlParam,
-} from '../../../../utils/demo/helpers/exampleParameters';
+import { getStringUrlParam } from '../../../../utils/demo/helpers/exampleParameters';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
 
 const {
   ToolGroupManager,
@@ -58,15 +52,11 @@ const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
-const dataId = 'labelmap-segmentation-tools-next:source';
-const useSliceRendering =
-  getBooleanUrlParam('useSliceRendering') ||
-  getBooleanUrlParam('sliceRendering');
-const segmentationRenderingMode = useSliceRendering ? 'slice' : 'volume';
+const displaySetId = 'labelmap-segmentation-tools-next:source';
 
 setTitleAndDescription(
-  'Basic manual labelmap Segmentation tools',
-  'Here we demonstrate manual segmentation tools with selectable volume and slice labelmap rendering.'
+  'Paint a labelmap in three planes',
+  'Select a brush or eraser and edit one shared mask in the axial, sagittal and coronal views. Use the wheel to scroll.'
 );
 
 const size = '512px';
@@ -105,7 +95,7 @@ instructions.innerText = `
   Left Click: Use selected Segmentation Tool.
   Middle Click: Pan
   Right Click: Zoom
-  Mouse wheel: Scroll Stack
+  Use the wheel or Alt + left drag to scroll through slices.
   `;
 
 content.append(instructions);
@@ -146,7 +136,10 @@ const optionsValues = [
 ];
 
 addDropdownToToolbar({
-  options: { values: optionsValues, defaultValue: BrushTool.toolName },
+  options: {
+    values: optionsValues,
+    defaultValue: brushInstanceNames.CircularBrush,
+  },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
     const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
@@ -159,34 +152,6 @@ addDropdownToToolbar({
     toolGroup.setToolActive(name, {
       bindings: [{ mouseButton: MouseBindings.Primary }],
     });
-  },
-});
-
-addDropdownToToolbar({
-  id: 'segmentation-rendering-mode',
-  labelText: 'Segmentation Rendering',
-  options: {
-    values: ['volume', 'slice'],
-    labels: ['VTK volume slice', '2D slice rendering'],
-    defaultValue: segmentationRenderingMode,
-  },
-  onSelectedValueChange: (modeAsStringOrNumber) => {
-    const mode = String(modeAsStringOrNumber);
-
-    if (mode === segmentationRenderingMode) {
-      return;
-    }
-
-    const url = new URL(window.location.href);
-
-    if (mode === 'slice') {
-      url.searchParams.set('useSliceRendering', 'true');
-    } else {
-      url.searchParams.delete('useSliceRendering');
-      url.searchParams.delete('sliceRendering');
-    }
-
-    window.location.href = url.toString();
   },
 });
 
@@ -250,6 +215,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -267,13 +233,25 @@ async function run() {
   const overwriteMode = getStringUrlParam('overwriteMode');
 
   await initDemo({
-    tools: overwriteMode
-      ? {
-          segmentation: {
-            overwriteMode,
-          },
-        }
-      : undefined,
+    tools: {
+      // These are the built-in defaults. An app can omit them or set them once at startup.
+      // Cornerstone also checks the frame of reference automatically.
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+      segmentation: {
+        overwriteMode:
+          overwriteMode === 'visible' ||
+          overwriteMode === 'none' ||
+          overwriteMode === 'all'
+            ? overwriteMode
+            : undefined,
+      },
+    },
   });
 
   cornerstoneTools.addTool(PanTool);
@@ -330,6 +308,7 @@ async function run() {
 
   toolGroup.setToolActive(StackScrollTool.toolName, {
     bindings: [
+      { mouseButton: MouseBindings.Wheel },
       {
         mouseButton: MouseBindings.Primary,
         modifierKey: KeyboardBindings.Alt,
@@ -427,7 +406,7 @@ async function run() {
   renderingEngine.setViewports(
     viewportInputs.map(({ viewportId, orientation, element }) => ({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element,
       defaultOptions: {
         orientation,
@@ -440,46 +419,27 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId);
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(dataId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
     volumeId,
   });
 
   await Promise.all(
     viewportInputs.map(async ({ viewportId, orientation }) => {
-      const viewport = renderingEngine.getViewport(
-        viewportId
-      ) as PlanarViewport;
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
       await viewport.setDisplaySets({
-        displaySetId: dataId,
+        displaySetId,
         options: {
           orientation,
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
         },
       });
-      viewport.setDisplaySetPresentation(dataId, { voiRange: ctVoiRange });
+      viewport.setDisplaySetAppearance(displaySetId, {
+        voiRange: ctVoiRange,
+      });
     })
   );
-
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    ...(useSliceRendering
-      ? {
-          config: {
-            useSliceRendering: true,
-          },
-        }
-      : {}),
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    CT_AXIAL: [segmentationRepresentation],
-    CT_SAGITTAL: [segmentationRepresentation],
-    CT_CORONAL: [segmentationRepresentation],
-  });
 
   renderingEngine.render();
 }

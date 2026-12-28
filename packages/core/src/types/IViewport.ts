@@ -4,7 +4,15 @@ import type ViewportInputOptions from './ViewportInputOptions';
 import type ViewportType from '../enums/ViewportType';
 import type DisplayArea from './displayArea';
 import type { BoundsLPS } from './BoundsLPS';
-import type Viewport from '../RenderingEngine/Viewport';
+import type ViewportStatus from '../enums/ViewportStatus';
+import type ICamera from './ICamera';
+import type IRenderingEngine from './IRenderingEngine';
+import type { FidelityLine } from '../RenderingEngine/helpers/fidelityIndicator/fidelityIndicatorState';
+import type { ViewportFidelityState } from './ViewportFidelity';
+import type { BaseViewportOptions } from '../RenderingEngine/Viewports/BaseViewport';
+import type ResolvedViewportView from '../RenderingEngine/Viewports/ResolvedViewportView';
+import type { ProjectionWriteOptions } from '../RenderingEngine/Viewports/ViewportProjectionTypes';
+import type { PlanarDisplayArea } from '../RenderingEngine/Viewports/Planar/PlanarViewportTypes';
 /**
  * Specifies what view to get a reference for.
  * This set of options allows a Viewport to return a reference for an image
@@ -52,7 +60,7 @@ export type ViewReferenceSpecifier = {
    *
    * In other words the `volumeId` is included whenever
    * `forFrameOfReference !== true`.  All viewport implementations
-   * (`BaseVolumeViewport.getViewReference`, `planarViewReference`) must follow
+   * (`planarViewReference` and the other families) must follow
    * this same rule so the flag has one meaning everywhere.
    */
   forFrameOfReference?: boolean;
@@ -97,15 +105,19 @@ export interface ReferenceCompatibleOptions {
   withNavigation?: boolean;
 
   /**
-   * For a stack viewport, return true if this viewport could show the given
-   * view if it were converted into a volume viewport.  Has no affect on volume
-   * viewports.
+   * Return true if a volume of the data of this viewport could show the
+   * given view, in any plane and at any slice, also for images that form no
+   * regular grid: a reference that names no image is viewable when it names
+   * a volume or a frame of reference of the viewport.
    */
   asVolume?: boolean;
 
   /**
-   * For volume viewports, return true if this viewport could show the given view
-   * if the camera was changed to a different viewNormal orientation.
+   * Return true if this viewport could show the given view after it turns to
+   * the plane of the reference. A planar viewport turns about its focal
+   * point, and with `withNavigation` also goes to another slice of that
+   * plane. It turns a volume and images that form a regular grid, however it
+   * draws them; images that form no regular grid stay in their plane.
    */
   withOrientation?: boolean;
 
@@ -120,7 +132,9 @@ export interface ReferenceCompatibleOptions {
    */
   imageURI?: string;
   /**
-   * As nearby projection
+   * Take a reference that a focal point places when the point lies within
+   * the slice on display, not only on its plane: on a planar viewport, half
+   * the distance to the neighbouring slice on each side.
    */
   asNearbyProjection?: boolean;
 
@@ -128,7 +142,28 @@ export interface ReferenceCompatibleOptions {
    * To see if the reference could be overlaid (labelmap, fusion) on the viewport, set this to true.
    */
   asOverlay?: boolean;
+
+  /**
+   * The world points of the annotation that the reference belongs to. A
+   * viewport that shows a part of its world in several places, such as an ECG
+   * trace layout with several columns, uses them to check that one place
+   * shows the whole annotation. A planar viewport places a reference that
+   * names no image, slice, plane restriction or focal point by them.
+   */
+  points?: Point3[];
 }
+
+/**
+ * The answer of `isReferenceViewable` for the view that a viewport showed
+ * when it made the check (`getReferenceViewableCheck`). The check reads the
+ * facts of the view once, so that it answers for each of many references,
+ * as the annotations of a draw, at the cost of a comparison of what each
+ * reference carries.
+ */
+export type ReferenceViewableCheck = (
+  viewReference: ViewReference,
+  options?: ReferenceCompatibleOptions
+) => boolean;
 
 /**
  * A referenced image range is used for specifying that an annotation applies
@@ -242,7 +277,7 @@ export interface ViewReference {
   /**
    * Logical dataset id for the referenced data.
    */
-  dataId?: string;
+  displaySetId?: string;
 
   /**
    * A referenced plane identifies one or more planes.
@@ -293,7 +328,7 @@ export interface ViewReference {
   /**
    * The focal point of the camera in world space.
    * The focal point is used for to define the stack positioning, but not the
-   * zoom/pan (which is defined by the view presentation
+   * zoom/pan (which is defined by the view framing
    * object.)
    *
    * Single point objects (probe etc) should use the probe point as the camera
@@ -354,20 +389,14 @@ export interface ViewReference {
 }
 
 /**
- * A view presentation stores information about how the view is presented to the
+ * A view framing stores information about how the view is presented to the
  * user, such as rotation, the displayed area, pan/zoom etc.  This is represented
  * as values which are independent of the view type or size as much as possible,
  * by normalizing the values to the type of view presented.  This allows
  * remember or synchronizing values in a much wider variety of places than
  * using the raw/underlying view data such as camera position.
  */
-export interface ViewPresentation {
-  /**
-   * The slice thickness - in frames(true/default) it will be 1 for a frame distance of
-   * 1 pixel thickness, while for mm will be in mm distance.
-   */
-  slabThickness?: number;
-
+export interface ViewFraming {
   /**
    * The rotation of the view - this is related to cameraViewUp, but is relative
    * to the viewNormal and the default viewUp for that viewNormal.
@@ -376,9 +405,10 @@ export interface ViewPresentation {
 
   /**
    * The display area being shown.  This is more consistent than applying a set
-   * of boundary areas.
+   * of boundary areas. On a planar viewport it is a `PlanarDisplayArea`,
+   * whose scale can be a point.
    */
-  displayArea?: DisplayArea;
+  displayArea?: DisplayArea | PlanarDisplayArea;
 
   /**
    * The zoom value is a zoom factor relative either to fit to canvas or relative
@@ -397,6 +427,18 @@ export interface ViewPresentation {
   pan?: Point2;
 
   /**
+   * The pan in world units: where the centre of the fitted picture shows,
+   * less the centre of the canvas, along the canvas axes, in the units of
+   * the world of the viewport (millimetres on a planar or a 3D viewport).
+   * It is `pan` times the size of a canvas pixel at zoom 1, so it does not
+   * depend on the size of the canvas: a resize, which keeps the camera,
+   * keeps it, and a framing written to a viewport of another size shows the
+   * same world point at the centre of the canvas. A patch with it takes it
+   * in place of `pan`.
+   */
+  worldPan?: Point2;
+
+  /**
    * The flip horizontal value is true if the view is flipped horizontally.
    */
   flipHorizontal?: boolean;
@@ -405,24 +447,20 @@ export interface ViewPresentation {
    * The flip vertical value is true if the view is flipped vertically.
    */
   flipVertical?: boolean;
-
-  /**
-   * The aspect ratio is how the viewport image is stretched and the default is [1,1].
-   */
-  aspectRatio?: Point2;
 }
 
 /**
- * A view presentation selector allows choosing what view attributes should be
- * returned by a call to getViewPresentation.  This allows a shared selection
- * object to be used to specify which presentation attributes are to be used.
+ * A view framing selector allows choosing what view attributes should be
+ * returned by `viewportProjection.getFraming(viewport, { selector })`.  This allows a shared selection
+ * object to be used to specify which framing attributes are to be used.
  *
- * For example, a synchronizer might choose to use a presentation selector
- * so that multiple viewports could specify to synchronizer, say slabThickness
- * and windowLevel across one set, while a different synchronizer would choose
- * to apply zoom and pan.
+ * For example, a synchronizer might choose to use a framing selector
+ * so that multiple viewports could specify to synchronizer, say rotation
+ * across one set, while a different synchronizer would choose to apply zoom
+ * and pan.
  * Then, a resize operation might choose to synchronize display area, zoom and pan, but
- * not window level or slab thickness.
+ * not rotation. The slab thickness and the window are not part of the
+ * framing: they are the appearance of a display set.
  * A store/remember state of viewport might choose to synchronize everything
  * Individual tools might choose to use synchronization of the specific attribute
  * which they are modifying (such as rotation) for history undo/redo, but use the
@@ -432,43 +470,217 @@ export interface ViewPresentation {
  * which call the particular get/set functions, but that makes it more work to
  * share particular sets for different uses.
  */
-export interface ViewPresentationSelector {
-  slabThickness?: number;
-  // Camera relative parameters
+export interface ViewFramingSelector {
   rotation?: boolean;
   displayArea?: boolean;
   zoom?: boolean;
   pan?: boolean;
-  aspectRatio?: boolean;
+  worldPan?: boolean;
   flipHorizontal?: boolean;
   flipVertical?: boolean;
-  // Transfer function relative parameters
-  windowLevel?: boolean;
-  paletteLut?: boolean;
 }
 
-export type DataSetOptions = {
-  /**
-   * The group id is a volume, display set or other identification for the
-   * overall set of data.  If set, then two sets of images can be compared for
-   * equality by comparing the group id.
-   * For volumes, if set, the groupId must be the primary volumeId.
-   */
-  groupId?: string;
-  viewSelector?: ViewPresentationSelector;
-  viewReference?: ViewReferenceSpecifier;
-};
-
 /**
- * Enabled viewport handle used by the rendering engine.
+ * The interface of a viewport: the public members that every viewport family
+ * has (planar, 3D, video, whole slide and ECG), which are those of the base
+ * class `BaseViewport`.
  *
- * This is the legacy {@link Viewport} class. Fidelity reporting
- * (`canReportFidelity`, `getFidelityState`, `notifyFidelityStateChanged`) is
- * declared on `IViewportFidelity` and implemented by Viewport. Generic
- * ("next") viewports implement the same surface and are stored in the engine
- * map through a cast to this type.
+ * The class of a family has more members (`PlanarViewport`,
+ * `VolumeViewport3D`, `VideoViewport`, `WSIViewport`, `ECGViewport`): type
+ * the variable with the class when the family is
+ * known, for instance with
+ * `renderingEngine.getViewport<PlanarViewport>(viewportId)`, or narrow with
+ * `viewport.type` and `utilities.viewportSupportsDisplaySetAppearance`.
+ *
+ * @typeParam TViewState - The view state of the family. The bare name takes
+ * any object.
+ * @typeParam TAppearance - The appearance of a display set of the
+ * family.
+ * @typeParam TFraming - The framing of the family, `PlanarViewFraming` on a
+ * planar viewport. The bare name takes the general `ViewFraming`.
+ * @typeParam TFramingSelector - The selector of the framing of the family.
  */
-type IViewport = Viewport;
+interface IViewport<
+  TViewState extends object = object,
+  TAppearance = unknown,
+  TFraming extends ViewFraming = ViewFraming,
+  TFramingSelector extends ViewFramingSelector = ViewFramingSelector,
+> {
+  /** The id of the viewport in its rendering engine. */
+  readonly id: string;
+  /** The element that the viewport draws in. */
+  readonly element: HTMLDivElement;
+  /** The type that the viewport was enabled with. */
+  readonly type: ViewportType;
+  /** The id of the rendering engine that owns the viewport. */
+  readonly renderingEngineId: string;
+  /** Whether the viewport has data, waits for a draw or is drawn. */
+  viewportStatus: ViewportStatus;
+  /** The options that the viewport was made with. They do not change. */
+  readonly defaultOptions: BaseViewportOptions;
+  /**
+   * True once the viewport is destroyed, which the rendering engine does when
+   * it disables the element. Read only.
+   */
+  readonly isDestroyed: boolean;
+
+  /**
+   * Replaces the mounted display sets. The first entry is the source, the
+   * others are overlays unless their options say otherwise.
+   */
+  setDisplaySets(
+    ...entries: Array<{ displaySetId: string; options?: unknown }>
+  ): Promise<void>;
+  /**
+   * Mounts one more display set, as `setDisplaySets` mounts that entry, and
+   * leaves the display sets on display as they are. Without a `role` it is
+   * the source on a viewport that shows nothing, else an overlay. The
+   * options are those of an entry of `setDisplaySets` of the family:
+   * `PlanarMountOptions`, `Volume3DMountOptions`, `VideoMountOptions`,
+   * `ECGMountOptions` or `WSIMountOptions`. An ECG viewport shows one
+   * waveform and rejects a second one.
+   */
+  addDisplaySet(displaySetId: string, options: unknown): Promise<void>;
+  /** Mounted sources and overlays, source first. Pass false to omit segmentation representations. */
+  getDisplaySets(options?: {
+    includeSegmentations?: boolean;
+  }): Array<{ displaySetId: string; options?: unknown }>;
+  /** Removes a display set and its appearance, and draws again. */
+  removeDisplaySet(displaySetId: string): void;
+  /** Changes the appearance of the source display set. */
+  setDisplaySetAppearance(props: Partial<TAppearance>): void;
+  /** Changes the appearance of one display set, for overlays and fusion. */
+  setDisplaySetAppearance(
+    displaySetId: string,
+    props: Partial<TAppearance>
+  ): void;
+  /**
+   * The explicit overrides of the appearance of one display set (the current
+   * one when not given): what callers set, none of the defaults. Copy or
+   * store this; `setDisplaySetAppearance(id, getDisplaySetAppearance(id))`
+   * changes nothing.
+   */
+  getDisplaySetAppearance(displaySetId?: string): TAppearance | undefined;
+  /**
+   * The appearance that one display set is drawn with (the current one when
+   * not given): its overrides over the defaults, or undefined when it is not
+   * mounted. Show or compare this.
+   */
+  getEffectiveDisplaySetAppearance(
+    displaySetId?: string
+  ): TAppearance | undefined;
+  /**
+   * Removes the overrides of one display set (the current one when not
+   * given), all of them or the named keys.
+   */
+  resetDisplaySetAppearance(
+    displaySetId?: string,
+    keys?: ReadonlyArray<keyof TAppearance & string>
+  ): void;
+  /** Merges a patch into the view state and draws again. */
+  setViewState(viewStatePatch: Partial<TViewState>): void;
+  /** The view state. */
+  getViewState(): TViewState;
+  /** Changes the view state with a patch, or with a function that returns one. */
+  updateViewState(
+    updater:
+      | Partial<TViewState>
+      | ((viewState: TViewState) => Partial<TViewState> | void)
+  ): void;
+  /** Resets the view and all image appearances. Keeps the slice and findings. */
+  reset(): void;
+  /** Resets the navigation. False when the family has nothing to reset. */
+  resetViewState(options?: unknown): boolean;
+  /**
+   * The framing of the view: zoom, pan, rotation, flips and display area
+   * against the fit, which another viewport can take. A viewport that shows
+   * nothing gives the framing of its view state, without what only content
+   * can measure. Undefined for a family without a projection adapter.
+   */
+  getViewFraming(selector?: TFramingSelector): TFraming | undefined;
+  /**
+   * Sets the framing of the view as one change of the view state. A viewport
+   * that shows nothing takes the keys that need no content, such as a
+   * rotation.
+   */
+  setViewFraming(
+    framing: Partial<TFraming>,
+    options?: ProjectionWriteOptions
+  ): void;
+
+  /** A reference to what the viewport shows now. */
+  getViewReference(specifier?: ViewReferenceSpecifier): ViewReference;
+  /** A string that names the view reference. */
+  getViewReferenceId(specifier?: ViewReferenceSpecifier): string;
+  /** Shows what a reference points to. */
+  setViewReference(viewReference: ViewReference): void;
+  /** Whether the viewport can show what a reference points to. */
+  isReferenceViewable(
+    viewReference: ViewReference,
+    options?: ReferenceCompatibleOptions
+  ): boolean;
+  /**
+   * A check that answers `isReferenceViewable` for many references against
+   * the view as it is now. It reads the facts of the view once; make a new
+   * one after the view changes.
+   */
+  getReferenceViewableCheck(): ReferenceViewableCheck;
+  /** The frame of reference of the view, or an id of the viewport itself. */
+  getFrameOfReferenceUID(): string;
+
+  /**
+   * The resolved view that the viewport derives from its data and its view
+   * state: the coordinate transforms and, through `toICamera()`, a camera for
+   * reading. Undefined while no data is mounted.
+   */
+  getResolvedView():
+    | ResolvedViewportView<unknown, ICamera<unknown>>
+    | undefined;
+  /** A canvas point in world coordinates. It throws while no data is mounted. */
+  canvasToWorld(canvasPos: Point2): Point3;
+  /** A world point in canvas coordinates. It throws while no data is mounted. */
+  worldToCanvas(worldPos: Point3): Point2;
+  /**
+   * The stretch of the axes, divided by the smaller one: `[2, 1]` for a
+   * planar view twice as wide as the fit, `[1, 1]` for a view that is not
+   * stretched and for the families that do not stretch.
+   */
+  getAspectRatio(): Point2;
+
+  /** The rendering engine that owns the viewport. */
+  getRenderingEngine(): IRenderingEngine;
+  /** Draws the viewport. */
+  render(): void;
+  /** Called by the rendering engine after it drew a frame. */
+  setRendered(): void;
+  /** Marks the viewport as waiting for a draw, without asking for one. */
+  setNeedsRender(): void;
+  /** Chooses the render paths again after the render backend changed. */
+  updateRenderingPipeline(): void;
+  /** Takes the new size of the element. */
+  resize(): void;
+  /** The resize that the rendering engine calls. */
+  resizeForRenderingEngine(options?: RenderingEngineResizeOptions): void;
+  /** Does nothing on a family without vtk.js widgets. */
+  removeWidgets(): void;
+  /** Releases the display sets and the resources of the viewport. */
+  destroy(): void;
+  /** The same as `destroy`. */
+  dispose(): void;
+
+  /** Whether the viewport can report fidelity. */
+  canReportFidelity(): boolean;
+  /** The fidelity record of the viewport. */
+  getFidelityState(): ViewportFidelityState;
+  /** The fidelity lines for the built-in indicator. */
+  getFidelityLines(): FidelityLine[];
+  /**
+   * Fires `VIEWPORT_FIDELITY_CHANGED` when the fidelity state changed.
+   *
+   * @internal
+   */
+  notifyFidelityStateChanged(): void;
+}
 
 interface RenderingEngineResizeOptions {
   keepCamera?: boolean;
@@ -495,8 +707,6 @@ interface NormalizedViewportInput {
   viewportId: string;
   /** type of the viewport */
   type: ViewportType;
-  /** original requested type before any internal remapping */
-  requestedType?: ViewportType;
   /** options for the viewport */
   defaultOptions: ViewportInputOptions;
 }
@@ -506,7 +716,6 @@ interface InternalViewportInput {
   canvas: HTMLCanvasElement;
   viewportId: string;
   type: ViewportType;
-  requestedType?: ViewportType;
   defaultOptions: ViewportInputOptions;
 }
 
@@ -514,7 +723,6 @@ interface ViewportInput {
   id: string;
   renderingEngineId: string;
   type: ViewportType;
-  requestedType?: ViewportType;
   element: HTMLDivElement;
   sx: number;
   sy: number;

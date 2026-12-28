@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "9",
+        "rule": "setDisplaySetPresentation: a key of an object that stands in for Cornerstone, such as a mock, in 6.0 its name is setDisplaySetAppearance"
+      },
+      "count": 1
+    }
+  ]
+}

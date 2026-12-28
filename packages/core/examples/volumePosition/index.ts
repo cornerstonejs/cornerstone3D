@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -11,8 +12,8 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
   addDropdownToToolbar,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   PanTool,
@@ -30,17 +31,18 @@ const { MouseBindings } = csToolsEnums;
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'CT_SAGITTAL_VOLUME';
+const displaySetId = 'volumePosition:ct';
 const toolGroupId = 'VOLUME_POSITION_TOOL_GROUP';
 const volumeName = 'CT_VOLUME_POSITION_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 
-let viewport: Types.IVolumeViewport;
+let viewport: PlanarViewport;
 let displayArea: unknown = 'none';
 
 setTitleAndDescription(
-  'Volume Position',
-  'Demonstrates how to use the display area with a sagittal CT volume viewport.'
+  'Position a sagittal CT slice',
+  'Use the display area to position the sagittal reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -65,16 +67,14 @@ info.appendChild(flipHorizontalInfo);
 
 element.addEventListener(Events.CAMERA_MODIFIED, () => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   if (!viewport) {
     return;
   }
 
-  const { flipHorizontal } = viewport.getCamera();
-  const { rotation } = viewport.getViewPresentation();
+  const { rotation = 0, flipHorizontal = false } =
+    viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -154,15 +154,20 @@ addDropdownToToolbar({
   },
   onSelectedValueChange: (name) => {
     displayArea = displayAreas.get(name);
-    const { flipHorizontal, rotation } = displayArea as {
+    const {
+      flipHorizontal,
+      rotation,
+      displayArea: area,
+    } = displayArea as {
       flipHorizontal: boolean;
       rotation: number;
+      displayArea: Types.DisplayArea;
     };
 
-    viewport.setOptions(displayArea);
-    viewport.setProperties(displayArea);
-    viewport.setCamera({ flipHorizontal });
-    viewport.setViewPresentation({ rotation });
+    viewport.setViewState({ displayArea: area });
+    viewport.setViewState({ flipHorizontal });
+    viewport.setViewFraming({ rotation });
+
     viewport.render();
   },
 });
@@ -171,12 +176,10 @@ addButtonToToolbar({
   title: 'Flip H',
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IVolumeViewport;
-    const { flipHorizontal } = viewport.getCamera();
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    const { flipHorizontal = false } = viewport.getViewState();
 
-    viewport.setCamera({ flipHorizontal: !flipHorizontal });
+    viewport.setViewState({ flipHorizontal: !flipHorizontal });
     viewport.render();
   },
 });
@@ -185,12 +188,10 @@ addButtonToToolbar({
   title: 'Rotate Delta 30',
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IVolumeViewport;
-    const { rotation } = viewport.getViewPresentation();
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
-    viewport.setViewPresentation({ rotation: rotation + 30 });
+    viewport.setViewFraming({ rotation: rotation + 30 });
     viewport.render();
   },
 });
@@ -198,14 +199,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IVolumeViewport;
-
-    viewport.resetCamera();
-    viewport.resetProperties();
-    viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });
@@ -274,7 +272,7 @@ async function run() {
 
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -282,7 +280,7 @@ async function run() {
     },
   });
 
-  viewport = renderingEngine.getViewport(viewportId) as Types.IVolumeViewport;
+  viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
     imageIds,
@@ -290,14 +288,18 @@ async function run() {
 
   volume.load();
 
-  await viewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
-  viewport.setProperties({
+  viewport.setDisplaySetAppearance(displaySetId, {
     voiRange: { lower: -160, upper: 240 },
-    VOILUTFunction: Enums.VOILUTFunctionType.LINEAR,
+    voiLUTFunction: Enums.VOILUTFunctionType.LINEAR,
     colormap: { name: 'Grayscale' },
     slabThickness: 0.1,
   });

@@ -1,3 +1,5 @@
+import { vec3 } from 'gl-matrix';
+import { getWorldToIndexTransform } from '../../internal/gridTransform';
 import type { BoundsIJK, Point3, VoxelGrid } from '../../types';
 
 /**
@@ -29,31 +31,15 @@ function gridIndexToWorld(grid: VoxelGrid, ijk: Point3): Point3 {
  * Gives the index of a world position in a grid. The index holds a fraction,
  * and the index can lie outside the grid.
  *
- * The function takes the axes of the grid as unit vectors that are at a right
- * angle to each other, which every grid of Cornerstone3D is. The inverse of
- * such a direction is its transpose, so the function needs no inverse of a
- * matrix: it projects the distance from the origin onto each axis.
- *
  * @param grid - the grid
  * @param world - the world position
  * @returns the index, which holds a fraction
  */
 function gridWorldToIndex(grid: VoxelGrid, world: Point3): Point3 {
-  const dx = world[0] - grid.origin[0];
-  const dy = world[1] - grid.origin[1];
-  const dz = world[2] - grid.origin[2];
-  const ijk: Point3 = [0, 0, 0];
-
-  for (let axis = 0; axis < 3; axis++) {
-    const projection =
-      dx * grid.direction[axis * 3] +
-      dy * grid.direction[axis * 3 + 1] +
-      dz * grid.direction[axis * 3 + 2];
-
-    ijk[axis] = projection / grid.spacing[axis];
-  }
-
-  return ijk;
+  const transform = getWorldToIndexTransform(grid);
+  if (!transform) return [NaN, NaN, NaN];
+  const offset = vec3.subtract([0, 0, 0], world, grid.origin);
+  return vec3.transformMat3(offset, offset, transform) as Point3;
 }
 
 /**
@@ -94,7 +80,7 @@ function mapIndexToNearestVoxel(
 /** States whether an index of whole numbers lies inside the grid. */
 function gridContainsIndex(grid: VoxelGrid, ijk: Point3): boolean {
   for (let axis = 0; axis < 3; axis++) {
-    if (ijk[axis] < 0 || ijk[axis] > grid.dimensions[axis] - 1) {
+    if (!(ijk[axis] >= 0 && ijk[axis] <= grid.dimensions[axis] - 1)) {
       return false;
     }
   }

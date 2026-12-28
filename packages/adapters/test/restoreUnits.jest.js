@@ -304,7 +304,7 @@ describe('units restored from an SR', () => {
     expect(stats.radiusUnit).toBe('mm');
   });
 
-  it('CircleROI with neither a radius nor a perimeter keeps a radius of 0', () => {
+  it('CircleROI with neither a radius nor a perimeter restores no radius', () => {
     const stats = roundTrip(
       CircleROI,
       toolWith({
@@ -316,7 +316,10 @@ describe('units restored from an SR', () => {
       ({ radius, radiusUnit, perimeter, ...tidArgs }) => tidArgs
     );
 
-    expect(stats.radius).toBe(0);
+    // A radius of 0 would be written back as a measured value
+    expect(stats.radius).toBeUndefined();
+    expect(stats.perimeter).toBeUndefined();
+    expect(Number(stats.area)).toBeCloseTo(78.54);
   });
 
   // dcmjs writes the length of an open contour as its perimeter

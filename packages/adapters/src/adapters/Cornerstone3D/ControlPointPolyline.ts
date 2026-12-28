@@ -1,5 +1,11 @@
 import { utilities, sr } from '@dcmjs-org/dcmjs';
-import { CONTROL_POINTS_CODE, SPLINE_TYPE_CODE } from './constants';
+import { toArray } from '../helpers';
+import {
+  CONTOUR_RINGS_CODE,
+  CONTROL_POINTS_CODE,
+  HOLE_CONTROLS_CODE,
+  SPLINE_TYPE_CODE,
+} from './constants';
 const { valueTypes } = sr;
 const { Polyline: TID300Polyline } = utilities.TID300;
 
@@ -11,6 +17,8 @@ interface TID300PolylineInstance {
     ReferencedSOPSequence?: unknown;
     ReferencedFrameOfReferenceUID?: string;
     splineType?: string;
+    contourRings?: string;
+    holeControls?: string;
   };
   flattenPoints: (opts: {
     points: number[];
@@ -30,6 +38,46 @@ export default class ControlPointPolyline extends TID300Polyline {
       use3DSpatialCoordinates: is3DMeasurement,
     } = self.props;
 
+    // Adds support for contours with holes. The graphic is one closed path:
+    // the outline, then each hole in the opposite direction (joinContourRings).
+    // Store the ring vertex counts and any hole editing data as 99CS3D TEXT
+    // items so a reader can split the path again. This runs before the early
+    // return below, so freehand ROIs without control points keep their holes.
+    if (self.props.contourRings) {
+      const firstNumeric = contentEntries.findIndex(
+        (item) => item.ValueType === 'NUM'
+      );
+      if (is3DMeasurement && firstNumeric >= 0) {
+        // The TID300 polyline builder emits POLYLINE for both dimensions.
+        // The corresponding closed 3D graphic is a POLYGON (PS3.3 C.18.9).
+        const graphic = toArray(
+          contentEntries[firstNumeric].ContentSequence
+        ).find((item) => item.ValueType === 'SCOORD3D');
+        if (graphic) graphic.GraphicType = 'POLYGON';
+      }
+      const observation = (code: typeof CONTOUR_RINGS_CODE, text: string) => ({
+        RelationshipType: valueTypes.RelationshipTypes.HAS_OBS_CONTEXT,
+        ValueType: 'TEXT',
+        ConceptNameCodeSequence: {
+          CodeValue: code.value,
+          CodingSchemeDesignator: code.schemeDesignator,
+          CodeMeaning: code.meaning,
+        },
+        TextValue: text,
+      });
+      const observations = [
+        observation(CONTOUR_RINGS_CODE, self.props.contourRings),
+      ];
+      if (self.props.holeControls)
+        observations.push(
+          observation(HOLE_CONTROLS_CODE, self.props.holeControls)
+        );
+      contentEntries.splice(
+        firstNumeric < 0 ? contentEntries.length : firstNumeric,
+        0,
+        ...observations
+      );
+    }
     if (!controlPoints?.length) {
       return contentEntries;
     }

@@ -3,103 +3,135 @@ import {
   eventTarget,
   Enums,
   triggerEvent,
+  utilities,
 } from '@cornerstonejs/core';
 import {
   segmentation,
-  Enums as csToolsEnums,
-  utilities,
+  Enums as ToolEnums,
+  type Types,
 } from '@cornerstonejs/tools';
-import { registerInterpolationWorker } from '../registerWorker';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import {
+  isOwnWorkerRegistered,
+  registerInterpolationWorker,
+} from '../registerWorker';
+import { cropToSegment, InvalidPartError } from './cropToSegment';
 
-const cs3dLogger =
-  cornerstoneUtilities.logger.labelmapInterpolationLog.getLogger(
-    'utilities.interpolateLabelmap'
+type InterpolationOptions = Types.SegmentTarget &
+  Types.ModifySegmentOptions & {
+    configuration?: {
+      axis?: number;
+      noHeuristicAlignment?: boolean;
+      noUseDistanceTransform?: boolean;
+      useCustomSlicePositions?: boolean;
+      /** Optional location of the ITK pipeline assets for offline viewers. */
+      pipelinesBaseUrl?: string;
+    };
+  };
+
+/** With these settings the filter works in the same way wherever the segment
+ * lies. Any other one can name slices of the whole mask. */
+const PLACELESS_SETTINGS = [
+  'axis',
+  'noHeuristicAlignment',
+  'noUseDistanceTransform',
+  'pipelinesBaseUrl',
+];
+
+const isPlaceless = (configuration: object = {}) =>
+  Object.entries(configuration).every(
+    ([name, value]) =>
+      value === undefined ||
+      value === false ||
+      PLACELESS_SETTINGS.includes(name)
   );
 
-type MorphologicalContourInterpolationOptions = {
-  label?: number;
-  axis?: number;
-  noHeuristicAlignment?: boolean;
-  noUseDistanceTransform?: boolean;
-  useCustomSlicePositions?: boolean;
-};
-
-const { triggerSegmentationEvents } = segmentation;
-const { getOrCreateSegmentationVolume } = utilities.segmentation;
-
-const { triggerSegmentationDataModified } = triggerSegmentationEvents;
-const { WorkerTypes } = csToolsEnums;
-
-const workerManager = getWebWorkerManager();
-
-const triggerWorkerProgress = (eventTarget, progress) => {
+function progress(value: number) {
   triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
-    progress,
-    type: WorkerTypes.INTERPOLATE_LABELMAP,
+    progress: value,
+    type: ToolEnums.WorkerTypes.INTERPOLATE_LABELMAP,
   });
-};
-
-async function interpolateLabelmap({
-  segmentationId,
-  segmentIndex,
-  configuration = { preview: false },
-}: {
-  segmentationId: string;
-  segmentIndex: number;
-  configuration?: MorphologicalContourInterpolationOptions & {
-    preview: boolean;
-  };
-}) {
-  registerInterpolationWorker();
-
-  triggerWorkerProgress(eventTarget, 0);
-
-  const segVolume = getOrCreateSegmentationVolume(segmentationId);
-
-  const {
-    voxelManager: segmentationVoxelManager,
-    imageData: segmentationImageData,
-  } = segVolume;
-
-  const segmentationInfo = {
-    scalarData: segmentationVoxelManager.getCompleteScalarDataArray(),
-    dimensions: segmentationImageData.getDimensions(),
-    spacing: segmentationImageData.getSpacing(),
-    origin: segmentationImageData.getOrigin(),
-    direction: segmentationImageData.getDirection(),
-  };
-
-  try {
-    const { data: outputScalarData } = await workerManager.executeTask(
-      'interpolation',
-      'interpolateLabelmap',
-      {
-        segmentationInfo,
-        configuration: {
-          ...configuration,
-          label: segmentIndex,
-        },
-      }
-    );
-
-    // Update the segmentation with the modified data
-    segmentationVoxelManager.setCompleteScalarDataArray(outputScalarData);
-
-    triggerSegmentationDataModified(
-      segmentationId,
-      segmentationVoxelManager.getArrayOfModifiedSlices(),
-      segmentIndex
-    );
-
-    triggerWorkerProgress(eventTarget, 100);
-  } catch (error) {
-    cs3dLogger.warn(
-      'Warning: Failed to perform morphological contour interpolation',
-      error
-    );
-    triggerWorkerProgress(eventTarget, 100);
-  }
 }
 
-export default interpolateLabelmap;
+/**
+ * Interpolate one segment on its committed phase. The result only fills empty
+ * voxels: a segment that lies between the drawn slices keeps its shape, as the
+ * filter keeps every other label of its input. A stale, empty, canceled or
+ * refused result returns false, and so do images that are no regular grid. A
+ * preview stays separate until acceptance.
+ */
+export default function interpolateLabelmap({
+  segmentationId,
+  segmentIndex,
+  configuration,
+  ...options
+}: InterpolationOptions): Promise<boolean> {
+  if (configuration && 'preview' in configuration) {
+    throw new Error(
+      'Move preview beside segmentIndex and supply a viewport to preview interpolation'
+    );
+  }
+  const target = segmentation.get(segmentationId)?.segment(segmentIndex);
+  if (!target) return Promise.resolve(false);
+  return segmentation.modifySegment(
+    target,
+    'add',
+    async (
+      { mask, signal, dimensions, origin, spacing, direction },
+      otherSegments
+    ) => {
+      if (!spacing) {
+        utilities.logger.labelmapInterpolationLog.warn(
+          'Interpolation needs images that are one regular grid'
+        );
+        return;
+      }
+      registerInterpolationWorker();
+      progress(0);
+      try {
+        // The caller can change its settings while the task waits for the worker.
+        // The part that is sent fits to the ones of this moment.
+        const settings = configuration && { ...configuration };
+        const whole = {
+          mask,
+          geometry: { dimensions, origin, spacing, direction },
+        };
+        // A worker of the application can count its voxels from the start of the
+        // series. Ask now: a listener of the progress, or a getter of the settings,
+        // can have registered one.
+        const part =
+          isOwnWorkerRegistered() && isPlaceless(settings)
+            ? cropToSegment(whole)
+            : undefined;
+        const sent = part ?? whole;
+        const result = await getWebWorkerManager().executeTask<Uint8Array>(
+          'interpolation',
+          'interpolateLabelmap',
+          {
+            mask: sent.mask,
+            geometry: sent.geometry,
+            configuration: settings,
+          }
+        );
+        if (signal.aborted || !result) return;
+        part?.paste(result);
+        const filled = part ? mask : result;
+        // The filter saw this segment alone and also fills its neighbors. A value
+        // that is no mask stays, so that `modifySegment` refuses the answer.
+        const occupied = otherSegments();
+        for (let i = 0; i < occupied.length; i++)
+          if (occupied[i] && filled[i] === 1) filled[i] = 0;
+        return filled;
+      } catch (error) {
+        // As `modifySegment` does with the whole mask.
+        if (error instanceof InvalidPartError) throw error;
+        utilities.logger.labelmapInterpolationLog.warn(
+          'Could not interpolate the segment',
+          error
+        );
+      } finally {
+        progress(100);
+      }
+    },
+    options
+  );
+}

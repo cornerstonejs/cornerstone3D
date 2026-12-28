@@ -1,0 +1,60 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "setToolConfiguration of a contour segmentation tool: the key fillOpacity"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "17",
+        "rule": "addTool of a contour segmentation tool: the key calculateStats"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "addTool of a contour segmentation tool: the key showControlPointsConnectors"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "25",
+        "rule": "addToolInstance of a contour segmentation tool: the key showInterpolationPolyline"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "setToolConfiguration of a contour segmentation tool: the key displayOnePointAsCrosshairs"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "setToolConfiguration of a contour segmentation tool: the key getTextLines"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "34",
+        "rule": "setToolConfiguration of a contour segmentation tool: the key fillOpacity"
+      },
+      "count": 1
+    }
+  ]
+}

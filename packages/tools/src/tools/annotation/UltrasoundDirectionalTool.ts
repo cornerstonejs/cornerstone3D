@@ -1,19 +1,26 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  channels,
+  present,
+  units,
+} from '../../stateManagement/annotation/measurementValues';
 import { ChangeTypes, Events } from '../../enums';
 import {
+  Enums as CoreEnums,
   getEnabledElement,
   utilities as csUtils,
-  StackViewport,
-  ECGViewport,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -25,9 +32,9 @@ import {
   drawLine as drawLineSvg,
 } from '../../drawingSvg';
 import { state } from '../../store/state';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import { distanceToPoint } from '../../utilities/math/point';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import {
   resetElementCursor,
@@ -62,11 +69,35 @@ const { transformWorldToIndexContinuous } = csUtils;
 class UltrasoundDirectionalTool extends AnnotationTool {
   static toolName = 'UltrasoundDirectionalTool';
 
-  startedDrawing: boolean;
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const xValues = channels(stats.xValues);
+    const yValues = channels(stats.yValues);
+    const unitList = units(stats.units);
+    if (
+      !Array.isArray(xValues) ||
+      !Array.isArray(yValues) ||
+      !Array.isArray(unitList) ||
+      unitList.some((unit) => !unit)
+    )
+      return;
+    const values: ToolMeasurements['UltrasoundDirectionalTool'] = present({
+      xValues,
+      yValues,
+      units: unitList,
+      isHorizontal:
+        typeof stats.isHorizontal === 'boolean'
+          ? stats.isHorizontal
+          : undefined,
+      isUnitless: stats.isUnitless === true,
+    });
+    return values;
+  }
+
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -110,11 +141,6 @@ class UltrasoundDirectionalTool extends AnnotationTool {
   addNewAnnotation = (
     evt: EventTypes.InteractionEventType
   ): UltrasoundDirectionalAnnotation => {
-    if (this.startedDrawing) {
-      return;
-    }
-
-    this.startedDrawing = true;
     const eventDetail = evt.detail;
     const { currentPoints, element } = eventDetail;
 
@@ -123,11 +149,15 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const { viewport } = enabledElement;
 
     if (
-      !(viewport instanceof StackViewport) &&
-      !(viewport instanceof ECGViewport)
+      !(
+        viewport.type === CoreEnums.ViewportType.PLANAR &&
+        csUtils.isInAcquisitionPlane(viewport)
+      ) &&
+      typeof (viewport as { getWaveformData?: unknown }).getWaveformData !==
+        'function'
     ) {
       throw new Error(
-        'UltrasoundDirectionalTool can only be used on a StackViewport or ECGViewport'
+        'UltrasoundDirectionalTool can only be used on a planar viewport in the plane of its images or on an ECGViewport'
       );
     }
 
@@ -143,24 +173,26 @@ class UltrasoundDirectionalTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
+    this.createMemo(element, annotation, { newAnnotation: true });
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -233,7 +265,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -251,7 +283,8 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     this.editData = {
       handleIndex,
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
+      movingTextBox,
     };
     this._activateModify(element);
 
@@ -260,7 +293,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
@@ -269,8 +302,13 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
-      this.editData;
+    const {
+      annotation,
+      viewportsToRender,
+      newAnnotation,
+      hasMoved,
+      movingTextBox,
+    } = this.editData;
 
     const { data } = annotation;
     if (newAnnotation && !hasMoved) {
@@ -279,15 +317,6 @@ class UltrasoundDirectionalTool extends AnnotationTool {
       return;
     }
 
-    // If preventing new measurement means we are in the middle of an existing measurement
-    // we shouldn't deactivate modify or draw
-    if (this.startedDrawing && data.handles.points.length === 1) {
-      // adds the last point to the measurement
-      this.editData.handleIndex = 1;
-      return;
-    }
-
-    this.startedDrawing = false;
     data.handles.activeHandleIndex = null;
 
     this._deactivateModify(element);
@@ -297,21 +326,23 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
+    } else if (movingTextBox && hasMoved) {
+      triggerAnnotationModified(
+        annotation,
+        element,
+        ChangeTypes.HandlesUpdated
+      );
     }
 
     this.editData = null;
     this.isDrawing = false;
+    this.doneEditMemo();
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -319,8 +350,14 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, handleIndex, movingTextBox } =
+    const { annotation, viewportsToRender, handleIndex, movingTextBox } =
       this.editData;
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
 
     if (movingTextBox) {
@@ -363,33 +400,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-  };
-
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      this.startedDrawing = false;
-      return annotation.annotationUID;
-    }
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _activateModify = (element: HTMLDivElement) => {
@@ -536,7 +547,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     // Todo: We don't need this anymore, filtering happens in triggerAnnotationRender
     if (!annotations?.length) {
@@ -558,6 +569,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -633,32 +645,29 @@ class UltrasoundDirectionalTool extends AnnotationTool {
       );
 
       const isUnitless = data.cachedStats[targetId].isUnitless;
+      // A viewport without a measured target has no image axes to follow
+      const image = this.getTargetImageData(targetId);
 
-      if (!isUnitless) {
+      if (image && !isUnitless) {
         const canvasPoint1 = canvasCoordinates[0];
-        const canvasPoint2 = canvasCoordinates[1];
-
-        const canvasDeltaY = canvasPoint2[1] - canvasPoint1[1];
-        const canvasDeltaX = canvasPoint2[0] - canvasPoint1[0];
 
         const isHorizontal = data.cachedStats[targetId].isHorizontal;
 
         // then for the third point we need to go from first point towards
-        // the second point (it can be left or right in the horizontal orientation)
-        // or up or down in the vertical orientation, and only add
-        // the delta y to the x or y coordinate of the first point
-        let projectedPointCanvas = [0, 0] as Types.Point2;
-        if (isHorizontal) {
-          projectedPointCanvas = [
-            canvasPoint1[0] + canvasDeltaX,
-            canvasPoint1[1],
-          ];
-        } else {
-          projectedPointCanvas = [
-            canvasPoint1[0],
-            canvasPoint1[1] + canvasDeltaY,
-          ];
-        }
+        // the second point along the image rows in the horizontal orientation
+        // or along the image columns in the vertical orientation. The image
+        // axes are not the canvas axes when the viewport is rotated.
+        const { horizontal, vertical } = getImageAxesCanvasComponents(
+          viewport,
+          image.direction,
+          points[0],
+          points[1]
+        );
+        const component = isHorizontal ? horizontal : vertical;
+        const projectedPointCanvas = [
+          canvasPoint1[0] + component[0],
+          canvasPoint1[1] + component[1],
+        ] as Types.Point2;
 
         // create a line from the first point to the third point
         let dataId = `${annotationUID}-line-1`;
@@ -752,6 +761,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
       return;
     }
 
+    const finishPass = startStatsPass(annotation);
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
 
@@ -796,13 +806,18 @@ class UltrasoundDirectionalTool extends AnnotationTool {
         units = ['px'];
         isUnitless = true;
       } else {
-        const canvasPoint1 = enabledElement.viewport.worldToCanvas(worldPos1);
-        const canvasPoint2 = enabledElement.viewport.worldToCanvas(worldPos2);
+        // Measure along the image row or column that is longer on screen.
+        // The image axes are not the canvas axes when the viewport is rotated.
+        const { horizontal, vertical } = getImageAxesCanvasComponents(
+          enabledElement.viewport,
+          image.direction,
+          worldPos1,
+          worldPos2
+        );
 
-        const canvasDeltaY = canvasPoint2[1] - canvasPoint1[1];
-        const canvasDeltaX = canvasPoint2[0] - canvasPoint1[0];
-
-        isHorizontal = Math.abs(canvasDeltaX) > Math.abs(canvasDeltaY);
+        isHorizontal =
+          Math.hypot(horizontal[0], horizontal[1]) >
+          Math.hypot(vertical[0], vertical[1]);
         xValues = [values1[0], values2[0]];
         yValues = [values1[1], values2[1]];
 
@@ -817,6 +832,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
         isUnitless,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;
@@ -828,6 +844,52 @@ class UltrasoundDirectionalTool extends AnnotationTool {
 
     return cachedStats;
   }
+}
+
+/**
+ * Splits the canvas vector from the first to the second world point into its
+ * parts along the image rows and along the image columns.
+ *
+ * @param viewport - The viewport the points are drawn on.
+ * @param direction - The image direction; its first two rows are the image
+ * row and column directions in world space.
+ * @param worldPos1 - The first point in world space.
+ * @param worldPos2 - The second point in world space.
+ * @returns The canvas vectors along the image rows (horizontal) and along the
+ * image columns (vertical). Their sum is the canvas vector between the points.
+ */
+function getImageAxesCanvasComponents(
+  viewport: Types.IViewport,
+  direction: Types.Mat3 | number[],
+  worldPos1: Types.Point3,
+  worldPos2: Types.Point3
+): { horizontal: Types.Point2; vertical: Types.Point2 } {
+  const canvasPoint1 = viewport.worldToCanvas(worldPos1);
+  const canvasPoint2 = viewport.worldToCanvas(worldPos2);
+
+  const getCanvasAxis = (offset: number): Types.Point2 => {
+    const canvasPoint = viewport.worldToCanvas([
+      worldPos1[0] + direction[offset],
+      worldPos1[1] + direction[offset + 1],
+      worldPos1[2] + direction[offset + 2],
+    ]);
+    return [canvasPoint[0] - canvasPoint1[0], canvasPoint[1] - canvasPoint1[1]];
+  };
+  const rowAxis = getCanvasAxis(0);
+  const columnAxis = getCanvasAxis(3);
+
+  const deltaX = canvasPoint2[0] - canvasPoint1[0];
+  const deltaY = canvasPoint2[1] - canvasPoint1[1];
+  const determinant = rowAxis[0] * columnAxis[1] - rowAxis[1] * columnAxis[0];
+  const rowFactor =
+    (deltaX * columnAxis[1] - deltaY * columnAxis[0]) / determinant;
+  const columnFactor =
+    (rowAxis[0] * deltaY - rowAxis[1] * deltaX) / determinant;
+
+  return {
+    horizontal: [rowFactor * rowAxis[0], rowFactor * rowAxis[1]],
+    vertical: [columnFactor * columnAxis[0], columnFactor * columnAxis[1]],
+  };
 }
 
 function defaultGetTextLines(data, targetId, configuration): string[] {

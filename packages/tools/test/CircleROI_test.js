@@ -11,7 +11,6 @@ const {
   metaData,
   eventTarget,
   volumeLoader,
-  setVolumesForViewports,
   getEnabledElement,
 } = cornerstone3D;
 
@@ -86,7 +85,7 @@ describe('Circle Tool: ', () => {
   it('Should successfully create a circle tool on a canvas with mouse drag - 512 x 128', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -107,10 +106,9 @@ describe('Circle Tool: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -131,7 +129,7 @@ describe('Circle Tool: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       // Since circle draws from center to out, we are picking a very center
       // point in the image  (strip is 255 from 10-15 in X and from 0-64 in Y)
       const index1 = [12, 30, 0];
@@ -185,7 +183,7 @@ describe('Circle Tool: ', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -195,7 +193,7 @@ describe('Circle Tool: ', () => {
   it('Should successfully create a circle tool on a canvas with mouse drag in a Volume viewport - 512 x 128', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -204,10 +202,9 @@ describe('Circle Tool: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -227,9 +224,9 @@ describe('Circle Tool: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      const index1 = [53, 53, 2];
-      const index2 = [54, 54, 2];
+    testUtils.onNextImageRendered(element, () => {
+      const index1 = [28, 28, 1];
+      const index2 = [29, 29, 1];
 
       const { imageData } = vp.getImageData();
 
@@ -279,11 +276,7 @@ describe('Circle Tool: ', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        );
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]);
         vp.render();
       });
     } catch (e) {
@@ -294,7 +287,7 @@ describe('Circle Tool: ', () => {
   it('Should compute statistics for every volume of a fusion viewport', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -331,10 +324,9 @@ describe('Circle Tool: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -364,7 +356,7 @@ describe('Circle Tool: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [53, 53, 2];
       const index2 = [54, 54, 2];
 
@@ -418,11 +410,10 @@ describe('Circle Tool: ', () => {
         volumeLoader.createAndCacheVolume(overlayVolumeId, { imageIds: [] }),
       ])
         .then(() => {
-          setVolumesForViewports(
-            renderingEngine,
-            [{ volumeId: baseVolumeId }, { volumeId: overlayVolumeId }],
-            [viewportId]
-          );
+          testUtils.setVolumesOnNextViewport(vp, [
+            baseVolumeId,
+            overlayVolumeId,
+          ]);
           vp.render();
         })
         .catch(done.fail);
@@ -434,7 +425,7 @@ describe('Circle Tool: ', () => {
   it('Should cancel drawing of a CircleTool annotation', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -454,7 +445,7 @@ describe('Circle Tool: ', () => {
     const imageId1 = testUtils.encodeImageIdInfo(imageInfo1);
     const vp = renderingEngine.getViewport(viewportId);
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       // Since circle draws from center to out, we are picking a very center
       // point in the image  (strip is 255 from 10-15 in X and from 0-64 in Y)
       const index1 = [12, 30, 0];
@@ -521,10 +512,9 @@ describe('Circle Tool: ', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -546,7 +536,7 @@ describe('Circle Tool: ', () => {
     element.addEventListener(csToolsEvents.KEY_DOWN, cancelToolDrawing);
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);

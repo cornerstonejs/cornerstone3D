@@ -17,14 +17,14 @@ if you could provide an example that demonstrates the bug.
 Fork the repository, make your change and submit a pull request. Before submitting the pull request:
 
 - make sure that your changes are well tested and that you have updated the project's documentation.
-- make sure your tests (`yarn run test`) and build (`yarn run build`) are properly working locally on your machine and make sure they all pass
+- make sure your tests (`pnpm run test:unit` for Jest and `pnpm run test` for Karma) and build (`pnpm run build`) are properly working locally on your machine and make sure they all pass
 
 ## Any guidance on submitting changes?
 
 While we do appreciate code contributions, triaging and integrating contributed code changes can be very time consuming. Please consider the following tips when working on your pull requests:
 
 - Functionality is appropriate for the repository. Consider posting on the forum if you are not sure.
-- Code quality is acceptable. We don't have coding standards defined, but make sure it passes ESLint and looks like the rest of the code in the repository.
+- Code quality is acceptable. We don't have coding standards defined, but make sure it passes the linter (`pnpm run lint`, which uses oxlint) and the Prettier format check (`pnpm run format-check`) and looks like the rest of the code in the repository.
 - Quality of design is acceptable. This is a bit subjective so you should consider posting on the forum for specific guidance.
 - The scope of the pull request is not too large. Please consider separate pull requests for each feature as big pull requests are very time consuming to understand.
 - We will provide feedback on your pull requests as soon as possible. Following the tips above will help ensure your changes are reviewed.
@@ -32,8 +32,8 @@ While we do appreciate code contributions, triaging and integrating contributed 
 ## My changes require updating dependencies in the package.json files - what is the process for doing this?
 
 In general you will typically not be updating the various `package.json` files.
-But for the case when you do, you will have to also update the various Cornerstone3D lock files
-and as such you will have to do both a `yarn` and `bun` `install` without
+But for the case when you do, you will have to also update the Cornerstone3D lock file
+(`pnpm-lock.yaml`) and as such you will have to do a `pnpm install` without
 the `--frozen-lockfile` flag.
 
 :::danger
@@ -46,11 +46,9 @@ committing and pushing your code:
 
 1. Do your due diligence researching the added packages and/or versions for vulnerabilities.
 2. Update the `package.json` files.
-3. Execute `yarn run install:update-lockfile`. This updates both the `yarn.lock` and
-   the `bun.lock` files.
-4. Execute `yarn run audit` for a last security check. This runs both `yarn audit` and
-   `bun audit`.
-5. Include both the `yarn.lock` and `bun.lock` files as part of your commit.
+3. Execute `pnpm run install:update-lockfile`. This updates the `pnpm-lock.yaml` file.
+4. Execute `pnpm run audit` for a last security check. This runs `pnpm audit`.
+5. Include the `pnpm-lock.yaml` file as part of your commit.
 
 If any of your research or auditing for vulnerabilities find HIGH risk vulnerabilities
 do NOT commit or push your changes! Low and moderate risk vulnerabilities are acceptable.

@@ -1,11 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  utilities,
-  BaseVolumeViewport,
-  StackViewport,
-  cache,
-  metaData,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { Enums, utilities, metaData } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
 import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import { vec3 } from 'gl-matrix';
@@ -49,62 +43,51 @@ function annotationHydration(
   return annotation;
 }
 
+/**
+ * The image that an annotation hydrated at a world point references: the
+ * image of a planar viewport whose plane is closest to the point while the
+ * view is in the plane of its images, whether it draws them as they are or
+ * cuts them from their volume, and none in a plane across them.
+ */
 function getReferencedImageId(
   viewport: Types.IViewport,
   worldPos: Types.Point3,
   viewPlaneNormal: Types.Point3
-): string {
-  let referencedImageId;
-
-  if (viewport instanceof StackViewport) {
-    referencedImageId = getClosestImageIdForStackViewport(
-      viewport,
-      worldPos,
-      viewPlaneNormal
-    );
-  } else if (viewport instanceof BaseVolumeViewport) {
-    const targetId = getTargetId(viewport);
-    const volumeId = utilities.getVolumeId(targetId);
-    const imageVolume = cache.getVolume(volumeId);
-
-    referencedImageId = utilities.getClosestImageId(
-      imageVolume,
-      worldPos,
-      viewPlaneNormal
-    );
-  } else {
+): string | undefined {
+  if (
+    viewport.type !== Enums.ViewportType.PLANAR ||
+    !viewport.getDisplaySets().length
+  ) {
     throw new Error(
-      'getReferencedImageId: viewport must be a StackViewport or BaseVolumeViewport'
+      'getReferencedImageId: viewport must be a planar viewport that shows a display set'
     );
   }
 
-  return referencedImageId;
-}
-
-function getTargetId(viewport: Types.IViewport): string | undefined {
-  const targetId = viewport.getViewReferenceId?.();
-  if (targetId) {
-    return targetId;
-  }
-  if (viewport instanceof BaseVolumeViewport) {
-    return `volumeId:${getTargetVolumeId(viewport)}`;
-  }
-  throw new Error('getTargetId: viewport must have a getTargetId method');
-}
-
-function getTargetVolumeId(viewport: Types.IViewport): string | undefined {
-  const actorEntries = viewport.getActors();
-
-  if (!actorEntries) {
+  if (!utilities.isInAcquisitionPlane(viewport)) {
     return;
   }
-  return actorEntries.find(
-    (actorEntry) => actorEntry.actor.getClassName() === 'vtkVolume'
-  )?.uid;
+
+  return getClosestSourceImageId(
+    viewport as PlanarViewport,
+    worldPos,
+    viewPlaneNormal
+  );
 }
 
-function getClosestImageIdForStackViewport(
-  viewport: StackViewport,
+/**
+ * The image of a planar viewport whose plane is closest to a world point,
+ * measured along a plane normal from the position of each image. It needs
+ * only the positions of the images, not the direction and spacing of a
+ * volume as `utilities.getClosestImageId` of the core does, so it answers
+ * for images that do not form a regular volume too.
+ *
+ * @param viewport - the planar viewport whose images are searched
+ * @param worldPos - the world point
+ * @param viewPlaneNormal - the normal that the distance is measured along
+ * @returns the image id, or undefined when the viewport has no images
+ */
+function getClosestSourceImageId(
+  viewport: PlanarViewport,
   worldPos: Types.Point3,
   viewPlaneNormal: Types.Point3
 ): string {
@@ -140,4 +123,15 @@ function calculateDistanceToImage(
 
   return Math.abs(dot);
 }
-export { annotationHydration, getClosestImageIdForStackViewport };
+
+/**
+ * @deprecated Use `utilities.getClosestSourceImageId`, the same function
+ * under its 6.0 name. 6.x keeps this 5.x name.
+ */
+const getClosestImageIdForStackViewport = getClosestSourceImageId;
+
+export {
+  annotationHydration,
+  getClosestSourceImageId,
+  getClosestImageIdForStackViewport,
+};

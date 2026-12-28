@@ -1,0 +1,36 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "segmentation.addSegmentations: move config fields beside segmentationId. Resolve spreads, unknown fields or duplicate keys first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "segmentation.addSegmentations: move config fields beside segmentationId. Resolve spreads, unknown fields or duplicate keys first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "18",
+        "rule": "isLocked: stored fields are read-only and assignment throws in strict mode. Use lock() or unlock() on the live annotation, or setReadOnly for application policy"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "isVisible: stored fields are read-only and assignment throws in strict mode. Choose item.display.setVisible(value) or item.display.forViewport(viewport).setVisible(value). Pass visible on import for new items"
+      },
+      "count": 1
+    }
+  ]
+}

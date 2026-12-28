@@ -1,200 +1,52 @@
-import type { Types } from '@cornerstonejs/core';
+import { segmentation } from '@cornerstonejs/tools';
 import {
-  RenderingEngine,
-  Enums,
-  setVolumesForViewports,
-  volumeLoader,
-} from '@cornerstonejs/core';
-import * as cornerstone from '@cornerstonejs/core';
-import {
-  initDemo,
-  createImageIdsAndCacheMetaData,
-  setTitleAndDescription,
   addSliderToToolbar,
+  setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
-import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-import * as cornerstoneTools from '@cornerstonejs/tools';
+import { createLabelmapExample } from '../../../../utils/demo/helpers/createLabelmapExample';
 
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
-
-const { ViewportType } = Enums;
-
-// Define a unique id for the volume
-const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
-const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
-const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
-const segmentationId1 = 'SEGMENTATION_ID_1';
-const toolGroupId = 'MY_ TOOL_GROUP_ID';
-const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_AXIAL_STACK';
-
-// ======== Set up page ======== //
 setTitleAndDescription(
-  'Labelmap Segment specific Configuration',
-  'Here we demonstrate how to change the segment specific segmentation configuration'
+  'Style individual segments',
+  'Change the fill of segment 1 (the red center) or segment 2 (the green ring). Each segment keeps its own opacity.'
 );
 
-const size = '512px';
-const content = document.getElementById('content');
-const element = document.createElement('div');
-
-element.style.width = size;
-element.style.height = size;
-
-content.appendChild(element);
-// ============================= //
-
-let segment1FillAlpha = 0.9;
-let segment2FillAlpha = 0.9;
-
-addSliderToToolbar({
-  title: 'fill alpha for Segment 1',
-  range: [0, 100],
-  defaultValue: 90,
-  onSelectedValueChange: (value) => {
-    segment1FillAlpha = Number(value) / 100;
-
-    segmentation.config.style.setStyle(
-      {
-        segmentationId: segmentationId1,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        segmentIndex: 1,
-      },
-      {
-        fillAlpha: segment1FillAlpha,
-      }
-    );
-  },
-});
-
-addSliderToToolbar({
-  title: 'fill alpha for Segment 2',
-  range: [0, 100],
-  defaultValue: 90,
-  onSelectedValueChange: (value) => {
-    segment2FillAlpha = Number(value) / 100;
-
-    segmentation.config.style.setStyle(
-      {
-        segmentationId: segmentationId1,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        segmentIndex: 2,
-      },
-      {
-        fillAlpha: segment2FillAlpha,
-      }
-    );
-  },
-});
-
-// ============================= //
-
-async function addSegmentationsToState() {
-  // Create a segmentation of the same resolution as the source data
-  const segmentationVolume1 = volumeLoader.createAndCacheDerivedLabelmapVolume(
-    volumeId,
+async function run() {
+  const segmentationId = 'SEGMENTATION_ID_1';
+  // The helper adds the mask once. The view matches the scope, and with 'source'
+  // it uses the Labelmap the helper supplies.
+  const [viewport] = await createLabelmapExample(
+    ['CT_AXIAL_STACK'],
+    [{ segmentationId, offset: 0 }],
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
     {
-      volumeId: segmentationId1,
-    }
-  );
-
-  // Add the segmentations to state
-  segmentation.addSegmentations([
-    {
-      segmentationId: segmentationId1,
-      representation: {
-        // The type of segmentation
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        // The actual segmentation data, in the case of labelmap this is a
-        // reference to the source volume of the segmentation.
-        data: {
-          volumeId: segmentationId1,
+      tools: {
+        display: {
+          scope: {
+            annotation: { displaySet: 'same', dimensionGroup: 'same' },
+            segmentation: { dimensionGroup: 'same' },
+          },
+          defaultRepresentation: 'source',
         },
       },
-    },
-  ]);
-
-  // Add some data to the segmentations
-  fillVolumeLabelmapWithMockData({
-    volumeId: segmentationVolume1.volumeId,
-    cornerstone,
-  });
+    }
+  );
+  const mask = segmentation.get(segmentationId);
+  for (const index of [1, 2]) {
+    const segment = mask.segment(index);
+    segment.display.setStyle({ fillAlpha: 0.9 }, 'Labelmap');
+    addSliderToToolbar({
+      id: `fillAlpha${index}`,
+      title: `fill alpha for Segment ${index}`,
+      range: [0, 100],
+      defaultValue: 90,
+      onSelectedValueChange: (value) =>
+        segment.display.setStyle(
+          { fillAlpha: Number(value) / 100 },
+          'Labelmap'
+        ),
+    });
+  }
+  viewport.render();
 }
-
-/**
- * Runs the demo
- */
-async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
-
-  // Add tools to Cornerstone3D
-
-  // Define tool groups to add the segmentation display tool to
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-
-  // Get Cornerstone imageIds for the source data and fetch metadata into RAM
-  const imageIds = await createImageIdsAndCacheMetaData({
-    StudyInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
-    SeriesInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
-    wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
-  });
-
-  const smallVolumeImageIds = [imageIds[0], imageIds[1]];
-
-  // Define a volume in memory
-  const volume = await volumeLoader.createAndCacheVolume(volumeId, {
-    imageIds: smallVolumeImageIds,
-  });
-
-  // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
-
-  // Instantiate a rendering engine
-  const renderingEngine = new RenderingEngine(renderingEngineId);
-
-  // Create the viewports
-  const viewportInput = {
-    viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
-    element,
-    defaultOptions: {
-      orientation: Enums.OrientationAxis.AXIAL,
-      background: <Types.Point3>[0.2, 0, 0.2],
-    },
-  };
-
-  toolGroup.addViewport(viewportId, renderingEngineId);
-
-  renderingEngine.enableElement(viewportInput);
-
-  // Set the volume to load
-  volume.load();
-
-  // Set volumes on the viewports
-  await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
-
-  // // Add the segmentation representations to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-
-  // Render the image
-  renderingEngine.renderViewports([viewportId]);
-}
-
 run();

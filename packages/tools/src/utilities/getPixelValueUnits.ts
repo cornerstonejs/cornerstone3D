@@ -9,8 +9,9 @@ function getPixelValueUnitsImageId(
   imageId: string,
   options: pixelUnitsOptions
 ): string {
+  // The images of a volume that an application made have no series.
   const generalSeriesModule = metaData.get('generalSeriesModule', imageId);
-  return getPixelValueUnits(generalSeriesModule.modality, imageId, options);
+  return getPixelValueUnits(generalSeriesModule?.modality, imageId, options);
 }
 
 /**

@@ -1,7 +1,11 @@
 import { describe, it, expect } from '@jest/globals';
 import { DicomMetaDictionary } from '@dcmjs-org/core';
-import { DicomDict } from '@dcmjs-org/legacy';
-import { _createSegFromImages } from '../src/adapters/Cornerstone/Segmentation_4X';
+import { DicomDict, DicomMessage } from '@dcmjs-org/legacy';
+import { buildLabelmap3D, datasetToPart10Buffer } from './helpers/segRoundTrip';
+import {
+  _createSegFromImages,
+  fillSegmentation,
+} from '../src/adapters/Cornerstone/Segmentation_4X';
 
 const el = (vr, Value) => ({ vr, Value });
 
@@ -49,7 +53,12 @@ function makeEnhancedCtImage() {
 
 describe('legacy SEG export from a multiframe source', () => {
   it('does not copy private elements of the source shared functional group', () => {
-    const seg = _createSegFromImages([makeEnhancedCtImage()], true);
+    const image = makeEnhancedCtImage();
+    const source = DicomMessage.readFile(image.data.byteArray.buffer);
+    expect(source.dict['52009229'].Value[0]['00291001'].Value[0]).toBe(
+      'private-shared-value'
+    );
+    const seg = _createSegFromImages([image], true);
 
     const [shared] = DicomMetaDictionary.denaturalizeDataset(seg.dataset)[
       '52009229'
@@ -57,5 +66,22 @@ describe('legacy SEG export from a multiframe source', () => {
     const tags = Object.keys(shared);
     expect(tags.filter((tag) => tag.startsWith('0029'))).toEqual([]);
     expect(tags).toEqual(expect.arrayContaining(['00209116', '00289110']));
+
+    const mask = buildLabelmap3D(2, { 0: [1, 0, 0, 1] });
+    Object.assign(mask.labelmaps2D[0], { rows: 2, columns: 2 });
+    const { dataset } = fillSegmentation(seg, mask);
+    const bytes = datasetToPart10Buffer(dataset);
+    const { dict } = DicomMessage.readFile(bytes);
+    expect(dict['00080060'].Value[0]).toBe('SEG');
+    expect(dict['7FE00010'].Value).toBeDefined();
+    expect(Object.keys(dict['52009229'].Value[0])).toEqual(
+      expect.arrayContaining(['00209116', '00289110'])
+    );
+    expect(
+      Object.keys(dict['52009229'].Value[0]).filter((tag) =>
+        tag.startsWith('0029')
+      )
+    ).toEqual([]);
+    expect(Buffer.from(bytes).includes('private-shared-value')).toBe(false);
   });
 });

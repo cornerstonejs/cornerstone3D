@@ -18,8 +18,6 @@ const {
   metaData,
   eventTarget,
   volumeLoader,
-  setUseCPURendering,
-  resetUseCPURendering,
 } = cornerstone3D;
 
 const { Events, ViewportType } = Enums;
@@ -57,14 +55,6 @@ describe('CircleROITool (CPU):', () => {
   let renderingEngine;
   let stackToolGroup;
 
-  beforeAll(() => {
-    setUseCPURendering(true);
-  });
-
-  afterAll(() => {
-    resetUseCPURendering();
-  });
-
   beforeEach(() => {
     const tools = [CircleROITool];
     const toolConfigurations = {
@@ -97,7 +87,12 @@ describe('CircleROITool (CPU):', () => {
   it('Should successfully create a circle tool on a cpu stack viewport with mouse drag - 512 x 128', (done) => {
     const element = createViewports(
       renderingEngine,
-      { viewportType: ViewportType.STACK, width: 512, height: 128, viewportId },
+      {
+        viewportType: ViewportType.PLANAR,
+        width: 512,
+        height: 128,
+        viewportId,
+      },
       1
     );
 
@@ -117,10 +112,9 @@ describe('CircleROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -139,7 +133,9 @@ describe('CircleROITool (CPU):', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
+      testUtils.expectNextViewportToDrawOnCPU(vp);
+
       const index1 = [12, 30, 0];
       const index2 = [14, 32, 0];
 
@@ -187,7 +183,9 @@ describe('CircleROITool (CPU):', () => {
     const vp = renderingEngine.getViewport(viewportId);
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0, {
+        renderBackend: 'cpu',
+      });
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -197,7 +195,12 @@ describe('CircleROITool (CPU):', () => {
   it('Should cancel drawing of a CircleTool annotation on a cpu stack viewport', (done) => {
     const element = createViewports(
       renderingEngine,
-      { viewportType: ViewportType.STACK, width: 512, height: 128, viewportId },
+      {
+        viewportType: ViewportType.PLANAR,
+        width: 512,
+        height: 128,
+        viewportId,
+      },
       1
     );
 
@@ -216,7 +219,7 @@ describe('CircleROITool (CPU):', () => {
     const imageId1 = encodeImageIdInfo(imageInfo1);
     const vp = renderingEngine.getViewport(viewportId);
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       const index1 = [12, 30, 0];
       const index2 = [14, 30, 0];
 
@@ -276,10 +279,9 @@ describe('CircleROITool (CPU):', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -301,7 +303,9 @@ describe('CircleROITool (CPU):', () => {
     element.addEventListener(csToolsEvents.KEY_DOWN, cancelToolDrawing);
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0, {
+        renderBackend: 'cpu',
+      });
       renderingEngine.render();
     } catch (e) {
       done.fail(e);

@@ -21,30 +21,25 @@ import type { IImage } from '../../../../types';
 export default function (
   image: IImage,
   lutFunction: (value: number) => number,
-  canvasImageDataData: Uint8ClampedArray
+  canvasImageDataData: Uint8ClampedArray,
+  useAlphaChannel = true
 ): void {
   let start = now();
   const pixelData = image.voxelManager.getScalarData();
 
   image.stats.lastGetPixelDataTime = now() - start;
 
-  const numPixels = pixelData.length;
-  // const minPixelValue = image.minPixelValue;
-  let canvasImageDataIndex = 3;
-  let storedPixelDataIndex = 0;
-
-  // NOTE: As of Nov 2014, most javascript engines have lower performance when indexing negative indexes.
-  // We have a special code path for this case that improves performance.  Thanks to @jpambrun for this enhancement
-
-  // Added two paths (Int16Array, Uint16Array) to avoid polymorphic deoptimization in chrome.
   start = now();
-
-  while (storedPixelDataIndex < numPixels) {
-    canvasImageDataData[canvasImageDataIndex] = lutFunction(
-      pixelData[storedPixelDataIndex++]
-    ); // Alpha
-    canvasImageDataIndex += 4;
+  for (let i = 0, j = 0; i < pixelData.length; i++, j += 4) {
+    const value = lutFunction(pixelData[i]);
+    if (useAlphaChannel) canvasImageDataData[j + 3] = value;
+    else {
+      canvasImageDataData[j] =
+        canvasImageDataData[j + 1] =
+        canvasImageDataData[j + 2] =
+          value;
+      canvasImageDataData[j + 3] = 255;
+    }
   }
-
   image.stats.lastStoredPixelDataToCanvasImageDataTime = now() - start;
 }

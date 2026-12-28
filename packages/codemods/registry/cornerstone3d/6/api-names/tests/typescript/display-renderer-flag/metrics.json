@@ -1,0 +1,70 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "segmentation.addLabelmapRepresentationToViewport: add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. Every compatible viewport draws the type given there. For another type in one viewport use mask.display.forViewport(viewport).setRepresentation(type), or configure({ defaultRepresentation: type }) for all its masks. Convert colorLUTOrIndex to segment colors. Rendering is automatic"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "segmentation.addSegmentationRepresentations: add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. Every compatible viewport draws the type given there. For another type in one viewport use mask.display.forViewport(viewport).setRepresentation(type), or configure({ defaultRepresentation: type }) for all its masks. Convert colorLUTOrIndex to segment colors. Rendering is automatic"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.removeSegmentationRepresentation: To leave the mask out of one viewport use context.forViewport(viewport).scope.exclude({ segmentationId }). scope.reset({ segmentationId }) brings it back. To hide it and keep the row use mask.display.forViewport(viewport).setVisible(false). 5.x could make another mask active: choose the next target with configure({ activeSegmentationId }). Neither deletes data"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "segmentation.removeAllSegmentationRepresentations: 5.x also emptied the segmentation state: use segmentation.removeAllSegmentations(). To keep the data, exclude the rows of view.list('segmentation') in each viewport in one batch, or close their eyes"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "segmentation.config.style.setStyle: useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    }
+  ]
+}

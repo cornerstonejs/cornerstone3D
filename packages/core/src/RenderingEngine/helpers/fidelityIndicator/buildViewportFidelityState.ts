@@ -9,11 +9,10 @@ import { isAliasingReduction } from '../../../utilities/voxelGrid';
 import {
   type FidelityLine,
   fidelityStateRank,
-  isInteractiveLod,
   isReduced,
+  isStandingSample,
   lineHasData,
   lineKind,
-  standingSampleRatioOf,
   shownStateOf,
 } from './fidelityIndicatorState';
 import { fidelityLabelOf } from './fidelityLabel';
@@ -68,11 +67,12 @@ export function buildViewportFidelityState(
           imageQualityStatus,
           reductionCause: line.reductionCause,
           spatiallyReduced,
-          standingSample: isInteractiveLod(standingSampleRatioOf(line)),
+          standingSample: isStandingSample(line),
           loading,
           lod,
           missingFrames: !line.qualityPending && record?.missing > 0,
           displayIssue: !!line.issues?.length,
+          unavailable: !!line.unavailable,
         })
       : undefined,
     // The worst line decides: a standing reduction anywhere is not transient.
@@ -184,6 +184,7 @@ function causeOf(args: {
   lod: boolean;
   missingFrames: boolean;
   displayIssue: boolean;
+  unavailable: boolean;
 }): ViewportFidelityCause | undefined {
   const {
     record,
@@ -195,7 +196,12 @@ function causeOf(args: {
     lod,
     missingFrames,
     displayIssue,
+    unavailable,
   } = args;
+
+  if (unavailable) {
+    return 'memoryBudget';
+  }
 
   if (loading) {
     return 'incompleteLoad';
@@ -229,7 +235,8 @@ function causeOf(args: {
     return 'lossyDecode';
   }
 
-  // A standing sample distance multiplier is a performance choice.
+  // A standing sample distance multiplier and a work limit are performance
+  // choices.
   if (standingSample && !spatial) {
     return 'performanceTarget';
   }

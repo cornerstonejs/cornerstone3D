@@ -1,28 +1,27 @@
 import { vec3 } from 'gl-matrix';
 
-import getOrCreateCanvas, {
-  EPSILON,
-} from '../RenderingEngine/helpers/getOrCreateCanvas';
+import { EPSILON } from '../RenderingEngine/helpers/getOrCreateCanvas';
+import eventTarget from '../eventTarget';
+import uuidv4 from './uuidv4';
+import { registerTemporaryDisplaySet } from '../RenderingEngine/Viewports/displaySetAccess';
 import { ViewportType, Events } from '../enums';
 import type {
   IImage,
-  IStackViewport,
   IVolume,
   ViewportInputOptions,
-  IVolumeViewport,
   ViewReference,
   Point3,
 } from '../types';
 import { getRenderingEngine } from '../RenderingEngine/getRenderingEngine';
-import type RenderingEngine from '../RenderingEngine/RenderingEngine';
 import TiledRenderingEngine from '../RenderingEngine/TiledRenderingEngine';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
 import isPTPrescaledWithSUV from './isPTPrescaledWithSUV';
 import type { CanvasLoadPosition } from './loadImageToCanvas';
 
 /**
  * Renders an cornerstone image to a Canvas. This method will handle creation
  * of a temporary enabledElement, setting the imageId, and rendering the image via
- * a StackViewport, copying the canvas drawing to the given canvas Element, and
+ * a planar viewport, copying the canvas drawing to the given canvas Element, and
  * disabling the created temporary element. SuppressEvents argument is used to
  * prevent events from firing during the render process (e.g. during a series
  * of renders to a thumbnail image).
@@ -43,7 +42,7 @@ import type { CanvasLoadPosition } from './loadImageToCanvas';
  *
  * That is, for canvas indices `[x,y]` the coordinates in world space is `origin + x*rightVector + y*downVector`
  */
-export default function renderToCanvasGPU(
+export default async function renderToCanvasGPU(
   canvas: HTMLCanvasElement,
   imageOrVolume: IImage | IVolume,
   modality = undefined,
@@ -56,16 +55,18 @@ export default function renderToCanvasGPU(
     throw new Error('canvas element is required');
   }
 
-  const isVolume = !(imageOrVolume as IImage).imageId;
-  const image = !isVolume && (imageOrVolume as IImage);
-  const volume = isVolume && (imageOrVolume as IVolume);
-  const imageIdToPrint = image.imageId || volume.volumeId;
-  const viewportId = `renderGPUViewport-${imageIdToPrint}`;
+  const image =
+    'imageId' in imageOrVolume && imageOrVolume.imageId
+      ? (imageOrVolume as IImage)
+      : undefined;
+  const volume = image ? undefined : (imageOrVolume as IVolume);
+  // Concurrent requests for the same frame must own distinct viewports.
+  const viewportId = 'renderGPUViewport-' + uuidv4();
   const element = document.createElement('div');
   const devicePixelRatio = window.devicePixelRatio || 1;
-  if (!viewportOptions.displayArea) {
-    viewportOptions.displayArea = { imageArea: [1, 1] };
-  }
+  const displayArea = viewportOptions.displayArea ?? {
+    imageArea: [1, 1] as [number, number],
+  };
   const originalWidth = canvas.width;
   const originalHeight = canvas.height;
   // The canvas width/height are set by flooring the CSS size converted
@@ -79,139 +80,134 @@ export default function renderToCanvasGPU(
   element.style.visibility = 'hidden';
   element.style.position = 'absolute';
 
-  document.body.appendChild(element);
-
-  // add id to the element so we can find it later, and fix the : which is not allowed in css
-  const uniqueId = viewportId.split(':').join('-');
-  element.setAttribute('viewport-id-for-remove', uniqueId);
-
-  // get the canvas element that is the child of the div
-  const temporaryCanvas = getOrCreateCanvas(element);
-  const renderingEngine =
-    (getRenderingEngine(renderingEngineId) as RenderingEngine) ||
+  const engine =
+    getRenderingEngine(renderingEngineId) ||
     new TiledRenderingEngine(renderingEngineId);
-
-  let viewport = renderingEngine.getViewport(viewportId);
-
-  if (!viewport) {
-    const viewportInput = {
+  let viewport: PlanarViewport | undefined;
+  let registration: ReturnType<typeof registerTemporaryDisplaySet> | undefined;
+  element.setAttribute('viewport-id-for-remove', viewportId);
+  document.body.appendChild(element);
+  try {
+    engine.enableElement({
       viewportId,
-      type: isVolume ? ViewportType.ORTHOGRAPHIC : ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element,
-      defaultOptions: {
-        ...viewportOptions,
-        suppressEvents: true,
-      },
-    };
-    renderingEngine.enableElement(viewportInput);
-    viewport = renderingEngine.getViewport(viewportId);
-  }
+      defaultOptions: { ...viewportOptions, displayArea, suppressEvents: true },
+    });
+    viewport = engine.getViewport<PlanarViewport>(viewportId);
+    if (volume) {
+      registration = registerTemporaryDisplaySet(viewportId + ':volume', {
+        imageIds: volume.imageIds,
+        volumeId: volume.volumeId,
+      });
+      await viewport.setDisplaySets({
+        displaySetId: registration.id,
+        options: {
+          initialImageIdIndex: Math.floor(volume.imageIds.length / 2),
+        },
+      });
+      await viewport.ensureVolume();
+    } else {
+      await viewport.renderImageObject(image);
+    }
+    if (viewport.isDestroyed)
+      throw new Error('Thumbnail viewport was disabled');
+    viewport.resetViewState();
+    viewport.setViewState({ displayArea });
+    if (viewportOptions.viewReference)
+      viewport.setViewReference(viewportOptions.viewReference);
+    if (image && modality === 'PT' && !isPTPrescaledWithSUV(image)) {
+      viewport.setDisplaySetAppearance({
+        voiRange: { lower: image.minPixelValue, upper: image.maxPixelValue },
+      });
+    }
 
-  return new Promise((resolve) => {
-    // Creating a temporary HTML element so that we can
-    // enable it and later disable it without losing the canvas context
-    let elementRendered = false;
-
-    let { viewReference } = viewportOptions;
-
-    // Create a named function to handle the event
-    const onImageRendered = (eventDetail) => {
-      if (elementRendered) {
-        return;
-      }
-      if (viewReference) {
-        const useViewRef = viewReference;
-        viewReference = null;
-        viewport.setViewReference(useViewRef);
-        viewport.render();
-        return;
-      }
-
-      // Copy the temporary canvas to the given canvas
-      const context = canvas.getContext('2d');
-      context.drawImage(
-        temporaryCanvas,
+    await renderOnce(viewport);
+    const rendered = viewport.getCanvas();
+    const context = canvas.getContext('2d');
+    if (!context)
+      throw new Error('Cannot draw a thumbnail without a 2D context');
+    context.drawImage(
+      rendered,
+      0,
+      0,
+      rendered.width,
+      rendered.height,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+    const origin = viewport.canvasToWorld([0, 0]);
+    const position = {
+      origin,
+      topRight: viewport.canvasToWorld([rendered.width / devicePixelRatio, 0]),
+      bottomLeft: viewport.canvasToWorld([
         0,
-        0,
-        temporaryCanvas.width,
-        temporaryCanvas.height, // source dimensions
-        0,
-        0,
-        canvas.width,
-        canvas.height // destination dimensions
-      );
-
-      const origin = viewport.canvasToWorld([0, 0]);
-      const topRight = viewport.canvasToWorld([
-        temporaryCanvas.width / devicePixelRatio,
-        0,
-      ]);
-      const bottomLeft = viewport.canvasToWorld([
-        0,
-        temporaryCanvas.height / devicePixelRatio,
-      ]);
-      const rightVector = vec3.sub(
+        rendered.height / devicePixelRatio,
+      ]),
+      thicknessMm: 1,
+      rightVector: vec3.sub(
         [0, 0, 0],
         viewport.canvasToWorld([1 / devicePixelRatio, 0]),
         origin
-      ) as Point3;
-      const downVector = vec3.sub(
+      ) as Point3,
+      downVector: vec3.sub(
         [0, 0, 0],
         viewport.canvasToWorld([0, 1 / devicePixelRatio]),
         origin
-      ) as Point3;
-      const thicknessMm = 1;
-      elementRendered = true;
-
-      // remove based on id
-      element.removeEventListener(Events.IMAGE_RENDERED, onImageRendered);
-
-      // Ensure pending previous resize calls are done which might have been
-      // triggered by the same disableElement call. This is to avoid potential
-      // grab of the wrong canvas coordinate from the offscreen renderer since
-      // disable might have not finished resizing yet and it will cause weird
-      // copy to on screen from an incorrect location in the offscreen renderer.
-      setTimeout(() => {
-        renderingEngine.disableElement(viewportId);
-
-        // remove all the elements that has the same id
-        const elements = document.querySelectorAll(
-          `[viewport-id-for-remove="${uniqueId}"]`
-        );
-        elements.forEach((element) => {
-          element.remove();
-        });
-      }, 0);
-      resolve({
-        origin,
-        bottomLeft,
-        topRight,
-        thicknessMm,
-        rightVector,
-        downVector,
-      });
+      ) as Point3,
     };
-
-    element.addEventListener(Events.IMAGE_RENDERED, onImageRendered);
-    if (isVolume) {
-      // @ts-expect-error
-      (viewport as IVolumeViewport).setVolumes([volume], false, true);
-    } else {
-      (viewport as IStackViewport).renderImageObject(imageOrVolume);
+    // Let the engine finish the draw before disabling and resizing its tile.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return position;
+  } finally {
+    try {
+      if (!engine.hasBeenDestroyed) {
+        const live = engine.getViewport(viewportId);
+        if (
+          live &&
+          (live === viewport || (!viewport && live.element === element))
+        )
+          engine.disableElement(viewportId);
+      }
+    } finally {
+      registration?.release();
+      element.remove();
     }
+  }
+}
 
-    // force a reset camera to center the image and undo the small scaling
-    viewport.resetCamera();
-
-    if (modality === 'PT' && !isPTPrescaledWithSUV(image)) {
-      (viewport as IStackViewport).setProperties({
-        voiRange: {
-          lower: image.minPixelValue,
-          upper: image.maxPixelValue,
-        },
-      });
+function renderOnce(viewport: PlanarViewport): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const { element, id, renderingEngineId } = viewport;
+    const cleanup = () => {
+      element.removeEventListener(Events.IMAGE_RENDERED, onDraw);
+      eventTarget.removeEventListener(Events.ELEMENT_DISABLED, onError);
+      eventTarget.removeEventListener(Events.RENDER_PATH_ERROR, onError);
+    };
+    function onDraw() {
+      cleanup();
+      resolve();
     }
-
-    viewport.render();
+    function onError(event: Event) {
+      const detail = (event as CustomEvent).detail;
+      if (
+        detail.viewportId !== id ||
+        detail.renderingEngineId !== renderingEngineId
+      )
+        return;
+      cleanup();
+      reject(detail.error ?? new Error('Thumbnail viewport was disabled'));
+    }
+    element.addEventListener(Events.IMAGE_RENDERED, onDraw);
+    eventTarget.addEventListener(Events.ELEMENT_DISABLED, onError);
+    eventTarget.addEventListener(Events.RENDER_PATH_ERROR, onError);
+    try {
+      viewport.render();
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
   });
 }

@@ -27,7 +27,9 @@ interface IImageVolume {
   origin: Point3
   /** volume scaling metadata */
   scaling?: {
-    PET?: {
+    PT?: {
+      /** the values are in SUV body weight */
+      suvbw?: number
       SUVlbmFactor?: number
       SUVbsaFactor?: number
       suvbwToSuvlbm?: number
@@ -49,7 +51,7 @@ interface IImageVolume {
    * getFullResolutionTexture() to provision and get the texture.
    */
   readonly vtkOpenGLTexture?: vtkStreamingOpenGLTexture
-  /** loading status object for the volume containing loaded/loading statuses */
+  /** `loading` while a load runs, `loaded` once every image is there */
   loadStatus?: Record<string, any>
   /** imageIds of the volume (if it is built of separate imageIds) */
   imageIds?: Array<string>
@@ -59,6 +61,18 @@ interface IImageVolume {
   voxelManager?: IVoxelManager
 }
 ```
+
+## Spacing and units
+
+`spacing` is in mm. If the images state no pixel size, it is 1 for each pixel and
+`volume.hasPixelSpacing` is false. Tools then print `px` and `voxels`.
+
+A volume has one spacing between its slices. If slices are missing or uneven,
+the images form no regular volume. They show in their acquisition plane, also
+as a layer over another series, and statistics read the position of each image
+instead of the spacing of the volume.
+
+`sizeInBytes` of a 4D volume is the size of one dimension group.
 
 ## Voxel Manager
 

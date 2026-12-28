@@ -21,10 +21,8 @@ export {
   formatReductionFactor,
 } from './fidelityIndicatorState';
 export { ensureFidelityIndicatorStyles } from './fidelityIndicatorStyles';
-export { displaySpacingOfViewport } from './displaySpacingOfViewport';
 export {
   fidelityLinesFromBindings,
-  fidelityLinesFromVolumeActors,
   fidelityLineFromStackImage,
 } from './collectFidelityLines';
 export {

@@ -1,8 +1,8 @@
 import getRenderingEngine, {
   getRenderingEngines,
 } from './RenderingEngine/getRenderingEngine';
-import type { IEnabledElement, IStackViewport, IVolumeViewport } from './types';
-import { viewportHasFrameOfReferenceUID } from './RenderingEngine/GenericViewport/ViewportArchitectureTypes';
+import type { IEnabledElement } from './types';
+import { viewportHasFrameOfReferenceUID } from './RenderingEngine/Viewports/ViewportArchitectureTypes';
 
 /**
  * A convenience method to find an EnabledElement given a reference to its
@@ -30,7 +30,9 @@ import { viewportHasFrameOfReferenceUID } from './RenderingEngine/GenericViewpor
  *
  * @param element - a reference to an EnabledElement/Viewport's div element
  * @returns the associated EnabledElement, or undefined if no matching EnabledElement
- * can be found
+ * can be found. An application can mount a view again under the same ids before
+ * it destroys the old one: the ids then name the viewport of the new element, and
+ * the old element has none.
  */
 export default function getEnabledElement(
   element: HTMLDivElement | undefined
@@ -40,8 +42,13 @@ export default function getEnabledElement(
   }
 
   const { viewportUid, renderingEngineUid } = element.dataset;
+  const enabledElement = getEnabledElementByIds(
+    viewportUid,
+    renderingEngineUid
+  );
+  const owner = enabledElement?.viewport.element;
 
-  return getEnabledElementByIds(viewportUid, renderingEngineUid);
+  return !owner || owner === element ? enabledElement : undefined;
 }
 
 /**
@@ -68,9 +75,7 @@ export function getEnabledElementByIds(
     return;
   }
 
-  const viewport = renderingEngine.getViewport(viewportId) as
-    | IStackViewport
-    | IVolumeViewport;
+  const viewport = renderingEngine.getViewport(viewportId);
 
   if (!viewport) {
     return;
@@ -90,23 +95,19 @@ export function getEnabledElementByIds(
 }
 
 /**
- * Retrieves the enabled element by the specified viewport ID. it searches
- * through all the rendering engines to find the viewport with the specified
- *
- * @param viewportId - The ID of the viewport.
- * @returns The enabled element associated with the specified viewport ID.
+ * Returns the enabled element when exactly one engine contains this viewport ID.
+ * Use getEnabledElementByIds with both IDs when several engines share a name.
  */
 export function getEnabledElementByViewportId(viewportId: string) {
-  const renderingEngines = getRenderingEngines();
-
-  for (let i = 0; i < renderingEngines.length; i++) {
-    const renderingEngine = renderingEngines[i];
-    const viewport = renderingEngine.getViewport(viewportId);
-
-    if (viewport) {
-      return getEnabledElementByIds(viewportId, renderingEngine.id);
-    }
+  let match: string;
+  for (const engine of getRenderingEngines()) {
+    if (!engine.getViewport(viewportId)) continue;
+    if (match !== undefined) return;
+    match = engine.id;
   }
+  return match === undefined
+    ? undefined
+    : getEnabledElementByIds(viewportId, match);
 }
 
 /**

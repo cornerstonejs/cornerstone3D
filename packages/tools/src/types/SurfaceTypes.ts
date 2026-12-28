@@ -1,13 +1,9 @@
-/**
- * Labelmap representation type
- */
+/** Planar views show the intersection by default. A 3D view always shows the surface. */
 export type SurfaceStyle = {
-  // not much here yet
+  renderFullSurface?: boolean;
 };
 
-export type SurfaceStateStyles = {
-  // not much here yet
-};
+export type SurfaceStateStyles = SurfaceStyle;
 
 export type SurfaceSegmentationData = {
   geometryIds: Map<number, string>;

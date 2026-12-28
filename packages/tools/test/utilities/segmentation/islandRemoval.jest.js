@@ -1,10 +1,8 @@
 import {
-  RenderingEngine,
   utilities,
-  Enums,
   cache,
   volumeLoader,
-  setUseCPURendering,
+  setRenderBackend,
 } from '@cornerstonejs/core';
 import {
   describe,
@@ -15,15 +13,14 @@ import {
   beforeAll,
 } from '@jest/globals';
 import IslandRemoval from '../../../src/utilities/segmentation/islandRemoval';
+import { createPlanarViewportOnStandInEngine } from '../../../../core/test/utils/planarViewportOnStandInEngine';
 
-const { OrientationAxis, ViewportType } = Enums;
 const { VoxelManager } = utilities;
 
 const dimensions = [32, 32, 5];
 const [width, height, depth] = dimensions;
 const imageSize = width * height * depth;
 const viewportId = 'viewportId';
-const renderingEngineId = 'renderingEngineId';
 const volumeId = 'volumeId';
 
 describe('IslandRemove', function () {
@@ -32,7 +29,7 @@ describe('IslandRemove', function () {
 
   beforeAll(() => {
     window.devicePixelRatio = 1;
-    setUseCPURendering(true);
+    setRenderBackend('cpu');
   });
 
   beforeEach(() => {
@@ -50,9 +47,7 @@ describe('IslandRemove', function () {
 
     segmentationVoxels = volume.voxelManager;
 
-    renderingEngine = new RenderingEngine(renderingEngineId);
-    createViewport(renderingEngine, OrientationAxis.ACQUISITION, width, height);
-    viewport = renderingEngine.getViewport(viewportId);
+    ({ renderingEngine, viewport } = createViewport(width, height));
     previewVoxels =
       VoxelManager.createRLEHistoryVoxelManager(segmentationVoxels);
   });
@@ -83,6 +78,24 @@ describe('IslandRemove', function () {
     islandRemoval.removeInternalIslands();
     expect(segmentationVoxels.getAtIJK(x, y + 1, z)).toBe(1);
     expect(segmentationVoxels.getAtIJK(x + 1, y + 1, z)).toBe(1);
+  });
+
+  it('fills with the requested label and preserves other labels inside and outside the hole', () => {
+    createBox(segmentationVoxels, 255, 10, 10, 2, 5, 5);
+    segmentationVoxels.setAtIJK(12, 12, 2, 7);
+    segmentationVoxels.setAtIJK(3, 10, 2, 1);
+    expect(
+      islandRemoval.initialize(viewport, segmentationVoxels, {
+        segmentIndex: 255,
+        points: [[10, 10, 2]],
+      })
+    ).toBe(true);
+    islandRemoval.floodFillSegmentIsland();
+    islandRemoval.removeExternalIslands();
+    islandRemoval.removeInternalIslands();
+    expect(segmentationVoxels.getAtIJK(11, 11, 2)).toBe(255);
+    expect(segmentationVoxels.getAtIJK(12, 12, 2)).toBe(7);
+    expect(segmentationVoxels.getAtIJK(3, 10, 2)).toBe(1);
   });
 
   it('fills center preview', () => {
@@ -179,22 +192,21 @@ function createBox(voxels, segmentIndex, x = 10, y = 10, z = 2, w = 5, h = 5) {
   }
 }
 
-function createViewport(renderingEngine, _orientation, width, height) {
+/**
+ * Makes a direct planar viewport. It is made on a stand-in rendering
+ * engine, because a planar viewport in a real rendering engine needs WebGL,
+ * which jsdom lacks.
+ */
+function createViewport(width, height) {
   const element = document.createElement('div');
 
   element.style.width = `${width}px`;
   element.style.height = `${height}px`;
   document.body.appendChild(element);
 
-  renderingEngine.setViewports([
-    {
-      viewportId: viewportId,
-      type: ViewportType.STACK,
-      element,
-      defaultOptions: {
-        background: [1, 0, 1], // pinkish background
-      },
+  return createPlanarViewportOnStandInEngine(element, viewportId, {
+    defaultOptions: {
+      background: [1, 0, 1],
     },
-  ]);
-  return element;
+  });
 }

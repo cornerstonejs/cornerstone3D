@@ -3,7 +3,7 @@ import { utilities } from '@dcmjs-org/dcmjs';
 
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord, toNumericValue } from '../helpers';
+import { toScoord } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -21,18 +21,13 @@ class EllipticalROI extends BaseAdapter3D {
     sopInstanceUIDToImageIdMap,
     metadata
   ) {
-    const {
-      state,
-      NUMGroup,
-      worldCoords,
-      statsTargetId,
-      ReferencedFrameNumber,
-    } = MeasurementReport.getSetupMeasurementData(
-      MeasurementGroup,
-      sopInstanceUIDToImageIdMap,
-      metadata,
-      EllipticalROI.toolType
-    );
+    const { state, worldCoords, statsTargetId, ReferencedFrameNumber } =
+      MeasurementReport.getSetupMeasurementData(
+        MeasurementGroup,
+        sopInstanceUIDToImageIdMap,
+        metadata,
+        EllipticalROI.toolType
+      );
     const allNUMGroups = extractAllNUMGroups(MeasurementGroup, statsTargetId);
     const measurementNUMGroups = allNUMGroups[statsTargetId] || {};
     state.annotation.data = {
@@ -45,12 +40,7 @@ class EllipticalROI extends BaseAdapter3D {
     };
     state.annotation.data.cachedStats = statsTargetId
       ? {
-          [statsTargetId]: {
-            area: NUMGroup
-              ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
-              : 0,
-            ...restoreAdditionalMetrics(measurementNUMGroups),
-          },
+          [statsTargetId]: restoreAdditionalMetrics(measurementNUMGroups),
         }
       : {};
 

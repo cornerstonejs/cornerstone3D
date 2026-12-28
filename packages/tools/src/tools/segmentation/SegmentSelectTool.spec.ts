@@ -52,6 +52,16 @@ describe('SegmentSelectTool hover-activate timer', () => {
     expect(setActiveSpy).not.toHaveBeenCalled();
   });
 
+  it.each(['mousedown', 'pointerdown'])(
+    'drops a pending hover on %s, even if the stroke finishes before the timeout',
+    (event) => {
+      move();
+      element.dispatchEvent(new Event(event));
+      jest.advanceTimersByTime(200);
+      expect(setActiveSpy).not.toHaveBeenCalled();
+    }
+  );
+
   // Toggling the hover feature off (keyboard shortcut, panel switch) moves the
   // tool out of Active without the pointer ever leaving the viewport, so there is
   // no mouseleave to lean on - the mode change itself has to drop the timer.

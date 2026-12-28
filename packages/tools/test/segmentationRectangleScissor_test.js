@@ -5,290 +5,69 @@ import * as testUtils from '../../../utils/test/testUtils';
 import * as volumeURI_100_100_10_1_1_1_0_SEG_RectangleScissor from './groundTruth/volumeURI_100_100_10_1_1_1_0_SEG_RectangleScissor.png';
 import * as volumeURI_100_100_10_1_1_1_0_SEG_SAG_RectangleScissor from './groundTruth/volumeURI_100_100_10_1_1_1_0_SEG_SAG_RectangleScissor.png';
 
+const { cache, Enums, volumeLoader, eventTarget } = cornerstone3D;
 const {
-  cache,
-  RenderingEngine,
-  Enums,
-  metaData,
-  volumeLoader,
-  setVolumesForViewports,
-  eventTarget,
-} = cornerstone3D;
-
-const { registerVolumeLoader, createAndCacheVolume } = volumeLoader;
-const { ViewportType } = Enums;
-
-const {
-  ToolGroupManager,
   segmentation,
-  Enums: csToolsEnums,
-  utilities: csToolsUtils,
+  Enums: { Events, SegmentationRepresentations },
+  utilities,
   RectangleScissorsTool,
+  context,
 } = csTools3d;
-
-const { Events } = csToolsEnums;
-
-const { addSegmentationRepresentations, addSegmentations } = segmentation;
-
-const {
-  fakeVolumeLoader,
-  fakeMetaDataProvider,
-  createNormalizedMouseEvent,
-  compareImages,
-} = testUtils;
-
+const { createNormalizedMouseEvent, compareImages } = testUtils;
 const toolGroupId = 'toolGroupId-segmentationRectangleScissor_test';
-
-const viewportId1 = 'AXIAL';
-const viewportId2 = 'SAGITTAL';
+const axial = 'AXIAL';
+const sagittal = 'SAGITTAL';
 
 describe('Segmentation Tools:', () => {
-  let testEnv;
   let renderingEngine;
 
-  beforeEach(function () {
-    testEnv = testUtils.setupTestEnvironment({
+  beforeEach(() => {
+    renderingEngine = testUtils.setupTestEnvironment({
       toolGroupIds: [toolGroupId],
       tools: [RectangleScissorsTool],
       toolActivations: {
-        [RectangleScissorsTool.toolName]: {
-          bindings: [{ mouseButton: 1 }],
-        },
+        [RectangleScissorsTool.toolName]: { bindings: [{ mouseButton: 1 }] },
       },
-      viewportIds: [viewportId1, viewportId2],
-    });
-
-    renderingEngine = testEnv.renderingEngine;
+      viewportIds: [axial, sagittal],
+    }).renderingEngine;
   });
 
-  afterEach(function () {
+  afterEach(() => {
     testUtils.cleanupTestEnvironment({
       toolGroupIds: [toolGroupId],
       renderingEngineId: renderingEngine.id,
     });
   });
 
-  it('should be able to create a new segmentation from a viewport', function (done) {
-    const element = testUtils.createViewports(renderingEngine, {
-      viewportType: ViewportType.ORTHOGRAPHIC,
-      orientation: Enums.OrientationAxis.AXIAL,
-      viewportId: viewportId1,
+  // Read the canvas in the event, before another layer or an idle redraw
+  // could conceal an early SEGMENTATION_RENDERED.
+  function nextFrame(segmentationId, viewport) {
+    return new Promise((resolve) => {
+      function capture({ detail }) {
+        if (
+          detail.renderingEngineId !== renderingEngine.id ||
+          detail.segmentationId !== segmentationId ||
+          detail.viewportId !== viewport.id
+        )
+          return;
+        eventTarget.removeEventListener(Events.SEGMENTATION_RENDERED, capture);
+        resolve(viewport.getCanvas().toDataURL('image/png'));
+      }
+      eventTarget.addEventListener(Events.SEGMENTATION_RENDERED, capture);
     });
+  }
 
-    const volumeId = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      name: 'volumeURI',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-    });
-    const vp = renderingEngine.getViewport(viewportId1);
-
-    eventTarget.addEventListener(Events.SEGMENTATION_RENDERED, (evt) => {
-      done();
-    });
-
-    try {
-      createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId1]
-        ).then(() => {
-          vp.render();
-
-          csToolsUtils.segmentation
-            .createLabelmapVolumeForViewport({
-              viewportId: vp.id,
-              renderingEngineId: renderingEngine.id,
-            })
-            .then((segmentationId) => {
-              addSegmentations([
-                {
-                  segmentationId: segmentationId,
-                  representation: {
-                    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                    data: {
-                      volumeId: segmentationId,
-                    },
-                  },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-            });
-        });
-      });
-    } catch (e) {
-      done.fail(e);
-    }
-  });
-
-  it('should be able to edit the segmentation data with the rectangle scissor', function (done) {
-    const element = testUtils.createViewports(renderingEngine, {
-      viewportType: ViewportType.ORTHOGRAPHIC,
-      orientation: Enums.OrientationAxis.AXIAL,
-      viewportId: viewportId1,
-    });
-
-    const volumeId = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      name: 'volumeURI',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-    });
-    const vp = renderingEngine.getViewport(viewportId1);
-
-    const drawRectangle = () => {
-      eventTarget.addEventListener(
-        Events.SEGMENTATION_RENDERED,
-        compareImageCallback
-      );
-
-      const index1 = [11, 5, 0];
-      const index2 = [80, 80, 0];
-
-      const { imageData } = vp.getImageData();
-
-      const {
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      } = createNormalizedMouseEvent(imageData, index1, element, vp);
-
-      const {
-        pageX: pageX2,
-        pageY: pageY2,
-        clientX: clientX2,
-        clientY: clientY2,
-      } = createNormalizedMouseEvent(imageData, index2, element, vp);
-
-      // Mouse Down
-      let evt = new MouseEvent('mousedown', {
-        target: element,
-        buttons: 1,
-        clientX: clientX1,
-        clientY: clientY1,
-        pageX: pageX1,
-        pageY: pageY1,
-      });
-      element.dispatchEvent(evt);
-
-      // Mouse move to put the end somewhere else
-      evt = new MouseEvent('mousemove', {
-        target: element,
-        buttons: 1,
-        clientX: clientX2,
-        clientY: clientY2,
-        pageX: pageX2,
-        pageY: pageY2,
-      });
-      document.dispatchEvent(evt);
-
-      // Mouse Up instantly after
-      evt = new MouseEvent('mouseup');
-      document.dispatchEvent(evt);
-    };
-
-    const newSegRenderedCallback = () => {
-      eventTarget.removeEventListener(
-        Events.SEGMENTATION_RENDERED,
-        newSegRenderedCallback
-      );
-
-      setTimeout(() => {
-        drawRectangle();
-      }, 100);
-    };
-
-    const compareImageCallback = () => {
-      const canvas = vp.getCanvas();
-      const image = canvas.toDataURL('image/png');
-
-      compareImages(
-        image,
-        volumeURI_100_100_10_1_1_1_0_SEG_RectangleScissor,
-        'volumeURI_100_100_10_1_1_1_0_SEG_RectangleScissor'
-      ).then(done, done.fail);
-    };
-
-    eventTarget.addEventListener(
-      Events.SEGMENTATION_RENDERED,
-      newSegRenderedCallback
-    );
-
-    try {
-      createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId1]
-        ).then(() => {
-          vp.render();
-
-          csToolsUtils.segmentation
-            .createLabelmapVolumeForViewport({
-              viewportId: vp.id,
-              renderingEngineId: renderingEngine.id,
-            })
-            .then((segmentationId) => {
-              addSegmentations([
-                {
-                  segmentationId: segmentationId,
-                  representation: {
-                    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                    data: {
-                      volumeId: segmentationId,
-                    },
-                  },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-            });
-        });
-      });
-    } catch (e) {
-      done.fail(e);
-    }
-  });
-
-  it('should be able to edit the segmentation data with the rectangle scissor with two viewports to render', function (done) {
-    const [element1, element2] = testUtils.createViewports(
+  async function setup(viewportIds) {
+    testUtils.createViewports(
       renderingEngine,
-      [
-        {
-          viewportType: ViewportType.ORTHOGRAPHIC,
-          orientation: Enums.OrientationAxis.AXIAL,
-          viewportId: viewportId1,
-        },
-        {
-          viewportType: ViewportType.ORTHOGRAPHIC,
-          orientation: Enums.OrientationAxis.SAGITTAL,
-          viewportId: viewportId2,
-        },
-      ],
-      2
+      viewportIds.map((viewportId) => ({
+        viewportId,
+        orientation:
+          viewportId === axial
+            ? Enums.OrientationAxis.AXIAL
+            : Enums.OrientationAxis.SAGITTAL,
+      }))
     );
-
     const volumeId = testUtils.encodeVolumeIdInfo({
       loader: 'fakeVolumeLoader',
       name: 'volumeURI',
@@ -299,160 +78,78 @@ describe('Segmentation Tools:', () => {
       ySpacing: 1,
       zSpacing: 1,
     });
-    const vp1 = renderingEngine.getViewport(viewportId1);
-    const vp2 = renderingEngine.getViewport(viewportId2);
-
-    const drawRectangle = () => {
-      eventTarget.removeEventListener(
-        Events.SEGMENTATION_RENDERED,
-        drawRectangle
-      );
-      eventTarget.addEventListener(
-        Events.SEGMENTATION_RENDERED,
-        compareImageCallback
-      );
-
-      const index1 = [11, 5, 0];
-      const index2 = [80, 80, 0];
-
-      const { imageData } = vp1.getImageData();
-
-      const {
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      } = createNormalizedMouseEvent(imageData, index1, element1, vp1);
-
-      const {
-        pageX: pageX2,
-        pageY: pageY2,
-        clientX: clientX2,
-        clientY: clientY2,
-      } = createNormalizedMouseEvent(imageData, index2, element1, vp1);
-
-      // Mouse Down
-      let evt = new MouseEvent('mousedown', {
-        target: element1,
-        buttons: 1,
-        clientX: clientX1,
-        clientY: clientY1,
-        pageX: pageX1,
-        pageY: pageY1,
-      });
-      element1.dispatchEvent(evt);
-
-      // Mouse move to put the end somewhere else
-      evt = new MouseEvent('mousemove', {
-        target: element1,
-        buttons: 1,
-        clientX: clientX2,
-        clientY: clientY2,
-        pageX: pageX2,
-        pageY: pageY2,
-      });
-      document.dispatchEvent(evt);
-
-      // Mouse Up instantly after
-      evt = new MouseEvent('mouseup');
-      document.dispatchEvent(evt);
-    };
-
-    let newSegRenderCount = 0;
-    const newSegRenderedCallback = () => {
-      newSegRenderCount++;
-
-      if (newSegRenderCount !== 2) {
-        return;
-      }
-
-      eventTarget.removeEventListener(
-        Events.SEGMENTATION_RENDERED,
-        newSegRenderedCallback
-      );
-
-      setTimeout(() => {
-        drawRectangle();
-      }, 500);
-    };
-
-    let compareCount = 0;
-    const compareImageCallback = async () => {
-      compareCount++;
-
-      if (compareCount !== 2) {
-        return;
-      }
-
-      const canvas1 = vp1.getCanvas();
-      const canvas2 = vp2.getCanvas();
-
-      const image1 = canvas1.toDataURL('image/png');
-      const image2 = canvas2.toDataURL('image/png');
-
-      try {
-        compareImages(
-          image2,
-          volumeURI_100_100_10_1_1_1_0_SEG_SAG_RectangleScissor,
-          'volumeURI_100_100_10_1_1_1_0_SEG_SAG_RectangleScissor'
-        );
-      } catch (error) {
-        return done.fail(error);
-      }
-
-      done();
-    };
-
-    eventTarget.addEventListener(
-      Events.SEGMENTATION_RENDERED,
-      newSegRenderedCallback
+    await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+    await testUtils.setVolumesOnNextViewports(
+      renderingEngine,
+      [volumeId],
+      viewportIds
     );
-
-    try {
-      createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId1, viewportId2]
-        ).then(() => {
-          vp1.render();
-          vp2.render();
-
-          csToolsUtils.segmentation
-            .createLabelmapVolumeForViewport({
-              viewportId: vp1.id,
-              renderingEngineId: renderingEngine.id,
-            })
-            .then((segmentationId) => {
-              addSegmentations([
-                {
-                  segmentationId: segmentationId,
-                  representation: {
-                    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                    data: {
-                      volumeId: segmentationId,
-                    },
-                  },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-              addSegmentationRepresentations(viewportId2, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-            });
-        });
+    const panes = viewportIds.map((id) => renderingEngine.getViewport(id));
+    const segmentationId =
+      await utilities.segmentation.createLabelmapVolumeForViewport({
+        viewportId: axial,
+        renderingEngineId: renderingEngine.id,
       });
-    } catch (e) {
-      done.fail(e);
+    const firstFrames = panes.map((pane) => nextFrame(segmentationId, pane));
+    segmentation.addSegmentations([
+      {
+        segmentationId,
+        representation: {
+          type: SegmentationRepresentations.Labelmap,
+          data: { volumeId: segmentationId },
+        },
+      },
+    ]);
+    for (const pane of panes) {
+      context
+        .forViewport(pane)
+        .configure({ activeSegmentationId: segmentationId });
     }
+    await Promise.all(firstFrames);
+    return {
+      panes,
+      segmentationId,
+      voxels: cache.getVolume(segmentationId).voxelManager,
+    };
+  }
+
+  async function cut(viewportIds) {
+    const { panes, segmentationId, voxels } = await setup(viewportIds);
+    const [viewport] = panes;
+    const { element } = viewport;
+    const { imageData } = viewport.getImageData();
+    const at = (index) => ({
+      buttons: 1,
+      ...createNormalizedMouseEvent(imageData, index, element, viewport),
+    });
+    const frames = panes.map((pane) => nextFrame(segmentationId, pane));
+    element.dispatchEvent(new MouseEvent('mousedown', at([11, 5, 0])));
+    document.dispatchEvent(new MouseEvent('mousemove', at([80, 80, 0])));
+    document.dispatchEvent(new MouseEvent('mouseup'));
+    const [front, side] = await Promise.all(frames);
+    expect(voxels.getAtIJK(20, 20, 4)).toBe(1);
+    expect(voxels.getAtIJK(0, 0, 4)).toBe(0);
+    expect(voxels.getAtIJK(20, 20, 5)).toBe(0);
+    await compareImages(
+      front,
+      volumeURI_100_100_10_1_1_1_0_SEG_RectangleScissor,
+      'volumeURI_100_100_10_1_1_1_0_SEG_RectangleScissor'
+    );
+    if (panes.length === 2) {
+      await compareImages(
+        side,
+        volumeURI_100_100_10_1_1_1_0_SEG_SAG_RectangleScissor,
+        'volumeURI_100_100_10_1_1_1_0_SEG_SAG_RectangleScissor'
+      );
+    }
+  }
+
+  it('should be able to create a new segmentation from a viewport', async () => {
+    const { voxels } = await setup([axial]);
+    expect(voxels.getAtIJK(20, 20, 4)).toBe(0);
   });
+  it('should be able to edit the segmentation data with the rectangle scissor', () =>
+    cut([axial]));
+  it('should be able to edit the segmentation data with the rectangle scissor with two viewports to render', () =>
+    cut([axial, sagittal]));
 });

@@ -38,10 +38,11 @@ import * as gpuAllocationTracker from '../src/utilities/gpuAllocationTracker';
 import {
   getConfiguration,
   getLossyDownsampling,
-  resetUseCPURendering,
+  setRenderBackend,
+  init,
+  resetInitialization,
   setConfiguration,
   setLossyDownsampling,
-  setUseCPURendering,
 } from '../src/init';
 import {
   getGpuMemoryEntryBytes,
@@ -1168,26 +1169,44 @@ describe('the edge search in the context of a viewport', () => {
   });
 });
 
+function initOnDevice({ webgl }) {
+  resetInitialization();
+  resetRenderingCapabilities();
+  mockWebGL();
+  if (!webgl) {
+    getContextSpy.mockImplementation(() => null);
+  }
+  init();
+}
+
 describe('CPU rendering', () => {
   afterEach(() => {
-    resetUseCPURendering();
+    initOnDevice({ webgl: true });
+    setRenderBackend('auto');
     setLossyDownsampling({ final: false });
   });
 
-  /**
-   * The API must do this: the presets are WebGL GPU limits, so CPU rendering
-   * renders as with final downsampling off.
-   */
-  it('applies no preset to CPU rendering', () => {
-    mockWebGL();
+  // The API must do this: the presets are WebGL GPU limits, so a device
+  // without WebGL renders as with final downsampling off.
+  it('applies no preset on a device without WebGL', () => {
+    initOnDevice({ webgl: true });
     setLossyDownsampling({ final: true });
     setGpuSettingsPreset('low-tablet');
 
     expect(gpuSettingsForRender()?.id).toBe('low-tablet');
 
-    setUseCPURendering(true, false);
+    initOnDevice({ webgl: false });
 
     expect(gpuSettingsForRender()).toBeUndefined();
+  });
+
+  it('keeps the preset when planar viewports prefer the CPU, for the renders that stay on the GPU', () => {
+    initOnDevice({ webgl: true });
+    setLossyDownsampling({ final: true });
+    setGpuSettingsPreset('low-tablet');
+    setRenderBackend('cpu');
+
+    expect(gpuSettingsForRender()?.id).toBe('low-tablet');
   });
 });
 

@@ -1,9 +1,19 @@
 import { vec3 } from 'gl-matrix';
-import type { Types } from '@cornerstonejs/core';
+import {
+  utilities,
+  type Types,
+  type PlanarViewport,
+} from '@cornerstonejs/core';
 import type { InitializedOperationData } from '../BrushStrategy';
 import type BoundsIJK from '../../../../types/BoundsIJK';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import getViewportICamera from '../../../../utilities/getViewportICamera';
+import { sliceAxisOf } from '../utils/sliceAxisOf';
+
+/** The grey value of a voxel: its value, or the length of a colour. */
+function getGray(value: number | Types.RGB): number {
+  return Array.isArray(value) ? vec3.len(value) : value;
+}
 
 /**
  * Initializes the threshold values for the dynamic threshold.
@@ -12,22 +22,31 @@ import getViewportICamera from '../../../../utilities/getViewportICamera';
  * and taking the range of those pixel values.
  * If the threshold is already set, then the range will be extended by just the
  * center voxel at centerIJK.
+ *
+ * The radius and center are expressed in the grid of the intensity source.
  */
 export default {
   [StrategyCallbacks.Initialize]: (operationData: InitializedOperationData) => {
     const {
       operationName,
-      centerIJK,
-      segmentationVoxelManager,
+      imageData,
       imageVoxelManager,
       configuration,
       segmentIndex,
       viewport,
     } = operationData;
-
-    if (!configuration?.threshold?.isDynamic || !centerIJK || !segmentIndex) {
+    if (
+      !configuration?.threshold?.isDynamic ||
+      !imageVoxelManager ||
+      !imageData ||
+      !segmentIndex ||
+      !operationData.centerWorld
+    )
       return;
-    }
+    const centerIJK = utilities.transformWorldToIndex(
+      imageData,
+      operationData.centerWorld
+    );
     if (
       operationName === StrategyCallbacks.RejectPreview ||
       operationName === StrategyCallbacks.OnInteractionEnd
@@ -35,7 +54,9 @@ export default {
       return;
     }
 
-    const boundsIJK = segmentationVoxelManager.getBoundsIJK();
+    const boundsIJK = imageData
+      .getDimensions()
+      .map((size) => [0, size - 1]) as BoundsIJK;
     const { range: oldThreshold, dynamicRadius = 0 } = configuration.threshold;
     const useDelta = oldThreshold ? 0 : dynamicRadius;
     const { viewPlaneNormal } = getViewportICamera(viewport);
@@ -51,17 +72,11 @@ export default {
         Math.min(max, centerIJK[idx] + useDelta),
       ];
     }) as BoundsIJK;
-    // Squash the bounds to the plane in view when it is orthogonal, or close
-    // to orthogonal to one of the bounding planes.
-    // Otherwise just use the full area for now.
-    if (Math.abs(viewPlaneNormal[0]) > 0.8) {
-      nestedBounds[0] = [centerIJK[0], centerIJK[0]];
-    } else if (Math.abs(viewPlaneNormal[1]) > 0.8) {
-      nestedBounds[1] = [centerIJK[1], centerIJK[1]];
-    } else if (Math.abs(viewPlaneNormal[2]) > 0.8) {
-      nestedBounds[2] = [centerIJK[2], centerIJK[2]];
-    }
-
+    const fixed = sliceAxisOf(imageData, viewPlaneNormal);
+    if (fixed !== undefined)
+      nestedBounds[fixed] = [centerIJK[fixed], centerIJK[fixed]];
+    if (nestedBounds.some(([a, b], i) => a > b || a < 0 || b > boundsIJK[i][1]))
+      return;
     const threshold = oldThreshold || [Infinity, -Infinity];
     // TODO - threshold on all three values separately
     const useDeltaSqr = useDelta * useDelta;
@@ -70,8 +85,8 @@ export default {
       if (distance > useDeltaSqr) {
         return;
       }
-      // @ts-ignore
-      const gray = Array.isArray(value) ? vec3.len(value) : value;
+      const gray = getGray(value);
+      if (!Number.isFinite(gray)) return;
       threshold[0] = Math.min(gray, threshold[0]);
       threshold[1] = Math.max(gray, threshold[1]);
     };
@@ -117,7 +132,7 @@ export default {
       return;
     }
 
-    const imageData = viewport.getImageData();
+    const imageData = (viewport as PlanarViewport).getImageData();
 
     if (!imageData) {
       return;

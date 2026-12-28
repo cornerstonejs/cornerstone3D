@@ -18,7 +18,7 @@ const ORIENTATION_VIEW_UPS: Record<Orientation, number[]> = {
 };
 
 /**
- * Fake direct Generic planar ("next") viewport. It intentionally has NO
+ * Fake planar viewport. It intentionally has NO
  * legacy setCamera: the tools must navigate exclusively through
  * setViewReference / setViewState, and any legacy camera write would throw.
  */
@@ -27,7 +27,7 @@ function createFakePlanarViewport({
   orientation = 'axial' as Orientation,
   focalPoint = [0, 0, 0],
   frameOfReferenceUID = 'FOR1',
-  sourcePresentation = undefined as
+  sourceAppearance = undefined as
     | { blendMode?: unknown; slabThickness?: number }
     | undefined,
   volumeId = undefined as string | undefined,
@@ -51,18 +51,18 @@ function createFakePlanarViewport({
 
   const viewport = {
     id,
-    type: 'planarNext',
+    type: 'planar',
     renderingEngineId: 'fakeRenderingEngine',
     canvas: { clientWidth: 0, clientHeight: 0 },
-    // Generic viewports render to the element's displayed space; geometry
+    // Viewports render to the element's displayed space; geometry
     // helpers read the element size, not the hidden canvas size.
     element: { clientWidth: 500, clientHeight: 500 },
     getFrameOfReferenceUID: () => frameOfReferenceUID,
-    // --- Generic ("next") surface (isGenericViewport duck-typing) ---
+    // --- Viewport surface ---
     setDisplaySets: async () => undefined,
-    setDisplaySetPresentation: jest.fn(),
-    getDisplaySetPresentation: () => sourcePresentation,
-    getSourceDataId: () => 'fake-source-data',
+    setDisplaySetAppearance: jest.fn(),
+    getDisplaySetAppearance: () => sourceAppearance,
+    getSourceDisplaySetId: () => 'fake-source-data',
     getDefaultVOIRange: () => undefined,
     getVolumeId: () => volumeId,
     setViewState: jest.fn((patch: Record<string, unknown>) => {
@@ -136,7 +136,7 @@ function createFakePlanarViewport({
   return viewport;
 }
 
-/** Legacy viewport stand-in: the tools must ignore it entirely. */
+/** Stand-in for a viewport that is not planar, a video viewport: the tools must ignore it entirely. */
 function createFakeLegacyViewport({ id, focalPoint = [0, 0, 0] }) {
   const camera = {
     viewPlaneNormal: [0, 0, 1],
@@ -147,7 +147,7 @@ function createFakeLegacyViewport({ id, focalPoint = [0, 0, 0] }) {
 
   return {
     id,
-    type: 'orthographic',
+    type: 'video',
     renderingEngineId: 'fakeRenderingEngine',
     canvas: { clientWidth: 500, clientHeight: 500 },
     getFrameOfReferenceUID: () => 'FOR1',
@@ -174,7 +174,7 @@ function createTool({
 
   // Stub the viewport resolution and render fan-out: unit tests run without
   // rendering engines or tool groups. The stub deliberately returns the
-  // viewports unfiltered so the tool's own planar-generic gates are what get
+  // viewports unfiltered so the tool's own planar gates are what get
   // exercised.
   (tool as unknown as Record<string, unknown>)._getLinkedViewports = () =>
     viewports;
@@ -387,7 +387,7 @@ describe('WorldCrosshairTool', () => {
     expect(axial._camera.focalPoint).toEqual([0, 0, 42]);
   });
 
-  it('ignores legacy (non-generic) viewports entirely', () => {
+  it('ignores legacy viewports entirely', () => {
     const legacy = createFakeLegacyViewport({
       id: 'legacy',
       focalPoint: [0, 0, 5],
@@ -451,7 +451,7 @@ describe('WorldCrosshairTool', () => {
   });
 
   describe('intensity-projection (MIP) slab viewports', () => {
-    const mipPresentation = {
+    const mipAppearance = {
       blendMode: csCoreEnums.BlendModes.MAXIMUM_INTENSITY_BLEND,
       slabThickness: 20,
     };
@@ -486,7 +486,7 @@ describe('WorldCrosshairTool', () => {
         id: 'mip',
         orientation: 'axial',
         focalPoint: [0, 0, 0],
-        sourcePresentation: mipPresentation,
+        sourceAppearance: mipAppearance,
         volumeId: 'mipVolume',
       });
       const tool = createTool({ viewports: [mip] });
@@ -511,7 +511,7 @@ describe('WorldCrosshairTool', () => {
         id: 'mip',
         orientation: 'axial',
         focalPoint: [0, 0, 0],
-        sourcePresentation: mipPresentation,
+        sourceAppearance: mipAppearance,
         volumeId: 'mipVolume',
       });
 
@@ -553,7 +553,7 @@ describe('WorldCrosshairTool', () => {
         id: 'mip',
         orientation: 'axial',
         focalPoint: [0, 0, 0],
-        sourcePresentation: {
+        sourceAppearance: {
           blendMode: csCoreEnums.BlendModes.MAXIMUM_INTENSITY_BLEND,
           slabThickness: 100,
         },

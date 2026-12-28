@@ -83,4 +83,11 @@ auth.json
 
 # Vitest browser mode run artifacts
 .vitest-attachments/
+
+# Local mobile rendering fixtures and captured frames
+/mobile-dist/
+/captures/
 tests/vitest-browser/__screenshots__/
+
+# The compiled sources of Jest in CI
+.jest-cache

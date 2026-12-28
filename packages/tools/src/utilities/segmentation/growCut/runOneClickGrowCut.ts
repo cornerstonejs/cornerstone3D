@@ -1,7 +1,7 @@
 import { utilities as csUtils, cache, volumeLoader } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { run } from './runGrowCut';
 import type { GrowCutOptions } from './runGrowCut';
+import { growSeedVolume } from './helperVolumes';
 import {
   POSITIVE_SEED_LABEL,
   NEGATIVE_SEED_LABEL,
@@ -11,6 +11,7 @@ import {
   DEFAULT_NEGATIVE_SEED_MARGIN,
   DEFAULT_NEGATIVE_SEEDS_COUNT,
   MAX_NEGATIVE_SEED_ATTEMPTS_MULTIPLIER,
+  MIN_SEEDS,
 } from './constants';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -310,7 +311,9 @@ function calculateGrowCutSeeds(
 }
 
 /**
- * Runs one click grow cut segmentation algorithm
+ * Runs one click grow cut segmentation algorithm. The labelmap has the size of
+ * the referenced volume. It is in the cache and belongs to the caller, who
+ * removes it with its images.
  * @param referencedVolumeId - The volume ID to segment
  * @param worldPosition - The clicked position in world coordinates
  * @param options - Configuration options for the grow cut algorithm and seed generation
@@ -325,19 +328,12 @@ async function runOneClickGrowCut({
   worldPosition: Types.Point3;
   options?: GrowCutOneClickOptions;
 }): Promise<Types.IImageVolume | null> {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
-  const labelmap =
-    volumeLoader.createAndCacheDerivedLabelmapVolume(referencedVolumeId);
-
-  // reset the volume
-  labelmap.voxelManager.forEach(({ index, value }) => {
-    if (value !== 0) {
-      labelmap.voxelManager.setAtIndex(index, 0);
-    }
-  });
-
+  const referencedVolume = csUtils.getViewportVolume(
+    options?.viewport,
+    cache.getVolume(referencedVolumeId)
+  );
   const seeds =
-    options.seeds ??
+    options?.seeds ??
     calculateGrowCutSeeds(referencedVolume, worldPosition, options);
 
   const positiveSeedLabel = options?.positiveSeedValue ?? POSITIVE_SEED_LABEL;
@@ -350,28 +346,36 @@ async function runOneClickGrowCut({
   const { positiveSeedIndices, negativeSeedIndices } = seeds;
 
   if (
-    positiveSeedIndices.size < 10 ||
+    positiveSeedIndices.size < MIN_SEEDS ||
     positiveSeedIndices.size > MAX_POSITIVE_SEEDS ||
-    negativeSeedIndices.size < 10
+    negativeSeedIndices.size < MIN_SEEDS
   ) {
     cs3dLogger.warn(
       'Not enough seeds found. GrowCut might fail or produce poor results.'
     );
-    return labelmap;
+    return null;
   }
 
-  // Apply the calculated seeds to the labelmap
-  positiveSeedIndices.forEach((index) => {
-    labelmap.voxelManager.setAtIndex(index, positiveSeedLabel);
-  });
+  const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
+    referencedVolumeId,
+    { viewport: options?.viewport }
+  );
 
-  negativeSeedIndices.forEach((index) => {
-    labelmap.voxelManager.setAtIndex(index, negativeSeedLabel);
-  });
+  return growSeedVolume(
+    referencedVolume,
+    labelmap,
+    () => {
+      // Apply the calculated seeds to the labelmap
+      positiveSeedIndices.forEach((index) => {
+        labelmap.voxelManager.setAtIndex(index, positiveSeedLabel);
+      });
 
-  await run(referencedVolumeId, labelmap.volumeId, options);
-
-  return labelmap;
+      negativeSeedIndices.forEach((index) => {
+        labelmap.voxelManager.setAtIndex(index, negativeSeedLabel);
+      });
+    },
+    options
+  );
 }
 
 export {

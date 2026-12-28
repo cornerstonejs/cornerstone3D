@@ -1,0 +1,102 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "resetCamera: options without a twin. resetViewState always keeps the slice, as resetToCenter: false did, so delete that option on a viewport that is not 3D"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "resetCamera. In 6.0 it is resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "resetCameraForResize. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "30",
+        "rule": "resetCamera"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "17",
+        "rule": "resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "23",
+        "rule": "resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "52",
+        "rule": "voiRange: lower is black and upper is white on a video and a slide now, so a narrower window gives more contrast. 5.x applied a window the other way round: drop a value that was tuned to its look"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "54",
+        "rule": "setAverageWhite: the average white becomes a neutral white now. Compare the colors with the picture, and drop a value that was tuned to the look of 5.x"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+      },
+      "count": 1
+    }
+  ]
+}

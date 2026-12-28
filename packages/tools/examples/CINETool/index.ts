@@ -1,10 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities as csUtils,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -31,11 +30,13 @@ const {
 
 const { ViewportType } = Enums;
 const { MouseBindings } = csToolsEnums;
+const stackDisplaySetId = 'CINETool:stack';
+const volumeDisplaySetId = 'CINETool:volume';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'CINE Tool',
-  'Show the usage of the CINE Tool to play stack and volume viewports.'
+  'Cine playback',
+  'Play a sequence of acquired images or reconstructed slices.'
 );
 
 const size = '512px';
@@ -144,7 +145,7 @@ function setActiveElement(element) {
   const { framesPerSecond: fps = defaultFramesPerSecond } =
     csToolsUtilities.cine.getToolState(activeElement) ?? {};
 
-  (<HTMLInputElement>document.querySelector('#fpsSlider')).value = fps;
+  (<HTMLInputElement>document.querySelector('#fpsSlider')).value = String(fps);
 
   (<HTMLElement>document.querySelector('#fpsSlider-label')).innerText =
     ` Frames per second: ${fps}`;
@@ -210,18 +211,18 @@ async function run() {
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Create the viewports
   const viewportIds = [
-    'CT_AXIAL_STACK',
-    'CT_CORONAL_VOLUME',
-    'CT_SAGITTAL_VOLUME',
-    'CT_OBLIQUE_VOLUME',
+    'CT_ACQUISITION',
+    'CT_CORONAL',
+    'CT_SAGITTAL',
+    'CT_OBLIQUE',
   ];
 
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: elements[0],
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -229,7 +230,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elements[1],
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -238,7 +239,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[2],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elements[2],
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -247,7 +248,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[3],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elements[3],
       defaultOptions: {
         orientation: {
@@ -283,25 +284,32 @@ async function run() {
 
   volume.load();
 
-  const volumeViewportsIds = [];
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds,
+  });
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  for (const viewportInput of viewportInputArray) {
-    const { viewportId, type } = viewportInput;
+  const [acquisitionViewportId, ...reformatViewportIds] = viewportIds;
 
-    if (type === ViewportType.STACK) {
-      const viewport = <Types.IStackViewport>(
-        renderingEngine.getViewport(viewportId)
-      );
-      viewport.setStack(imageIds);
-      viewport.render();
-    } else if (type === ViewportType.ORTHOGRAPHIC) {
-      volumeViewportsIds.push(viewportId);
-    }
-  }
+  await renderingEngine
+    .getViewport<PlanarViewport>(acquisitionViewportId)
+    .setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
 
-  if (volumeViewportsIds.length) {
-    setVolumesForViewports(renderingEngine, [{ volumeId }], volumeViewportsIds);
-  }
+  await Promise.all(
+    reformatViewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      });
+    })
+  );
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

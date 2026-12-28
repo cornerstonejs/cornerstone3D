@@ -1,5 +1,8 @@
+import type { Types } from '@cornerstonejs/core';
+import { activeSegmentationEntry } from '../../display/evaluation';
+import { scopeContext } from '../../display/scope';
+import { uniqueViewport } from '../../display/mounted';
 import type { Segmentation } from '../../types';
-import { defaultSegmentationStateManager } from './SegmentationStateManager';
 
 /**
  * Retrieves the active segmentation representation for a given viewport.
@@ -8,8 +11,13 @@ import { defaultSegmentationStateManager } from './SegmentationStateManager';
  * @returns The active segmentation representation, or undefined if not found.
  */
 export function getActiveSegmentation(
-  viewportId: string
+  viewportId: string | Types.IViewport
 ): Segmentation | undefined {
-  const segmentationStateManager = defaultSegmentationStateManager;
-  return segmentationStateManager.getActiveSegmentation(viewportId);
+  const viewport =
+    typeof viewportId === 'string' ? uniqueViewport(viewportId) : viewportId;
+  if (viewport)
+    return activeSegmentationEntry(
+      scopeContext(viewport)
+    )?.data() as Segmentation;
+  return undefined;
 }

@@ -1,9 +1,7 @@
 import type { NamedStatistics } from '../../../types';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { toolsLog } from '@cornerstonejs/core/utilities/logger';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.math.basic.Calculator'
-);
+const cs3dLogger = toolsLog.getLogger('utilities.math.basic.Calculator');
 
 export abstract class Calculator {
   /**

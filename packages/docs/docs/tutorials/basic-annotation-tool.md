@@ -10,11 +10,8 @@ In this tutorial, you will learn how to use annotation tools to annotate.
 
 ## Preface
 
-In order to render a volume we need:
-
-- Initialize cornerstone and related libraries.
-- HTMLDivElements to render different orientation of the volume (e.g., one for Axial, one for Sagittal)
-- The path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
 
@@ -25,14 +22,12 @@ import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 
-await coreInit();
-await dicomImageLoaderInit();
-await cornerstoneToolsInit();
+coreInit();
+dicomImageLoaderInit();
+cornerstoneToolsInit();
 ```
 
-We have already stored images on a server for the purpose of this tutorial.
-
-First let's create two HTMLDivElements and style them to contain viewports.
+First let's create two elements and style them to contain viewports.
 
 ```js
 const content = document.getElementById('content');
@@ -75,7 +70,7 @@ const viewportInput = [
   {
     viewportId: viewportId1,
     element: element1,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     defaultOptions: {
       orientation: Enums.OrientationAxis.AXIAL,
     },
@@ -83,7 +78,7 @@ const viewportInput = [
   {
     viewportId: viewportId2,
     element: element2,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
     },
@@ -92,7 +87,8 @@ const viewportInput = [
 
 renderingEngine.setViewports(viewportInput);
 
-await volume.load();
+// Start the load. The viewports draw each slice as it arrives.
+volume.load();
 ```
 
 In order for us to use tools, add them inside `Cornerstone3DTools` internal state via the `addTool` API.
@@ -117,14 +113,13 @@ toolGroup.addViewport(viewportId2, renderingEngineId);
 
 :::note Tip
 
-Why do we add renderingEngineUID to the ToolGroup? Because viewportId is unique within each renderingEngine.
+Why do we add the `renderingEngineId` to the ToolGroup? Because a `viewportId` is unique within its rendering engine only.
 
 :::
 
 Next, set the Tool to be active, which means we also need to define a bindings for the tool (which mouse button makes it active).
 
 ```js
-// Set the
 toolGroup.setToolActive(BidirectionalTool.toolName, {
   bindings: [
     {
@@ -134,24 +129,26 @@ toolGroup.setToolActive(BidirectionalTool.toolName, {
 });
 ```
 
-Let's load the volume and set the viewports to render the volume.
+Let's register the volume as a display set, show it in the viewports and set its
+window. The window is a key of the appearance of the display set.
 
 ```js
-setVolumesForViewports(
-  renderingEngine,
-  [
-    {
-      volumeId,
-      callback: ({ volumeActor }) => {
-        // set the windowLevel after the volumeActor is created
-        volumeActor
-          .getProperty()
-          .getRGBTransferFunction(0)
-          .setMappingRange(-180, 220);
-      },
-    },
-  ],
-  [viewportId1, viewportId2]
+const displaySetId = 'ctVolume';
+
+displaySetRegistry.add(displaySetId, {
+  imageIds,
+  volumeId,
+});
+
+await Promise.all(
+  [viewportId1, viewportId2].map(async (viewportId) => {
+    const viewport = renderingEngine.getViewport(viewportId);
+
+    await viewport.setDisplaySets({ displaySetId });
+    viewport.setDisplaySetAppearance(displaySetId, {
+      voiRange: { lower: -180, upper: 220 },
+    });
+  })
 );
 
 // Render the image
@@ -169,19 +166,17 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import {
   init as cornerstoneToolsInit,
   ToolGroupManager,
-  WindowLevelTool,
-  ZoomTool,
   Enums as csToolsEnums,
   addTool,
   BidirectionalTool,
 } from '@cornerstonejs/tools';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const { ViewportType } = Enums;
 
@@ -205,11 +200,11 @@ content.appendChild(element2);
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
-  await cornerstoneToolsInit();
+  coreInit();
+  dicomImageLoaderInit();
+  cornerstoneToolsInit();
 
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
@@ -231,7 +226,7 @@ async function run() {
     {
       viewportId: viewportId1,
       element: element1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
       },
@@ -239,7 +234,7 @@ async function run() {
     {
       viewportId: viewportId2,
       element: element2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
       },
@@ -248,7 +243,8 @@ async function run() {
 
   renderingEngine.setViewports(viewportInput);
 
-  await volume.load();
+  // Start the load. The viewports draw each slice as it arrives.
+  volume.load();
 
   addTool(BidirectionalTool);
 
@@ -269,21 +265,24 @@ async function run() {
     ],
   });
 
-  setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId,
-        callback: ({ volumeActor }) => {
-          // set the windowLevel after the volumeActor is created
-          volumeActor
-            .getProperty()
-            .getRGBTransferFunction(0)
-            .setMappingRange(-180, 220);
-        },
-      },
-    ],
-    [viewportId1, viewportId2]
+  const displaySetId = 'ctVolume';
+
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
+        voiRange: { lower: -180, upper: 220 },
+      });
+    })
   );
 
   // Render the image
@@ -305,12 +304,15 @@ Learn more about:
 
 - [ToolGroup](../concepts/cornerstone-tools/toolGroups.md)
 - [Annotations](../concepts/cornerstone-tools/annotation/index.md)
+- [Read the values of a measurement](../migration-guides/6x/for-humans/7-measurements.md#read-annotation-measurements)
+- [All tools](../concepts/cornerstone-tools/tools.md#all-tools)
+- [Save and load measurements](../how-to-guides/save-and-load-measurements.md)
 
-For advanced usage of Annotation tools, please visit <a href="/live-examples/volumeAnnotationTools.html" target="_blank">Volume Annotation Tools</a> example page.
+For advanced usage of Annotation tools, please visit <a href="/live-examples/volumeAnnotationTools.html" target="_blank">Annotation Tools in MPR</a> example page.
 
 :::note Tip
 
-- Visit [Examples](examples.md#run-examples-locally) page to see how to run the examples locally.
-- Check how to debug examples in the [Debugging](examples.md#debugging) section.
+- Visit [Examples](/docs/tutorials/examples#run-examples-locally) page to see how to run the examples locally.
+- Check how to debug examples in the [Debugging](/docs/tutorials/examples#source-code-and-debugging) section.
 
 :::

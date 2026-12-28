@@ -48,7 +48,7 @@ class CobbAngle extends BaseAdapter3D {
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
           angle: NUMGroup
-            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
+            ? toNumericValue(NUMGroup.MeasuredValueSequence?.NumericValue)
             : null,
         },
       };

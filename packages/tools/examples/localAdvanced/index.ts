@@ -1,13 +1,8 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  metaData,
-  setUseCPURendering,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { RenderingEngine, Enums, setRenderBackend } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import htmlSetup from '../local/htmlSetup';
-import uids from '../local/uids';
+import showMetadata from '../local/showMetadata';
 
 import {
   initDemo,
@@ -19,8 +14,6 @@ import {
   annotationTools,
   createImageIdsAndCacheMetaData,
   getPrimaryStackFrameImageIds,
-  imageIds,
-  setImageIds,
   handleFileSelect,
   setLoadImageListener,
   loadAndViewImages,
@@ -48,14 +41,14 @@ setTitleAndDescription(
 
 // ============================= //
 
-const { element } = htmlSetup(document);
+const { element } = htmlSetup(document, { filePicker: false });
 const { MouseBindings } = csToolsEnums;
 
 const dropZone = document.getElementById('cornerstone-element');
 dropZone.addEventListener('dragover', handleDragOver, false);
 dropZone.addEventListener('drop', handleFileSelect, false);
 
-let viewport;
+let viewport: PlanarViewport;
 
 addUploadToToolbar();
 
@@ -75,7 +68,7 @@ addToggleButtonToToolbar({
   title: 'Use CPU',
   onClick: () => {
     useCPU = !useCPU;
-    setUseCPURendering(useCPU);
+    setRenderBackend(useCPU ? 'cpu' : 'auto');
   },
 });
 
@@ -190,15 +183,13 @@ async function run() {
 
   const toolGroup = createToolGroup(toolGroupId);
 
-  // Get Cornerstone imageIds and fetch metadata into RAM
-
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Enable the viewport before the user selects a file.
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -207,8 +198,7 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  // Get the stack viewport that was created
-  viewport = <Types.IStackViewport>renderingEngine.getViewport(viewportId);
+  viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   toolGroup.addViewport(viewportId, renderingEngineId);
 }
@@ -219,52 +209,6 @@ function handleDragOver(evt) {
   evt.dataTransfer.dropEffect = 'copy'; // Explicitly show this is a copy.
 }
 
-setLoadImageListener(() => {
-  const imageData = viewport.getImageData();
-
-  const [imageId] = imageIds;
-  const {
-    pixelRepresentation,
-    bitsAllocated,
-    bitsStored,
-    highBit,
-    photometricInterpretation,
-  } = metaData.get('imagePixelModule', imageId);
-
-  const voiLutModule = metaData.get('voiLutModule', imageId);
-
-  const sopCommonModule = metaData.get('sopCommonModule', imageId);
-  const transferSyntax = metaData.get('transferSyntax', imageId);
-
-  document.getElementById('numberofimages').innerHTML = String(imageIds.length);
-  document.getElementById('transfersyntax').innerHTML =
-    transferSyntax.transferSyntaxUID;
-  document.getElementById('sopclassuid').innerHTML = `${
-    sopCommonModule.sopClassUID
-  } [${uids[sopCommonModule.sopClassUID]}]`;
-  document.getElementById('sopinstanceuid').innerHTML =
-    sopCommonModule.sopInstanceUID;
-  document.getElementById('rows').innerHTML = imageData.dimensions[0];
-  document.getElementById('columns').innerHTML = imageData.dimensions[1];
-  document.getElementById('spacing').innerHTML = imageData.spacing.join('\\');
-  document.getElementById('direction').innerHTML = imageData.direction
-    .map((x) => Math.round(x * 100) / 100)
-    .join(',');
-
-  document.getElementById('origin').innerHTML = imageData.origin
-    .map((x) => Math.round(x * 100) / 100)
-    .join(',');
-  document.getElementById('modality').innerHTML = imageData.metadata.Modality;
-
-  document.getElementById('pixelrepresentation').innerHTML =
-    pixelRepresentation;
-  document.getElementById('bitsallocated').innerHTML = bitsAllocated;
-  document.getElementById('bitsstored').innerHTML = bitsStored;
-  document.getElementById('highbit').innerHTML = highBit;
-  document.getElementById('photometricinterpretation').innerHTML =
-    photometricInterpretation;
-  document.getElementById('windowcenter').innerHTML = voiLutModule.windowCenter;
-  document.getElementById('windowwidth').innerHTML = voiLutModule.windowWidth;
-});
+setLoadImageListener(() => showMetadata(viewport));
 
 run();

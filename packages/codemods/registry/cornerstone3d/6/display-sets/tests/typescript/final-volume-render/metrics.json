@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "setVolumes: the final render now waits for setDisplaySets. Check callers that rely on setup completing earlier and handle mount failures"
+      },
+      "count": 1
+    }
+  ]
+}

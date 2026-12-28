@@ -1,10 +1,17 @@
+/**
+ * The options of `playClip`. An option that a call leaves out keeps the value
+ * that the last call on the same viewport gave it, also after `stopClip`.
+ */
 type PlayClipOptions = {
   /** Frames per second; negative = play in reverse */
   framesPerSecond?: number;
-  /** Time‑vector and speed  */
+  /** Time‑vector and speed. A `framesPerSecond` is used in place of the vector. */
   frameTimeVector?: number[];
   frameTimeVectorSpeedMultiplier?: number;
-  /** Play backwards from the start */
+  /**
+   * Play backwards from the start. A negative `framesPerSecond` does the same,
+   * so `false` plays forward only without one in the same call.
+   */
   reverse?: boolean;
   /** Jump back to the start/end when finished */
   loop?: boolean;
@@ -27,10 +34,14 @@ interface ToolData {
   ignoreFrameTimeVector: boolean;
   usingFrameTimeVector: boolean;
   speed: number;
+  /** The direction now, which a bounce turns around at each end. */
   reverse: boolean;
+  /** The option `reverse` of the last call that gave it. */
+  reverseOption?: boolean;
   loop: boolean;
   bounce: boolean;
   dynamicCineEnabled?: boolean;
+  waitForRendered?: number;
 }
 
 type CinePlayContext = {

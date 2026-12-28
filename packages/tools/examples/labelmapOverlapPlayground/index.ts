@@ -1,10 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   Enums,
   RenderingEngine,
   imageLoader,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addBrushSizeSlider,
@@ -15,10 +15,6 @@ import {
   setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import {
-  getConfig as getToolsConfig,
-  setConfig as setToolsConfig,
-} from '../../src/config';
 
 // This is for debugging purposes
 console.warn(
@@ -44,8 +40,10 @@ const segmentationId = 'LABELMAP_OVERLAP_PLAYGROUND_SEGMENTATION';
 const volumeName = 'LABELMAP_OVERLAP_PLAYGROUND_VOLUME';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
+const stackDisplaySetId = 'labelmapOverlapPlayground:stack';
+const volumeDisplaySetId = 'labelmapOverlapPlayground:ct';
 const viewportIds = {
-  STACK: 'OVERLAP_STACK',
+  ACQUISITION: 'OVERLAP_ACQUISITION',
   AXIAL: 'OVERLAP_AXIAL',
   SAGITTAL: 'OVERLAP_SAGITTAL',
   CORONAL: 'OVERLAP_CORONAL',
@@ -69,7 +67,7 @@ const content = document.getElementById('content');
 
 setTitleAndDescription(
   'Labelmap Overlap Playground',
-  'Minimal overlap demo with a stack viewport on top and axial, sagittal, and coronal orthographic viewports below. Paint with segments 1-3 and toggle Allow Overlap to switch between overwrite-all and overlap editing.'
+  'Paint on the acquired CT images above or the axial, sagittal and coronal planes below. Choose segments 1–3 and toggle Allow Overlap to compare overlapping and overwriting.'
 );
 
 const instructions = document.createElement('p');
@@ -83,7 +81,7 @@ instructions.innerText = `
   Right Click: zoom
   Mouse wheel or Alt + Left Drag: scroll
 
-  Overlap editing defers segmentation writes until mouse up.
+  With overlap allowed, both segments keep a shared voxel. A stroke is stored on mouse up.
 `;
 content.append(instructions);
 
@@ -110,12 +108,12 @@ function createViewportElement(width: string, height: string) {
   return viewportElement;
 }
 
-const stackElement = createViewportElement('640px', '640px');
+const acquisitionElement = createViewportElement('640px', '640px');
 const axialElement = createViewportElement('420px', '420px');
 const sagittalElement = createViewportElement('420px', '420px');
 const coronalElement = createViewportElement('420px', '420px');
 
-topRow.appendChild(stackElement);
+topRow.appendChild(acquisitionElement);
 bottomRow.appendChild(axialElement);
 bottomRow.appendChild(sagittalElement);
 bottomRow.appendChild(coronalElement);
@@ -123,18 +121,6 @@ bottomRow.appendChild(coronalElement);
 viewportContainer.appendChild(topRow);
 viewportContainer.appendChild(bottomRow);
 content.appendChild(viewportContainer);
-
-function setAllowOverlap(allowOverlap: boolean): void {
-  const config = getToolsConfig();
-
-  setToolsConfig({
-    ...config,
-    segmentation: {
-      ...config.segmentation,
-      overwriteMode: allowOverlap ? 'none' : 'all',
-    },
-  });
-}
 
 function setActiveBrush(toolName: string): void {
   const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
@@ -156,6 +142,7 @@ function setActiveBrush(toolName: string): void {
 async function addSegmentationToState(imageIds: string[]) {
   const labelmapImages = imageLoader.createAndCacheDerivedImages(imageIds);
 
+  // All four views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -167,14 +154,12 @@ async function addSegmentationToState(imageIds: string[]) {
           referencedImageIds: imageIds,
         },
       },
-      config: {
-        label: 'Overlap Playground',
-        segmentOrder: [1, 2, 3],
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-          3: { label: 'Segment 3' },
-        },
+      label: 'Overlap Playground',
+      segmentOrder: [1, 2, 3],
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
+        3: { label: 'Segment 3' },
       },
     },
   ]);
@@ -224,13 +209,23 @@ addToggleButtonToToolbar({
   title: 'Allow Overlap',
   defaultToggle: false,
   onClick: (toggle) => {
-    setAllowOverlap(toggle);
+    // Holds from the next edit. A stroke in progress keeps its mode.
+    segmentation.setOverwriteMode(toggle ? 'none' : 'all');
   },
 });
 
 async function run() {
   await initDemo({
     tools: {
+      // These are the built-in defaults. An app can omit them or set them once at startup.
+      // Cornerstone also checks the frame of reference automatically.
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
       segmentation: {
         overwriteMode: 'all',
       },
@@ -321,23 +316,23 @@ async function run() {
     imageIds,
   });
 
-  await volume.load();
+  volume.load();
   await addSegmentationToState(imageIds);
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   renderingEngine.setViewports([
     {
-      viewportId: viewportIds.STACK,
-      type: ViewportType.STACK,
-      element: stackElement,
+      viewportId: viewportIds.ACQUISITION,
+      type: ViewportType.PLANAR,
+      element: acquisitionElement,
       defaultOptions: {
         background: [0.2, 0, 0.2] as Types.Point3,
       },
     },
     {
       viewportId: viewportIds.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: axialElement,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -346,7 +341,7 @@ async function run() {
     },
     {
       viewportId: viewportIds.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: sagittalElement,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -355,7 +350,7 @@ async function run() {
     },
     {
       viewportId: viewportIds.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: coronalElement,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -368,65 +363,37 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId);
   });
 
-  const stackViewport = renderingEngine.getViewport(
-    viewportIds.STACK
-  ) as Types.IStackViewport;
-  await stackViewport.setStack(imageIds, Math.floor(imageIds.length / 2));
+  displaySetRegistry.add(stackDisplaySetId, {
+    imageIds,
+  });
+  displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  const volumeViewportIds = [
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds.ACQUISITION
+  );
+  await acquisitionViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: Math.floor(imageIds.length / 2) },
+  });
+
+  const mprViewportIds = [
     viewportIds.AXIAL,
     viewportIds.SAGITTAL,
     viewportIds.CORONAL,
   ];
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    volumeViewportIds
+  await Promise.all(
+    mprViewportIds.map((viewportId) =>
+      renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      })
+    )
   );
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds.STACK]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.AXIAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.SAGITTAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.CORONAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-  });
-
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,

@@ -29,10 +29,6 @@ const CopyPlugin = require('copy-webpack-plugin');
 //       resolve: {
 //         modules: [path.resolve(__dirname, './../node_modules')],
 //         extensions: ['.ts', '.tsx', '.js', '.jsx'],
-//         fallback: {
-//           fs: false,
-//           path: require.resolve('path-browserify'),
-//         },
 //         alias: {
 //           '@cornerstonejs/core': path.resolve('../core/src/index'),
 //           '@cornerstonejs/tools': path.resolve('../tools/src/index'),

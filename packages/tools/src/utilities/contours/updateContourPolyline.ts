@@ -1,15 +1,31 @@
+import { vec3 } from 'gl-matrix';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { ContourAnnotation } from '../../types';
 import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
-import {
-  getParentAnnotation,
-  invalidateAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { invalidateAnnotation } from '../../stateManagement/annotation/annotationState';
+
+/** In canvas pixels. Another pane rounds an outline by less than this, and no
+ * pane shows a move of this size. */
+const OUTLINE_TOLERANCE = 0.001;
+
+/** Whether two outlines have the same points in the same order. */
+function isSameOutline(
+  a: Types.Point3[] = [],
+  b: Types.Point3[],
+  tolerance: number
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((point, i) => vec3.squaredDistance(point, b[i]) <= tolerance ** 2)
+  );
+}
 
 /**
- * Update the contour polyline data
+ * Update the contour polyline data. Marks the annotation as changed when the
+ * outline is another one: a spline makes its outline anew at every render, and
+ * a flag at each of them would measure it for ever.
  * @param annotation - Contour annotation
  * @param viewport - Viewport
  * @param polylineData - Polyline data (points, winding direction and closed)
@@ -59,7 +75,6 @@ export default function updateContourPolyline(
   const polylineWorldPoints = new Array(numPoints);
   const currentPolylineWindingDirection =
     math.polyline.getWindingDirection(polyline);
-  const parentAnnotation = getParentAnnotation(annotation) as ContourAnnotation;
 
   if (closed === undefined) {
     let currentClosedState = false;
@@ -78,11 +93,7 @@ export default function updateContourPolyline(
   }
 
   if (options?.updateWindingDirection !== false) {
-    // It must be in the opposite direction if it is a child annotation (hole)
-    let updatedWindingDirection = parentAnnotation
-      ? parentAnnotation.data.contour.windingDirection * -1
-      : targetWindingDirection;
-
+    let updatedWindingDirection = targetWindingDirection;
     if (updatedWindingDirection === undefined) {
       updatedWindingDirection = windingDirection;
     }
@@ -109,9 +120,23 @@ export default function updateContourPolyline(
     polylineWorldPoints[i] = canvasToWorld(polyline[i]);
   }
 
-  data.contour.polyline = polylineWorldPoints;
+  // The stored outline stays as long as it is the same one. Two panes of
+  // another scale round it differently, and each would take the outline of the
+  // other for a change, without end.
+  const [x, y] = polyline[0] ?? [0, 0];
+  const pixel = vec3.distance(canvasToWorld([x, y]), canvasToWorld([x + 1, y]));
+  const isSame = isSameOutline(
+    data.contour.polyline,
+    polylineWorldPoints,
+    pixel * OUTLINE_TOLERANCE
+  );
+  const isChanged = data.contour.closed !== closed || !isSame;
+
+  if (!isSame) data.contour.polyline = polylineWorldPoints;
   data.contour.closed = closed;
   data.contour.windingDirection = windingDirection;
 
-  invalidateAnnotation(annotation);
+  if (isChanged) {
+    invalidateAnnotation(annotation);
+  }
 }

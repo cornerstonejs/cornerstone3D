@@ -1,0 +1,44 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "growCut.run: pass { segmentationId, segmentIndex } and options with the viewport. Use growCut.compute for detached seeds"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "growCut.run: pass { segmentationId, segmentIndex } and options with the viewport. Use growCut.compute for detached seeds"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "interpolate: move preview beside segmentIndex and pass the drawing viewport when previewing. The segment supplies the label"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "interpolate: move preview beside segmentIndex and pass the drawing viewport when previewing. The segment supplies the label"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "interpolate: move preview beside segmentIndex and pass the drawing viewport when previewing. The segment supplies the label"
+      },
+      "count": 1
+    }
+  ]
+}

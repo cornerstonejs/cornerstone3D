@@ -1,26 +1,43 @@
-import { triggerEvent, eventTarget } from '@cornerstonejs/core';
-import Events from '../enums/Events';
+import { Enums } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
-import { ChangeTypes } from '../enums';
+import { hasNoDisplaySet } from '../internal/viewportDrawing';
+import {
+  canMoveAnnotation,
+  moveRestriction,
+  notifyReferenceChange,
+} from '../stateManagement/annotation/annotationPlane';
 
 export type FramesRange = [number, number] | number;
 
 /**
- * This class handles the annotation multiple slice view references.
- * Currently this only manages range values within a single stack, however,
- * the intent is to support both range and multiple stack/multi slice indices.
+ * The index of the slice on display. While a stack loads the image of a scroll,
+ * and after that load failed, `getCurrentImageIdIndex` is already the index of
+ * the image that was asked for, and so it is while a video seeks a frame. The
+ * user marks the one that they see. A video refers to its range while it
+ * plays, so its image id names the frame.
  */
+function shownSliceIndex(viewport): number {
+  const sliceIndex =
+    viewport.type === Enums.ViewportType.VIDEO
+      ? viewport.getImageIds?.().indexOf(viewport.getCurrentImageId())
+      : viewport.getViewReference()?.sliceIndex;
+
+  return sliceIndex >= 0 ? sliceIndex : viewport.getCurrentImageIdIndex();
+}
+
+/** A range is specified as zero-based slice indices. Frame numbers in the
+ * user interface and the video playback range start at one. */
 export default class AnnotationMultiSlice {
   /**
    * Sets the given annotation start slice index to the provided value (or
-   * the current image index).
+   * the index of the image on display).
    */
   public static setStartRange(
     viewport,
     annotation,
-    startRange = viewport.getCurrentImageIdIndex()
+    startRange = shownSliceIndex(viewport)
   ) {
-    this.setRange(viewport, annotation, startRange);
+    return this.setRange(viewport, annotation, startRange);
   }
 
   /**
@@ -30,21 +47,20 @@ export default class AnnotationMultiSlice {
   public static setEndRange(
     viewport,
     annotation,
-    endRange = viewport.getCurrentImageIdIndex()
+    endRange = shownSliceIndex(viewport)
   ) {
-    this.setRange(viewport, annotation, undefined, endRange);
+    return this.setRange(viewport, annotation, undefined, endRange);
   }
 
-  /**
-   * Sets a range of images in the current viewport to be selected.
-   * This only works on stack and video viewports currently.
-   */
+  /** Keep the range on the phase of the start image. For video each
+   * frame supplies its own dimension group. */
   public static setRange(
     viewport,
     annotation,
     startRange?: number,
     endRange?: number
   ) {
+    if (!canMoveAnnotation(annotation, viewport)) return false;
     const { metadata } = annotation;
 
     if (startRange === undefined) {
@@ -53,42 +69,42 @@ export default class AnnotationMultiSlice {
         endRange = viewport.getNumberOfSlices() - 1;
       }
     }
-    const rangeEndSliceIndex = viewport.getSliceIndexForImage(
-      metadata.multiSliceReference
-    );
-
+    const previousEnd = metadata.multiSliceReference?.sliceIndex;
     if (endRange === undefined) {
       endRange =
-        rangeEndSliceIndex >= startRange
-          ? rangeEndSliceIndex
+        previousEnd >= startRange
+          ? previousEnd
           : viewport.getNumberOfSlices() - 1;
     }
     endRange = Math.max(startRange, endRange);
-    metadata.sliceIndex = Math.min(startRange, endRange);
-    metadata.referencedImageId = viewport.getCurrentImageId(
-      metadata.sliceIndex
-    );
+    const start = viewport.getViewReference({ sliceIndex: startRange });
+    const end =
+      endRange === startRange
+        ? undefined
+        : viewport.getViewReference({ sliceIndex: endRange });
+    metadata.sliceIndex = startRange;
+    metadata.referencedImageId = start?.referencedImageId;
     metadata.referencedImageURI = undefined;
-    if (endRange === metadata.sliceIndex) {
-      metadata.multiSliceReference = undefined;
-    } else if (endRange !== metadata.multiSliceReference?.sliceIndex) {
-      metadata.multiSliceReference = {
-        referencedImageId: viewport.getCurrentImageId(endRange),
-        sliceIndex: endRange,
-      };
+    if (
+      metadata.dimensionGroupNumber !== undefined ||
+      start?.dimensionGroupNumber !== undefined
+    ) {
+      metadata.dimensionGroupNumber = start?.dimensionGroupNumber;
     }
-
-    // Send an event with metadata reference modified set to true so that
-    // any isReferenceViewable checks can be redone if needed.
-    const eventDetail = {
-      viewportId: viewport.id,
-      renderingEngineId: viewport.renderingEngineId,
-      changeType: ChangeTypes.MetadataReferenceModified,
-      annotation,
-    };
-
-    triggerEvent(eventTarget, Events.ANNOTATION_MODIFIED, eventDetail);
+    metadata.multiSliceReference =
+      endRange === startRange
+        ? undefined
+        : {
+            sliceIndex: endRange,
+            referencedImageId: end?.referencedImageId,
+            ...(end?.dimensionGroupNumber !== undefined
+              ? { dimensionGroupNumber: end.dimensionGroupNumber }
+              : {}),
+          };
+    moveRestriction(annotation, start);
+    notifyReferenceChange(annotation, viewport);
     this.setViewportFrameRange(viewport, metadata);
+    return true;
   }
 
   /**
@@ -98,9 +114,9 @@ export default class AnnotationMultiSlice {
   public static setSingle(
     viewport,
     annotation,
-    current = viewport.getCurrentImageIdIndex()
+    current = shownSliceIndex(viewport)
   ) {
-    this.setRange(viewport, annotation, current, current);
+    return this.setRange(viewport, annotation, current, current);
   }
 
   /**
@@ -124,14 +140,24 @@ export default class AnnotationMultiSlice {
 
   /**
    * This sets the viewport frame range if it has a frame range.  This is the
-   * playback range for display.
+   * playback range for display, which a video viewport takes as the
+   * `frameRange` key of its view state.
    */
   public static setViewportFrameRange(viewport, specifier) {
-    if (viewport.setFrameRange && specifier.multiSliceReference?.sliceIndex) {
-      viewport.setFrameRange(
-        specifier.sliceIndex + 1,
-        specifier.multiSliceReference.sliceIndex + 1
-      );
+    if (!specifier.multiSliceReference?.sliceIndex) {
+      return;
+    }
+
+    const frameRange = [
+      specifier.sliceIndex + 1,
+      specifier.multiSliceReference.sliceIndex + 1,
+    ];
+
+    if (
+      viewport.type === Enums.ViewportType.VIDEO &&
+      !hasNoDisplaySet(viewport)
+    ) {
+      viewport.setViewState({ frameRange });
     }
   }
 }

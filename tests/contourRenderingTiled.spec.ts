@@ -1,22 +1,18 @@
+import { visitTiledExample } from './utils/visitTiledExample';
 import { test } from 'playwright-test-coverage';
-import {
-  checkForCanvasSnapshot,
-  visitExample,
-  screenShotPaths,
-} from './utils/index';
+import { checkContourSelection } from './utils/checkContourSelection';
+import { screenShotPaths } from './utils/index';
 
-test.beforeEach(async ({ page, context }) => {
-  await visitExample(page, 'contourRendering');
-  await context.addInitScript(() => (window.IS_TILED = true));
+test.beforeEach(async ({ page }) => {
+  await visitTiledExample(page, 'contourRendering');
 });
 
 test.describe('Contour Rendering', async () => {
-  test('should add a contour as a segmentation to a volume viewport', async ({
+  test('keeps a contour visible before, during and after selection', async ({
     page,
   }) => {
-    await checkForCanvasSnapshot(
+    await checkContourSelection(
       page,
-      'canvas.cornerstone-canvas',
       screenShotPaths.contourRenderingTiled.viewport
     );
   });

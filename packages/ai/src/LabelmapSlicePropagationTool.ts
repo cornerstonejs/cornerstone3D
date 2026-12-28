@@ -110,7 +110,6 @@ class LabelmapSlicePropagationTool extends LabelmapBaseTool {
     this.configuration.enabled = false;
     if (this.segmentAI) {
       this.segmentAI.enabled = false;
-      this.rejectPreview();
     }
   };
 
@@ -118,38 +117,25 @@ class LabelmapSlicePropagationTool extends LabelmapBaseTool {
     this.configuration.enabled = false;
     if (this.segmentAI) {
       this.segmentAI.enabled = false;
-      this.rejectPreview();
     }
   };
 
-  /**
-   * Accept the current segmentation preview
-   */
-  acceptPreview = (): void => {
-    const { sourceViewportId } = this.configuration;
-    const enabledElement = getEnabledElementByViewportId(sourceViewportId);
-
-    if (!enabledElement) {
-      return;
-    }
-
-    const { viewport } = enabledElement;
-
-    this.segmentAI.tool.acceptPreview(viewport.element);
+  acceptPreview = (): boolean => {
+    const enabled = getEnabledElementByViewportId(
+      this.configuration.sourceViewportId
+    );
+    return (
+      !!enabled && !!this.segmentAI?.acceptPreview(enabled.viewport.element)
+    );
   };
 
-  /**
-   * Reject the current segmentation preview
-   */
-  rejectPreview = (): void => {
-    const { sourceViewportId } = this.configuration;
-    const enabledElement = getEnabledElementByViewportId(sourceViewportId);
-
-    if (!enabledElement) {
-      return;
-    }
-
-    this.segmentAI.rejectPreview(enabledElement.viewport.element);
+  rejectPreview = (): boolean => {
+    const enabled = getEnabledElementByViewportId(
+      this.configuration.sourceViewportId
+    );
+    return (
+      !!enabled && !!this.segmentAI?.rejectPreview(enabled.viewport.element)
+    );
   };
 }
 

@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -31,7 +31,7 @@ const { MouseBindings } = csToolsEnums;
 const { ViewportType, OrientationAxis } = Enums;
 
 const volumeId = 'cornerstoneStreamingImageVolume:TEN_VIEWPORT_CT';
-const mprDataId = 'tenViewportReferencePoint:ct-mpr';
+const mprDisplaySetId = 'tenViewportReferencePoint:ct-mpr';
 const toolGroupId = 'TEN_VIEWPORT_TOOLGROUP_ID';
 const renderingEngineId = 'myRenderingEngine';
 
@@ -57,7 +57,7 @@ const viewportIds = viewportConfigs.map(({ viewportId }) => viewportId);
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Ten Viewport Reference Point',
-  'A large grid of native PLANAR_NEXT (generic) viewports with the WorldCrosshairTool: one persistent world-space reference point appears in every linked viewport.'
+  'A large grid of PLANAR viewports with the WorldCrosshairTool: one persistent world-space reference point appears in every linked viewport.'
 );
 
 const size = '290px';
@@ -101,8 +101,8 @@ addToggleButtonToToolbar({
       ...instance.configuration,
       centerGapRadius: toggle ? 12 : 0,
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      viewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      viewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });
@@ -129,7 +129,7 @@ async function run() {
   viewportConfigs.forEach(({ viewportId, orientation }, index) => {
     renderingEngine.enableElement({
       viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: elements[index],
       defaultOptions: {
         orientation,
@@ -139,11 +139,9 @@ async function run() {
   });
 
   // One shared volume display set across all ten viewports.
-  utilities.genericViewportDisplaySetMetadataProvider.add(mprDataId, {
+  displaySetRegistry.add(mprDisplaySetId, {
     imageIds,
-    kind: 'planar',
     volumeId,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
   });
 
   await Promise.all(
@@ -152,8 +150,11 @@ async function run() {
         viewportId
       ) as PlanarViewport;
       return viewport.setDisplaySets({
-        displaySetId: mprDataId,
-        options: { orientation },
+        displaySetId: mprDisplaySetId,
+        options: {
+          orientation,
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
+        },
       });
     })
   );
@@ -162,7 +163,9 @@ async function run() {
     const viewport = getRenderingEngine(renderingEngineId).getViewport(
       viewportId
     ) as PlanarViewport;
-    viewport.setDisplaySetPresentation(mprDataId, { voiRange: ctVoiRange });
+    viewport.setDisplaySetAppearance(mprDisplaySetId, {
+      voiRange: ctVoiRange,
+    });
   });
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);

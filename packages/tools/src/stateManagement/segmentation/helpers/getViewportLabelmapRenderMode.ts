@@ -1,40 +1,29 @@
-import {
-  ActorRenderMode,
-  BaseVolumeViewport,
-  StackViewport,
-  Enums,
-  type Types,
-} from '@cornerstonejs/core';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  isSliceRenderingEnabled,
-} from './labelmapImageMapperSupport';
-
+import { Enums, type Types } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../../../internal/viewportDrawing';
 export type ViewportLabelmapRenderMode = 'image' | 'volume' | 'unsupported';
 
 export default function getViewportLabelmapRenderMode(
-  viewport: Types.IViewport,
-  options?: {
-    useSliceRendering?: boolean;
-  }
+  viewport: Types.IViewport
 ): ViewportLabelmapRenderMode {
+  // A 3D viewport shows segmentations only as surfaces, never a labelmap.
+  if (viewport.type === Enums.ViewportType.VOLUME_3D) {
+    return 'unsupported';
+  }
+
   const compatibilityViewport = viewport as Types.IViewport & {
     getCurrentImageId?: () => string;
     getDefaultActor?: () => Types.ActorEntry | undefined;
     getVolumeId?: () => string | undefined;
     type?: string;
   };
-  const useSliceRendering = isSliceRenderingEnabled(options);
+  // A labelmap is cut the way the source is drawn.
+  const contentMode = getViewportDrawing(viewport);
 
-  if (useSliceRendering && canRenderVolumeViewportLabelmapAsImage(viewport)) {
-    return 'image';
-  }
-
-  if (viewport instanceof BaseVolumeViewport) {
+  if (contentMode === 'volume') {
     return 'volume';
   }
 
-  if (viewport instanceof StackViewport) {
+  if (contentMode === 'stack') {
     return 'image';
   }
 
@@ -42,31 +31,6 @@ export default function getViewportLabelmapRenderMode(
     typeof compatibilityViewport.getDefaultActor === 'function'
       ? compatibilityViewport.getDefaultActor()
       : undefined;
-  const actorMapper = defaultActor?.actorMapper as
-    | {
-        renderMode?: Types.ActorRenderMode;
-      }
-    | undefined;
-  const renderMode = actorMapper?.renderMode;
-
-  if (
-    renderMode === ActorRenderMode.VTK_VOLUME ||
-    renderMode === ActorRenderMode.VTK_VOLUME_SLICE
-  ) {
-    return 'volume';
-  }
-
-  if (renderMode === ActorRenderMode.CPU_VOLUME) {
-    return 'volume';
-  }
-
-  if (
-    renderMode === ActorRenderMode.VTK_IMAGE ||
-    renderMode === ActorRenderMode.CPU_IMAGE
-  ) {
-    return 'image';
-  }
-
   const actorClassName =
     typeof defaultActor?.actor?.getClassName === 'function'
       ? defaultActor.actor.getClassName()
@@ -76,21 +40,11 @@ export default function getViewportLabelmapRenderMode(
     return 'volume';
   }
 
-  if (actorClassName === 'vtkImageSlice') {
+  if (actorClassName === 'vtkImageSlice' || actorClassName === 'CanvasActor') {
     return 'image';
   }
 
-  if (actorClassName === 'CanvasActor') {
-    const defaultActorRenderMode = actorMapper?.renderMode;
-
-    if (defaultActorRenderMode === ActorRenderMode.CPU_VOLUME) {
-      return 'volume';
-    }
-
-    return 'image';
-  }
-
-  if (compatibilityViewport.type === Enums.ViewportType.PLANAR_NEXT) {
+  if (compatibilityViewport.type === Enums.ViewportType.PLANAR) {
     if (compatibilityViewport.getVolumeId?.()) {
       return 'volume';
     }

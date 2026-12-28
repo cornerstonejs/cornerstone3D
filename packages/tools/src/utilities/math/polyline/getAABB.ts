@@ -10,39 +10,27 @@ import type { Types } from '@cornerstonejs/core';
  * @returns The AABB of the polyline. If the polyline represents points in 3D space, returns an AABB3 object with properties minX, maxX, minY, maxY, minZ, and maxZ. If the polyline represents points in 2D space, returns an AABB2 object with properties minX, maxX, minY, and maxY.
  */
 export default function getAABB(
-  polyline: Types.Point2[] | Types.Point3[] | number[],
+  polyline:
+    | Types.Point2[]
+    | Types.Point3[]
+    | number[]
+    | Float32Array
+    | Float64Array,
   options?: {
     numDimensions: number;
   }
 ): Types.AABB2 | Types.AABB3 {
-  // need to check if the polyline is array of arrays or just
-  // a flat array of numbers
-  let polylineToUse = polyline;
+  // PolySeg sends flat meshes. Read them in place to avoid allocating a
+  // temporary array and a separate JS object for every vertex.
+  const flat = !Array.isArray(polyline[0]);
   const numDimensions = options?.numDimensions || 2;
   const is3D = numDimensions === 3;
-
-  if (!Array.isArray(polyline[0])) {
-    const currentPolyline = polyline as number[];
-    // check the isWorld flag is provided or not which means every
-    // 3 elements in the array represent a point in 3D space
-    // otherwise, every 2 elements in the array represent a point in 2D space
-    const totalPoints = currentPolyline.length / numDimensions;
-
-    polylineToUse = new Array(currentPolyline.length / numDimensions) as
-      | Types.Point2[]
-      | Types.Point3[];
-
-    for (let i = 0, len = totalPoints; i < len; i++) {
-      polylineToUse[i] = [
-        currentPolyline[i * numDimensions],
-        currentPolyline[i * numDimensions + 1],
-      ];
-
-      if (is3D) {
-        polylineToUse[i].push(currentPolyline[i * numDimensions + 2]);
-      }
-    }
+  const stride = flat ? numDimensions : 1;
+  if (flat && (stride < 1 || !Number.isInteger(polyline.length / stride))) {
+    throw new RangeError('Invalid array length');
   }
+  const coords = polyline as ArrayLike<number>;
+  const points = polyline as Types.Point3[];
 
   let minX = Infinity;
   let minY = Infinity;
@@ -51,10 +39,10 @@ export default function getAABB(
   let minZ = Infinity;
   let maxZ = -Infinity;
 
-  polylineToUse = polylineToUse as Types.Point2[] | Types.Point3[];
-
-  for (let i = 0, len = polylineToUse.length; i < len; i++) {
-    const [x, y, z] = polylineToUse[i];
+  for (let i = 0; i < polyline.length; i += stride) {
+    const x = flat ? coords[i] : points[i][0];
+    const y = flat ? coords[i + 1] : points[i][1];
+    const z = flat ? coords[i + 2] : points[i][2];
 
     // No Math.min/max calls for better performance
     minX = minX < x ? minX : x;

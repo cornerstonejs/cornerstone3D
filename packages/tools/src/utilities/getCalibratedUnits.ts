@@ -1,7 +1,6 @@
-import { Enums } from '@cornerstonejs/core';
+import { CalibrationTypes } from '@cornerstonejs/core/enums';
 import type { Types } from '@cornerstonejs/core';
-
-const { CalibrationTypes } = Enums;
+import getWorldGrid from './getWorldGrid';
 
 /** Image index points, column first: `[i, j]` or `[i, j, k]`. */
 type IndexHandles = ReadonlyArray<Types.Point2 | Types.Point3>;
@@ -148,13 +147,14 @@ const getCalibratedLengthUnitsAndScale = (image, handles: IndexHandles) => {
 };
 
 /**
- * Converts an in-plane world area (mm²) to the `areaUnit` of `calibrate`.
+ * Converts an in-plane world area to the `areaUnit` of `calibrate`.
  *
- * The world area divides by the i and j spacings to give pixels², then by
- * `scale` (i) and `scaleY` (j). Because the result is a product, it does not
- * depend on which world side pairs with i or j. A width/height pairing would
- * matter only when the scale does not come from `spacing`: an ultrasound
- * region, or a calibration with its own column/row pixel spacing.
+ * The world area divides by the i and j steps of the grid in the world to give
+ * pixels², then by `scale` (i) and `scaleY` (j). Because the result is a
+ * product, it does not depend on which world side pairs with i or j. A
+ * width/height pairing would matter only when the scale does not come from
+ * `spacing`: an ultrasound region, or a calibration with its own column/row
+ * pixel spacing.
  *
  * @param calibrate - the result of `getCalibratedLengthUnitsAndScale`
  * @returns the area in the calibrated area unit
@@ -164,7 +164,7 @@ const getCalibratedWorldArea = (
   calibrate: { scale: number; scaleY: number },
   worldArea: number
 ) => {
-  const { spacing = [1, 1, 1] } = image;
+  const { spacing = [1, 1, 1] } = getWorldGrid(image);
   return (
     worldArea / (spacing[0] * calibrate.scale * spacing[1] * calibrate.scaleY)
   );
@@ -218,14 +218,27 @@ const getCalibratedProbeUnitsAndValue = (image, handles: IndexHandles) => {
     // are not defined, then we can assume 0 for them
     const { referencePixelX0 = 0, referencePixelY0 = 0 } = region;
     const { physicalDeltaX, physicalDeltaY } = region;
+    // Reference Pixel Physical Value X/Y (0018,6028)/(0018,602A): the physical
+    // value at the reference pixel. The metadata providers give the Tags name;
+    // an application's own metadata can have the DICOM keyword.
+    const referenceValueX =
+      region.referencePhysicalPixelValueX ??
+      region.referencePixelPhysicalValueX ??
+      0;
+    const referenceValueY =
+      region.referencePhysicalPixelValueY ??
+      region.referencePixelPhysicalValueY ??
+      0;
 
     const yValue =
+      referenceValueY +
       (imageIndex[1] - region.regionLocationMinY0 - referencePixelY0) *
-      physicalDeltaY;
+        physicalDeltaY;
 
     const xValue =
+      referenceValueX +
       (imageIndex[0] - region.regionLocationMinX0 - referencePixelX0) *
-      physicalDeltaX;
+        physicalDeltaX;
 
     calibrationType =
       region.physicalUnitsYDirection === -1 ? 'ECG Region' : 'US Region';

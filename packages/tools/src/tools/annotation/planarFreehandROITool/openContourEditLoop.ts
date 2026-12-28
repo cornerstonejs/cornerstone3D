@@ -1,6 +1,6 @@
 import { vec3, vec2 } from 'gl-matrix';
 import { getEnabledElement } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { state } from '../../../store/state';
 import { Events } from '../../../enums';
 import {
@@ -14,7 +14,7 @@ import {
   shouldSmooth,
   getInterpolatedPoints,
 } from '../../../utilities/planarFreehandROITool/smoothPoints';
-import triggerAnnotationRenderForViewportIds from '../../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../../utilities/triggerAnnotationRender';
 import updateContourPolyline from '../../../utilities/contours/updateContourPolyline';
 import { resolveVectorToPeak } from './findOpenUShapedContourVectorToPeak';
 import { triggerAnnotationModified } from '../../../stateManagement/annotation/helpers/state';
@@ -27,7 +27,7 @@ const { addCanvasPointsToArray, getSubPixelSpacingAndXYDirections } = polyline;
 function activateOpenContourEdit(
   evt: EventTypes.InteractionEventType,
   annotation: PlanarFreehandROIAnnotation,
-  viewportIdsToRender: string[]
+  viewportsToRender: Types.IViewport[]
 ): void {
   this.isEditingOpen = true;
 
@@ -36,14 +36,13 @@ function activateOpenContourEdit(
   const canvasPos = currentPoints.canvas;
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
-  this.doneEditMemo();
 
   const prevCanvasPoints = annotation.data.contour.polyline.map(
     viewport.worldToCanvas
   );
 
   const { spacing, xDir, yDir } = getSubPixelSpacingAndXYDirections(
-    viewport,
+    viewport as PlanarViewport,
     this.configuration.subPixelResolution
   );
 
@@ -56,7 +55,7 @@ function activateOpenContourEdit(
 
   this.commonData = {
     annotation,
-    viewportIdsToRender,
+    viewportsToRender,
     spacing,
     xDir,
     yDir,
@@ -142,7 +141,7 @@ function mouseDragOpenContourEditCallback(
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
-  const { viewportIdsToRender, xDir, yDir, spacing } = this.commonData;
+  const { viewportsToRender, xDir, yDir, spacing } = this.commonData;
   const { editIndex, editCanvasPoints, startCrossingIndex } = this.editData;
 
   const lastCanvasPoint = editCanvasPoints[editCanvasPoints.length - 1];
@@ -150,7 +149,7 @@ function mouseDragOpenContourEditCallback(
 
   const worldPosDiff = vec3.create();
 
-  this.createMemo(element, this.commonData.annotation);
+  if (!this.createMemo(element, this.commonData.annotation)) return;
 
   vec3.subtract(worldPosDiff, worldPos, lastWorldPoint);
 
@@ -200,7 +199,7 @@ function mouseDragOpenContourEditCallback(
     this.openContourEditOverwriteEnd(evt);
   }
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 }
 
 /**
@@ -214,7 +213,7 @@ function openContourEditOverwriteEnd(
   const { element } = eventDetail;
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
-  const { annotation, viewportIdsToRender } = this.commonData;
+  const { annotation, viewportsToRender } = this.commonData;
   const fusedCanvasPoints = this.fuseEditPointsForOpenContourEndEdit();
 
   updateContourPolyline(
@@ -242,11 +241,9 @@ function openContourEditOverwriteEnd(
   this.editData = undefined;
   this.commonData = undefined;
 
-  this.doneEditMemo();
-
   // Jump to a normal line edit now.
   this.deactivateOpenContourEdit(element);
-  this.activateOpenContourEndEdit(evt, annotation, viewportIdsToRender, null);
+  this.activateOpenContourEndEdit(evt, annotation, viewportsToRender, null);
 }
 
 /**
@@ -503,7 +500,7 @@ function finishEditOpenOnSecondCrossing(
   const enabledElement = getEnabledElement(element);
   const { viewport, renderingEngine } = enabledElement;
 
-  const { annotation, viewportIdsToRender } = this.commonData;
+  const { annotation, viewportsToRender } = this.commonData;
   const { fusedCanvasPoints, editCanvasPoints } = this.editData;
 
   updateContourPolyline(
@@ -533,7 +530,7 @@ function finishEditOpenOnSecondCrossing(
     editIndex: 0,
   };
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 }
 
 /**
@@ -555,9 +552,8 @@ function completeOpenContourEdit(element: HTMLDivElement) {
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
-  const { annotation, viewportIdsToRender } = this.commonData;
+  const { annotation, viewportsToRender } = this.commonData;
 
-  this.doneEditMemo();
   const { fusedCanvasPoints, prevCanvasPoints } = this.editData;
 
   if (fusedCanvasPoints) {
@@ -609,9 +605,10 @@ function completeOpenContourEdit(element: HTMLDivElement) {
   this.editData = undefined;
   this.commonData = undefined;
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 
   this.deactivateOpenContourEdit(element);
+  this.doneEditMemo();
 }
 
 /**

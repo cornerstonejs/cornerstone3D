@@ -1,4 +1,6 @@
 import { getOptions } from './options';
+import promiseFrom from './promiseFrom';
+import type { DownloadWatch } from './watchDownload';
 import type {
   LoaderXhrRequestError,
   LoaderXhrRequestParams,
@@ -10,7 +12,8 @@ function xhrRequest(
   url: string,
   imageId: string,
   defaultHeaders: Record<string, string> = {},
-  params: LoaderXhrRequestParams = {}
+  params: LoaderXhrRequestParams = {},
+  watch?: DownloadWatch
 ): LoaderXhrRequestPromise<ArrayBuffer> {
   const options = getOptions();
 
@@ -29,7 +32,7 @@ function xhrRequest(
 
   // Make the request for the DICOM P10 SOP Instance
   const promise: LoaderXhrRequestPromise<ArrayBuffer> =
-    new Promise<ArrayBuffer>(async (resolve, reject) => {
+    promiseFrom<ArrayBuffer>(async (resolve, reject) => {
       options.open(xhr, url, defaultHeaders, params);
       const beforeSendHeaders = await options.beforeSend(
         xhr,
@@ -61,6 +64,8 @@ function xhrRequest(
 
       // Event triggered when downloading an image starts
       xhr.onloadstart = function (event) {
+        watch?.onSent();
+
         // Action
         if (options.onloadstart) {
           options.onloadstart(event, params);
@@ -77,6 +82,10 @@ function xhrRequest(
 
       // Event triggered when downloading an image ends
       xhr.onloadend = function (event) {
+        // A listener of the application can have kept the complete response from
+        // the handler below.
+        settle();
+
         // Action
         if (options.onloadend) {
           options.onloadend(event, params);
@@ -91,41 +100,60 @@ function xhrRequest(
         triggerEvent(eventTarget, 'cornerstoneimageloadend', eventData);
       };
 
-      // handle response data
-      xhr.onreadystatechange = function (event) {
-        // Action
-        if (options.onreadystatechange) {
-          options.onreadystatechange(event, params);
+      /**
+       * Whether the default action ran for the present response. A request that
+       * the application sends again gets another one.
+       */
+      let isSettled = false;
 
-          // This should not return, because if a hook is defined, that function
-          // will be called but the image load promise will never resolve.
-          // return;
-        }
+      // Default action
+      // Each failure rejects before it calls the interceptor, which can throw.
+      const settle = () => {
+        // A response is complete in state 4. When the application aborts it after
+        // that, the state is 0, and no event tells it.
+        const isComplete = xhr.readyState === 4 || xhr.readyState === 0;
 
-        // Default action
         // TODO: consider sending out progress messages here as we receive
         // the pixel data
-        if (xhr.readyState === 4) {
+        if (isComplete && !isSettled) {
+          isSettled = true;
           // Status OK (200) and partial content (206) are both handled
           if (xhr.status === 200 || xhr.status === 206) {
-            options
-              .beforeProcessing(xhr)
+            promiseFrom<ArrayBuffer>(async (processed) =>
+              processed(options.beforeProcessing(xhr))
+            )
               .then(resolve)
               .catch(() => {
-                errorInterceptor(xhr);
                 // request failed, reject the Promise
                 reject(xhr);
+                errorInterceptor(xhr);
               });
           } else {
-            errorInterceptor(xhr);
             // request failed, reject the Promise
             reject(xhr);
+            errorInterceptor(xhr);
           }
+        }
+      };
+
+      // handle response data
+      xhr.onreadystatechange = function (event) {
+        if (xhr.readyState === 1) {
+          isSettled = false;
+        }
+        try {
+          // Action
+          options.onreadystatechange?.(event, params);
+        } finally {
+          // Whatever the hook does, or the image load promise never settles.
+          settle();
         }
       };
 
       // Event triggered when downloading an image progresses
       xhr.onprogress = function (oProgress) {
+        watch?.onData();
+
         const loaded = oProgress.loaded; // evt.loaded the bytes browser receive
 
         let total: number;

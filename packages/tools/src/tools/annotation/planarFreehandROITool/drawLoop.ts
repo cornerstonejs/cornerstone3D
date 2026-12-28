@@ -1,4 +1,5 @@
 import { getEnabledElement, utilities, type Types } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   resetElementCursor,
   hideElementCursor,
@@ -12,15 +13,13 @@ import {
   getInterpolatedPoints,
 } from '../../../utilities/planarFreehandROITool/smoothPoints';
 import getMouseModifierKey from '../../../eventDispatchers/shared/getMouseModifier';
-import triggerAnnotationRenderForViewportIds from '../../../utilities/triggerAnnotationRenderForViewportIds';
-import {
-  triggerAnnotationModified,
-  triggerContourAnnotationCompleted,
-} from '../../../stateManagement/annotation/helpers/state';
+import triggerAnnotationRender from '../../../utilities/triggerAnnotationRender';
+import { triggerAnnotationModified } from '../../../stateManagement/annotation/helpers/state';
+import { triggerContourAnnotationCompleted } from '../../../stateManagement/annotation/helpers/completeContour';
 import type { PlanarFreehandROIAnnotation } from '../../../types/ToolSpecificAnnotationTypes';
 import { resolveVectorToPeak } from './findOpenUShapedContourVectorToPeak';
 import { polyline } from '../../../utilities/math';
-import { removeAnnotation } from '../../../stateManagement/annotation/annotationState';
+import { endDrawing } from '../../../display/drawing';
 import { ContourWindingDirection } from '../../../types/ContourAnnotation';
 import { bridgeSelfIntersectingPolyline } from '../../../utilities/contourSegmentation/bridgeWeaklyConnected';
 
@@ -37,7 +36,7 @@ const {
 function activateDraw(
   evt: EventTypes.InteractionEventType,
   annotation: PlanarFreehandROIAnnotation,
-  viewportIdsToRender: string[]
+  viewportsToRender: Types.IViewport[]
 ): void {
   const eventDetail = evt.detail;
   const { currentPoints, element } = eventDetail;
@@ -50,7 +49,7 @@ function activateDraw(
 
   const { spacing, xDir, yDir } =
     getSubPixelSpacingAndXYDirections(
-      viewport,
+      viewport as PlanarViewport,
       this.configuration.subPixelResolution
     ) || {};
 
@@ -73,7 +72,7 @@ function activateDraw(
 
   this.commonData = {
     annotation,
-    viewportIdsToRender,
+    viewportsToRender,
     spacing,
     xDir,
     yDir,
@@ -90,6 +89,7 @@ function activateDraw(
   element.addEventListener(Events.TOUCH_TAP, this.mouseUpDrawCallback);
 
   hideElementCursor(element);
+  this.beginAnnotation(element, annotation);
 }
 /**
  * Dectivates and cleans up the contour drawing event loop.
@@ -119,16 +119,10 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
-  const {
-    annotation,
-    viewportIdsToRender,
-    xDir,
-    yDir,
-    spacing,
-    movingTextBox,
-  } = this.commonData;
+  const { annotation, viewportsToRender, xDir, yDir, spacing, movingTextBox } =
+    this.commonData;
   const { polylineIndex, canvasPoints, newAnnotation } = this.drawData;
-  this.createMemo(element, annotation, { newAnnotation });
+  if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
   const lastCanvasPoint = canvasPoints[canvasPoints.length - 1];
   const lastWorldPoint = viewport.canvasToWorld(lastCanvasPoint);
@@ -161,6 +155,7 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
     worldPosition[2] += worldPosDelta[2];
 
     textBox.hasMoved = true;
+    this.commonData.textBoxMoved = true;
   } else {
     const crossingIndex = this.findCrossingIndexDuringCreate(evt);
 
@@ -193,7 +188,7 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
     annotation.invalidated = true;
   }
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
   if (annotation.invalidated) {
     triggerAnnotationModified(annotation, element, ChangeTypes.HandlesUpdated);
   }
@@ -206,15 +201,17 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
  * closed contour.
  */
 function mouseUpDrawCallback(evt: EventTypes.InteractionEventType): void {
+  if (this.commonData.movingTextBox) {
+    completeTextBoxMove.call(this, evt.detail.element);
+    return;
+  }
+
   const { allowOpenContours } = this.configuration;
   const { canvasPoints, contourHoleProcessingEnabled } = this.drawData;
   const firstPoint = canvasPoints[0];
   const lastPoint = canvasPoints[canvasPoints.length - 1];
   const eventDetail = evt.detail;
   const { element } = eventDetail;
-
-  this.doneEditMemo();
-  this.drawData.newAnnotation = false;
 
   if (
     allowOpenContours &&
@@ -228,6 +225,25 @@ function mouseUpDrawCallback(evt: EventTypes.InteractionEventType): void {
   } else {
     this.completeDrawClosedContour(element, { contourHoleProcessingEnabled });
   }
+}
+
+/** Ends a drag of the text box, which leaves the contour as it is. */
+function completeTextBoxMove(element: HTMLDivElement): void {
+  const { annotation, viewportsToRender, textBoxMoved } = this.commonData;
+
+  endDrawing(annotation);
+  if (textBoxMoved) {
+    triggerAnnotationModified(annotation, element, ChangeTypes.HandlesUpdated);
+  }
+
+  this.doneEditMemo();
+  this.isDrawing = false;
+  this.drawData = undefined;
+  this.commonData = undefined;
+
+  triggerAnnotationRender(viewportsToRender);
+
+  this.deactivateDraw(element);
 }
 
 /**
@@ -254,7 +270,7 @@ function completeDrawClosedContour(
     return false;
   }
 
-  const { annotation, viewportIdsToRender, movingTextBox } = this.commonData;
+  const { annotation, viewportsToRender, movingTextBox } = this.commonData;
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
@@ -289,15 +305,17 @@ function completeDrawClosedContour(
 
   const { textBox } = annotation.data.handles;
 
+  endDrawing(annotation);
   if (!textBox?.hasMoved && !movingTextBox) {
     triggerContourAnnotationCompleted(annotation, contourHoleProcessingEnabled);
   }
 
+  this.doneEditMemo();
   this.isDrawing = false;
   this.drawData = undefined;
   this.commonData = undefined;
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 
   this.deactivateDraw(element);
 
@@ -352,7 +370,7 @@ function completeDrawOpenContour(
     return false;
   }
 
-  const { annotation, viewportIdsToRender, movingTextBox } = this.commonData;
+  const { annotation, viewportsToRender, movingTextBox } = this.commonData;
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
@@ -401,15 +419,17 @@ function completeDrawOpenContour(
     );
   }
 
-  if (!textBox.hasMoved && !movingTextBox) {
+  endDrawing(annotation);
+  if (!textBox?.hasMoved && !movingTextBox) {
     triggerContourAnnotationCompleted(annotation, contourHoleProcessingEnabled);
   }
 
+  this.doneEditMemo();
   this.isDrawing = false;
   this.drawData = undefined;
   this.commonData = undefined;
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 
   this.deactivateDraw(element);
 
@@ -449,6 +469,27 @@ function findCrossingIndexDuringCreate(
 }
 
 /**
+ * Whether the stroke only made a small loop at its end: every point since the
+ * crossing is close to the start of the stroke or to the crossing, while the
+ * stroke before it went further away.
+ */
+function isLoopAtEndOfStroke(
+  canvasPoints: Types.Point2[],
+  crossingIndex: number,
+  proximity: number
+): boolean {
+  const isNear = (index: number, point: Types.Point2) =>
+    pointsAreWithinCloseContourProximity(canvasPoints[index], point, proximity);
+
+  return (
+    canvasPoints
+      .slice(crossingIndex)
+      .every((point) => isNear(0, point) || isNear(crossingIndex, point)) &&
+    canvasPoints.slice(0, crossingIndex).some((point) => !isNear(0, point))
+  );
+}
+
+/**
  * On crossing of the draw line, create a closed contour, and then start an edit
  * since this occurs during a mouse drag.
  */
@@ -459,7 +500,21 @@ function applyCreateOnCross(
   const eventDetail = evt.detail;
   const { element } = eventDetail;
   const { canvasPoints, contourHoleProcessingEnabled } = this.drawData;
-  const { annotation, viewportIdsToRender } = this.commonData;
+  const { annotation, viewportsToRender } = this.commonData;
+
+  // The hand rests near the start with the button still down. The outline is
+  // the stroke before the loop, not the loop.
+  if (
+    isLoopAtEndOfStroke(
+      canvasPoints,
+      crossingIndex,
+      this.configuration.closeContourProximity
+    )
+  ) {
+    canvasPoints.splice(crossingIndex + 1);
+    this.drawData.polylineIndex = crossingIndex;
+    return;
+  }
 
   // Add points between the end point and crossing point
   addCanvasPointsToArray(
@@ -490,14 +545,22 @@ function applyCreateOnCross(
 
   if (this.completeDrawClosedContour(element, options)) {
     // pos complete operation
-    this.activateClosedContourEdit(evt, annotation, viewportIdsToRender);
+    this.activateClosedContourEdit(evt, annotation, viewportsToRender);
   }
 }
 
 /**
- * Completes the contour on a cancel method call during the draw loop.
+ * Discard an unfinished drawing. Keep the edit of an existing open end.
  */
-function cancelDrawing(element: HTMLElement) {
+function cancelDrawing(element: HTMLDivElement) {
+  if (this.commonData.movingTextBox) {
+    completeTextBoxMove.call(this, element);
+    return;
+  }
+  if (this.drawData.newAnnotation) {
+    releaseUnfinishedDraw.call(this, element);
+    return;
+  }
   const { allowOpenContours } = this.configuration;
   const { canvasPoints, contourHoleProcessingEnabled } = this.drawData;
   const firstPoint = canvasPoints[0];
@@ -515,6 +578,20 @@ function cancelDrawing(element: HTMLElement) {
   } else {
     this.completeDrawClosedContour(element, { contourHoleProcessingEnabled });
   }
+}
+
+/** An edited end can also be too short to complete. It still owns the
+ * original contour, even if the tool cannot use the current extension. */
+function releaseUnfinishedDraw(element: HTMLDivElement) {
+  const { annotation, viewportsToRender } = this.commonData;
+  const { newAnnotation } = this.drawData;
+  this.isDrawing = false;
+  this.drawData = undefined;
+  this.commonData = undefined;
+  this.deactivateDraw(element);
+  if (newAnnotation) this.discardAnnotation(annotation);
+  else this.doneEditMemo();
+  triggerAnnotationRender(viewportsToRender);
 }
 
 /**
@@ -549,19 +626,7 @@ function haltDrawing(
   const { subPixelResolution } = this.configuration;
 
   if (shouldHaltDrawing(canvasPoints, subPixelResolution)) {
-    // Remove annotation instead of completing it.
-    const { annotation, viewportIdsToRender } = this.commonData;
-
-    removeAnnotation(annotation.annotationUID);
-
-    this.isDrawing = false;
-    this.drawData = undefined;
-    this.commonData = undefined;
-
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-    this.deactivateDraw(element);
-
+    releaseUnfinishedDraw.call(this, element);
     return true;
   }
 

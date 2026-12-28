@@ -33,10 +33,63 @@ This will copy all the necessary WASM files from the ONNX Runtime Web package to
 To see the package in action with the Segment Anything Model, use the following command:
 
 ```bash
-yarn run example segmentAnythingClientSide
+pnpm run example SAMClientSide
 ```
 
 This will load the SAM model in the browser and allow you to perform segmentation tasks on images.
+
+### Markers and boxes
+
+Make `MarkerIncludeTool`, `MarkerExcludeTool` or `BoxPromptTool` active, and each
+finished click, drag or box asks the model for a mask. Markers belong to one mask,
+on one slice of one time point:
+
+- Scrolling away keeps the mask and its markers.
+- Another segmentation or time point in the same pane has markers of its own.
+  Showing or selecting it asks for nothing.
+- A marker on another slice or in another pane replaces them, and Undo brings
+  them back.
+- Accept and Reject remove the markers, and Undo returns them with the preview.
+- A marker moves only while its segmentation is the selected one. A locked or
+  hidden mask takes no new marker and moves none, as it takes no brush stroke. The
+  tools send `CHANGE_REFUSED` with the reason.
+- The model runs once for the markers of a request. When the mask is edited or
+  locked meanwhile, or the user looks at another image, its answer waits. It is
+  then checked against the mask, the locks and the image of that moment.
+
+To go on with the same markers on the next slice, use
+`controller.interpolateScroll(viewport, 1)`. It accepts the mask, moves the pane
+and asks for the next mask, all in one step.
+
+Undo, Escape, Reject or Clear while the model runs take the markers back that wait
+for it. They leave no step, and a late answer is dropped. After
+`interpolateScroll` the step is then only the accepted mask and the move.
+
+**Undo and Redo never run the model.** They bring back the masks that it gave, with
+their markers, and show the slice of the step. Nothing is calculated there until
+the user changes a marker or shows another slice. This also holds for a pane that
+follows by a synchronizer, for `autoSegmentMode`, and for measurement tools that
+you name in `promptAnnotationTypes`.
+
+Markers are no findings: `annotation.state.getAnnotations` does not list them, and
+they are not saved.
+
+### Predictions and other segments
+
+A mask of the model is a preview until the user accepts it, and each published
+mask is one step of Undo. It follows the same rules as a brush: with the default
+`overwriteMode` it can take voxels from other unlocked segments. To keep those,
+initialize the tools with `init({ segmentation: { overwriteMode: 'none' } })`, or
+call `segmentation.setOverwriteMode('none')` before the prediction.
+
+To use a model of your own without this package, pass it to
+`segmentation.modifySegment` of `@cornerstonejs/tools`. See
+[Edit segments from your application](https://www.cornerstonejs.org/docs/migration-guides/6x/for-humans/edit-segments).
+
+### When the model does not load
+
+`initModel()` gives `false` and the event `Enums.Events.MODEL_LOADING_ERROR` of
+`eventTarget` has the `error`. Call `initModel()` again to try once more.
 
 ### Model Files
 

@@ -26,9 +26,9 @@ function dot(a: number[], b: number[]): number {
 }
 
 /**
- * Fake direct Generic planar ("next") viewport. It intentionally has NO
+ * Fake planar viewport. It intentionally has NO
  * legacy setCamera / setSlabThickness: manipulation must go through
- * setViewReference (navigation, reorientation) and setDisplaySetPresentation
+ * setViewReference (navigation, reorientation) and setDisplaySetAppearance
  * (slab thickness).
  */
 function createFakePlanarViewport({
@@ -53,10 +53,10 @@ function createFakePlanarViewport({
     position: focalPoint.map((v, i) => v + axes.normal[i] * 100),
     parallelScale: 100,
   };
-  const presentationScale: [number, number] = [1, 1];
+  const framingScale: [number, number] = [1, 1];
 
-  const dataId = `${id}-data`;
-  const presentation: { slabThickness?: number; blendMode?: unknown } = {
+  const displaySetId = `${id}-data`;
+  const appearance: { slabThickness?: number; blendMode?: unknown } = {
     slabThickness,
   };
   const viewState: Record<string, unknown> = {};
@@ -69,22 +69,22 @@ function createFakePlanarViewport({
 
   const viewport = {
     id,
-    type: 'planarNext',
+    type: 'planar',
     renderingEngineId: 'fakeRenderingEngine',
     canvas: { clientWidth: 0, clientHeight: 0 },
-    // Generic viewports render to the element's displayed space; geometry
+    // Viewports render to the element's displayed space; geometry
     // helpers read the element size, not the hidden canvas size.
     element: { clientWidth: CANVAS_SIZE, clientHeight: CANVAS_SIZE },
     getFrameOfReferenceUID: () => frameOfReferenceUID,
-    // --- Generic ("next") surface (isGenericViewport duck-typing) ---
+    // --- Viewport surface ---
     setDisplaySets: async () => undefined,
-    setDisplaySetPresentation: jest.fn(
-      (dataIdArg: string, props: Record<string, unknown>) => {
-        Object.assign(presentation, props);
+    setDisplaySetAppearance: jest.fn(
+      (displaySetIdArg: string, props: Record<string, unknown>) => {
+        Object.assign(appearance, props);
       }
     ),
-    getDisplaySetPresentation: () => ({ ...presentation }),
-    getSourceDataId: () => dataId,
+    getDisplaySetAppearance: () => ({ ...appearance }),
+    getSourceDisplaySetId: () => displaySetId,
     getDefaultVOIRange: () => undefined,
     setViewState: jest.fn((patch: Record<string, unknown>) => {
       Object.assign(viewState, patch);
@@ -143,10 +143,10 @@ function createFakePlanarViewport({
         }
       }
     ),
-    getScale: () => [...presentationScale],
+    getScale: () => [...framingScale],
     setScale: jest.fn((scale: [number, number]) => {
-      presentationScale[0] = scale[0];
-      presentationScale[1] = scale[1];
+      framingScale[0] = scale[0];
+      framingScale[1] = scale[1];
     }),
     getResolvedView: () => ({
       toICamera: () => ({
@@ -176,15 +176,15 @@ function createFakePlanarViewport({
       ];
     },
     _camera: camera,
-    _presentation: presentation,
+    _appearance: appearance,
     _viewState: viewState,
-    _dataId: dataId,
+    _displaySetId: displaySetId,
   };
 
   return viewport;
 }
 
-/** Legacy viewport stand-in: the tool must ignore it entirely. */
+/** Stand-in for a viewport that is not planar, a video viewport: the tool must ignore it entirely. */
 function createFakeLegacyViewport({
   id,
   orientation = 'axial' as Orientation,
@@ -199,7 +199,7 @@ function createFakeLegacyViewport({
 
   return {
     id,
-    type: 'orthographic',
+    type: 'video',
     renderingEngineId: 'fakeRenderingEngine',
     canvas: { clientWidth: CANVAS_SIZE, clientHeight: CANVAS_SIZE },
     getFrameOfReferenceUID: () => 'FOR1',
@@ -229,7 +229,7 @@ function createTool({
 
   // Stub the viewport resolution and render fan-out: unit tests run without
   // rendering engines or tool groups. The stub deliberately returns the
-  // viewports unfiltered so the tool's own planar-generic gates are what get
+  // viewports unfiltered so the tool's own planar gates are what get
   // exercised.
   (tool as unknown as Record<string, unknown>)._getToolGroupViewports = () =>
     viewports;
@@ -679,7 +679,7 @@ describe('SliceIntersectionTool', () => {
     expect(axial.setViewReference).not.toHaveBeenCalled();
   });
 
-  it('slab handles modify the slab of every volume-backed member through the display-set presentation', () => {
+  it('slab handles modify the slab of every volume-backed member through the display-set appearance', () => {
     const axial = createFakePlanarViewport({
       id: 'axial',
       orientation: 'axial',
@@ -717,15 +717,15 @@ describe('SliceIntersectionTool', () => {
       }
     );
 
-    expect(ctSagittal.setDisplaySetPresentation).toHaveBeenCalledWith(
-      ctSagittal._dataId,
+    expect(ctSagittal.setDisplaySetAppearance).toHaveBeenCalledWith(
+      ctSagittal._displaySetId,
       expect.objectContaining({ slabThickness: 14 })
     );
-    expect(ptSagittal.setDisplaySetPresentation).toHaveBeenCalledWith(
-      ptSagittal._dataId,
+    expect(ptSagittal.setDisplaySetAppearance).toHaveBeenCalledWith(
+      ptSagittal._displaySetId,
       expect.objectContaining({ slabThickness: 14 })
     );
-    expect(axial.setDisplaySetPresentation).not.toHaveBeenCalled();
+    expect(axial.setDisplaySetAppearance).not.toHaveBeenCalled();
 
     // The tool reads/writes through the viewport API and stores no slab
     // state of its own.

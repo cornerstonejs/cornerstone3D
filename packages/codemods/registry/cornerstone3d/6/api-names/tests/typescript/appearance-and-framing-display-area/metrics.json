@@ -1,0 +1,86 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "setOptions: a viewport has no setOptions: set a display area with viewport.setViewState({ displayArea }); the other options are set once, in defaultOptions at enableElement"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "reset: viewport.reset() takes no arguments and restores framing and appearance of all mounted sources. For a partial reset choose resetViewState() or resetDisplaySetAppearance(displaySetId)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "30",
+        "rule": "options: a viewport has no options: read viewport.defaultOptions (the options of enableElement) or viewport.getViewState().displayArea"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "45",
+        "rule": "Events.DISPLAY_AREA_MODIFIED: DISPLAY_AREA_MODIFIED is gone: listen to CAMERA_MODIFIED and read viewport.getViewState().displayArea"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "46",
+        "rule": "Events.DISPLAY_AREA_MODIFIED: DISPLAY_AREA_MODIFIED is gone: listen to CAMERA_MODIFIED and read viewport.getViewState().displayArea"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "51",
+        "rule": "Types.EventTypes.DisplayAreaModifiedEvent: DISPLAY_AREA_MODIFIED is gone: listen to CAMERA_MODIFIED and read viewport.getViewState().displayArea"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "52",
+        "rule": "Types.EventTypes.DisplayAreaModifiedEventDetail: DISPLAY_AREA_MODIFIED is gone: listen to CAMERA_MODIFIED and read viewport.getViewState().displayArea"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "23",
+        "rule": "setDisplayArea: setDisplayArea did nothing with an undefined area, setViewState({ displayArea: undefined }) clears the display area"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "24",
+        "rule": "setDisplayArea: setDisplayArea did nothing with an undefined area, setViewState({ displayArea: undefined }) clears the display area"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "32",
+        "rule": "setViewState: the key displayArea: setViewState({ displayArea }) without scale, scaleMode, anchorWorld or anchorCanvas shows the area at scale [1, 1]. Pass an explicit scale to preserve the previous zoom"
+      },
+      "count": 1
+    }
+  ]
+}

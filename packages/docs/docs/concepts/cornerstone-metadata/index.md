@@ -56,6 +56,26 @@ Current metadata changes add explicit ingestion handlers through the add path:
 - Frame/base normalization and frame-image expansion are handled by metadata
   providers (including `FRAME_IMAGE_IDS`) rather than scattered call-site logic.
 
+### Clear what you close
+
+The `NATURALIZED` metadata of a Part 10 file hold its pixels. They stay until the
+application clears them. `cache.purgeCache()` of `@cornerstonejs/core` removes
+images and volumes only.
+
+```ts
+import { Enums, utilities } from '@cornerstonejs/metadata';
+
+// One file, by its image id or by that of any of its frames
+utilities.clearTypedCacheData(Enums.MetadataModules.NATURALIZED, imageId);
+
+// Everything, display sets included
+utilities.clearCacheData();
+```
+
+What was derived for the file and its frames goes with it, and so does a file that
+is still loading. Do this after the images left the viewports, because an open
+image and its measurements read these metadata.
+
 ## Initialization and provider registration
 
 `registerDefaultProviders()` wires the default typed provider stack and related

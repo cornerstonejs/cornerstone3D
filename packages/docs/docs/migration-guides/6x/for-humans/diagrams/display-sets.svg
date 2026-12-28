@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 300" width="624" height="300" role="img" aria-labelledby="display-sets-title display-sets-desc">
+  <title id="display-sets-title">From a series to the viewports, by display set id</title>
+  <desc id="display-sets-desc">The split rules turn one series of axial images and a scout into two display sets. The scout, whose rule comes first, keeps the series id. The axial images get series:1. Two viewports mount series:1, one in the acquisition plane and one sagittal. A third viewport mounts series.</desc>
+  <rect width="624" height="300" rx="18" fill="#101e33"/>
+  <defs>
+    <g id="display-sets-axial">
+      <rect width="56" height="40" rx="6" fill="#435265" stroke="#8195b2" stroke-width="1.5"/>
+      <ellipse cx="28" cy="20" rx="20" ry="13" fill="#8194a9"/>
+      <ellipse cx="28" cy="20" rx="17" ry="10.5" fill="#53647a"/>
+    </g>
+    <g id="display-sets-scout">
+      <rect width="40" height="56" rx="6" fill="#4b4030" stroke="#c9a25b" stroke-width="1.5"/>
+      <rect x="11" y="7" width="18" height="42" rx="9" fill="#a99268"/>
+    </g>
+    <g id="display-sets-sagittal">
+      <rect width="56" height="40" rx="6" fill="#435265" stroke="#8195b2" stroke-width="1.5"/>
+      <path d="M14 34C10 22 14 8 26 6C38 5 44 14 42 24C40 31 33 35 27 34Z" fill="#8194a9"/>
+    </g>
+    <marker id="display-sets-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#8fb3d6"/>
+    </marker>
+  </defs>
+  <g font-family="system-ui, sans-serif" fill="#ecf5ff">
+    <g font-size="22" font-weight="600" text-anchor="middle">
+      <text x="95" y="40">Series</text>
+      <text x="316" y="40">Display sets</text>
+      <text x="526" y="40">Viewports</text>
+    </g>
+
+    <rect x="22" y="62" width="146" height="216" rx="14" fill="none" stroke="#55728c" stroke-width="2" stroke-dasharray="7 6"/>
+    <use href="#display-sets-axial" x="40" y="80"/>
+    <use href="#display-sets-axial" x="50" y="90"/>
+    <use href="#display-sets-axial" x="60" y="100"/>
+    <use href="#display-sets-axial" x="70" y="110"/>
+    <use href="#display-sets-scout" x="75" y="196"/>
+
+    <g font-size="15" font-weight="500" fill="#b9cbe0" text-anchor="middle">
+      <text x="200" y="134">split</text>
+      <text x="426" y="76">mount</text>
+    </g>
+    <g fill="none" stroke="#8fb3d6" stroke-width="2.5" marker-end="url(#display-sets-arrow)">
+      <path d="M176 144H226"/>
+      <path d="M176 226H226"/>
+      <path d="M404 118Q426 112 446 104"/>
+      <path d="M404 130Q428 160 446 176"/>
+      <path d="M404 226Q426 238 446 250"/>
+    </g>
+
+    <rect x="232" y="80" width="170" height="96" rx="12" fill="#06101d" stroke="#26d08a" stroke-width="2.5"/>
+    <use href="#display-sets-axial" x="281" y="88"/>
+    <use href="#display-sets-axial" x="289" y="96"/>
+    <use href="#display-sets-axial" x="297" y="104"/>
+    <text x="317" y="166" font-size="17" font-family="ui-monospace, Menlo, monospace" fill="#a2ffe1" text-anchor="middle">series:1</text>
+
+    <rect x="232" y="194" width="170" height="70" rx="12" fill="#06101d" stroke="#f2b84b" stroke-width="2.5"/>
+    <use href="#display-sets-scout" x="248" y="201"/>
+    <text x="300" y="235" font-size="17" font-family="ui-monospace, Menlo, monospace" fill="#ffd58a">series</text>
+
+    <g font-size="15" font-weight="500">
+      <rect x="450" y="70" width="156" height="66" rx="10" fill="#06101d" stroke="#3c5772" stroke-width="2"/>
+      <use href="#display-sets-axial" x="458" y="83"/>
+      <text x="522" y="97">Acquisition</text>
+      <text x="522" y="120" font-family="ui-monospace, Menlo, monospace" fill="#a2ffe1">series:1</text>
+
+      <rect x="450" y="144" width="156" height="66" rx="10" fill="#06101d" stroke="#3c5772" stroke-width="2"/>
+      <use href="#display-sets-sagittal" x="458" y="157"/>
+      <text x="522" y="171">Sagittal</text>
+      <text x="522" y="194" font-family="ui-monospace, Menlo, monospace" fill="#a2ffe1">series:1</text>
+
+      <rect x="450" y="218" width="156" height="66" rx="10" fill="#06101d" stroke="#3c5772" stroke-width="2"/>
+      <use href="#display-sets-scout" x="466" y="223"/>
+      <text x="522" y="245">Scout</text>
+      <text x="522" y="268" font-family="ui-monospace, Menlo, monospace" fill="#ffd58a">series</text>
+    </g>
+  </g>
+</svg>

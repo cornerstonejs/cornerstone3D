@@ -1,4 +1,9 @@
-import type { FidelityIssue, IImage, IImageVolume } from '../../../types';
+import type {
+  FidelityIssue,
+  IDynamicImageVolume,
+  IImage,
+  IImageVolume,
+} from '../../../types';
 import { asArrayFirst } from '../../../utilities/asArray';
 import { normalizeVOILUTFunction } from '../../../utilities/voiLUTFunction';
 
@@ -48,6 +53,23 @@ export function fidelityIssuesOfVolume(
     undefined,
     voiLUTFunctionIssueOf(volume?.metadata?.VOILUTFunction)
   );
+}
+
+/**
+ * The issue for a volume that no texture holds, because the application or the
+ * device has no texture memory left for it: the viewport shows nothing of it.
+ */
+export function unavailableIssueOf(shownVolume: IImageVolume): FidelityIssue {
+  const { dimensionGroupNumber } = shownVolume as Partial<IDynamicImageVolume>;
+
+  return {
+    code: 'notEnoughTextureMemory',
+    message: `${
+      dimensionGroupNumber
+        ? `Dimension group ${dimensionGroupNumber}`
+        : 'This image'
+    } cannot be shown, because there is not enough graphics memory. It shows as soon as there is.`,
+  };
 }
 
 function issuesOf(

@@ -1,0 +1,44 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation"
+      },
+      "count": 1
+    }
+  ]
+}

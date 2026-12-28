@@ -1,6 +1,18 @@
+import type { Types } from '@cornerstonejs/core';
 import * as NIFTICONSTANTS from './niftiConstants';
 
-export function getArrayConstructor(datatypeCode: number): unknown {
+type ArrayConstructor = {
+  new (length: number): Types.PixelDataTypedArray;
+  new (
+    buffer: ArrayBuffer,
+    byteOffset: number,
+    length: number
+  ): Types.PixelDataTypedArray;
+  readonly BYTES_PER_ELEMENT: number;
+};
+
+/** The array that reads the stored voxels of a datatype. */
+export function getArrayConstructor(datatypeCode: number): ArrayConstructor {
   switch (datatypeCode) {
     case NIFTICONSTANTS.NIFTI_TYPE_UINT8:
       return Uint8Array;

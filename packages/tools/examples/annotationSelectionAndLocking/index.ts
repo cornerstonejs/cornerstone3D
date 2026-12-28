@@ -1,8 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -10,7 +11,6 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
-import type { Types as CSToolsTypes } from '@cornerstonejs/tools';
 import {
   LengthTool,
   HeightTool,
@@ -28,11 +28,9 @@ console.warn(
 
 const { MouseBindings } = csToolsEnums;
 
-const { locking, selection } = annotation;
+const { selection } = annotation;
 const { ViewportType } = Enums;
-
-const defaultFrameOfReferenceSpecificAnnotationManager =
-  annotation.state.getAnnotationManager();
+const displaySetId = 'annotationSelectionAndLockingt';
 
 const viewportId = 'CT_STACK';
 
@@ -82,7 +80,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      locking.setAnnotationLocked(annotationUID, true);
+      annotation.get(annotationUID)?.lock();
       selection.deselectAnnotation();
 
       // Render the image to see it was selected
@@ -96,15 +94,12 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Select Random Annotation',
   onClick: () => {
-    // Note this is a deep clone of the state just for random selection
-    const annotationState = <CSToolsTypes.Annotations>(
-      defaultFrameOfReferenceSpecificAnnotationManager.saveAnnotations(
+    const annotationState = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+      FrameOfReferenceUID:
         '1.3.6.1.4.1.14519.5.2.1.7009.2403.490913010608778852675014095313',
-        LengthTool.toolName
-      )
-    );
-
-    if (annotationState === undefined) {
+    });
+    if (!annotationState.length) {
       return;
     }
 
@@ -162,7 +157,7 @@ async function run() {
   // Create a stack viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -175,15 +170,20 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a stack containing a single image
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  viewport.setStack(stack);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: stack,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

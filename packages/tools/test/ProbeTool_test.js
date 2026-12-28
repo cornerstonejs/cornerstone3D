@@ -7,36 +7,11 @@ import {
   createViewports,
 } from '../../../utils/test/testUtils';
 
-const {
-  cache,
-  RenderingEngine,
-  Enums,
-  utilities,
-  imageLoader,
-  metaData,
-  volumeLoader,
-  setVolumesForViewports,
-  getEnabledElement,
-} = cornerstone3D;
-
-const { Events, ViewportType } = Enums;
-
-const {
-  ProbeTool,
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  cancelActiveManipulations,
-  annotation,
-} = csTools3d;
-
+const { Enums, utilities, volumeLoader } = cornerstone3D;
+const { ViewportType } = Enums;
+const { ProbeTool, Enums: csToolsEnums, annotation } = csTools3d;
 const { Events: csToolsEvents } = csToolsEnums;
-
-const {
-  fakeImageLoader,
-  fakeMetaDataProvider,
-  fakeVolumeLoader,
-  createNormalizedMouseEvent,
-} = testUtils;
+const { createNormalizedMouseEvent } = testUtils;
 
 const renderingEngineId = utilities.uuidv4();
 
@@ -53,12 +28,10 @@ const volumeId = testUtils.encodeVolumeIdInfo({
 });
 
 describe('Probe Tool:', () => {
-  let testEnv;
   let renderingEngine;
-  let stackToolGroup;
 
   beforeEach(function () {
-    testEnv = testUtils.setupTestEnvironment({
+    const testEnv = testUtils.setupTestEnvironment({
       renderingEngineId: renderingEngineId,
       toolGroupIds: ['stack'],
       tools: [ProbeTool],
@@ -71,7 +44,6 @@ describe('Probe Tool:', () => {
     });
 
     renderingEngine = testEnv.renderingEngine;
-    stackToolGroup = testEnv.toolGroups.stack;
   });
 
   afterEach(function () {
@@ -82,220 +54,139 @@ describe('Probe Tool:', () => {
     });
   });
 
-  it('Should successfully click to put a probe tool on a canvas - 512 x 128', function (done) {
-    const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
-      width: 512,
-      height: 128,
-      viewportId: viewportId,
-    });
-
-    const imageInfo1 = {
+  function imageWithBar(size, barStart, barWidth, sliceIndex = 0) {
+    return encodeImageIdInfo({
       loader: 'fakeImageLoader',
       name: 'imageURI',
-      rows: 64,
-      columns: 64,
-      barStart: 10,
-      barWidth: 5,
+      rows: size,
+      columns: size,
+      barStart,
+      barWidth,
       xSpacing: 1,
       ySpacing: 1,
-      sliceIndex: 0,
-    };
-
-    const imageId1 = encodeImageIdInfo(imageInfo1);
-    const vp = renderingEngine.getViewport(viewportId);
-
-    const addEventListenerForAnnotationRendered = () => {
-      element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        // Can successfully add probe tool to annotationManager
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
-        expect(probeAnnotations).toBeDefined();
-        expect(probeAnnotations.length).toBe(1);
-
-        const probeAnnotation = probeAnnotations[0];
-        expect(probeAnnotation.metadata.referencedImageId).toBe(imageId1);
-        expect(probeAnnotation.metadata.toolName).toBe(ProbeTool.toolName);
-        expect(probeAnnotation.invalidated).toBe(false);
-
-        const data = probeAnnotation.data.cachedStats;
-        const targets = Array.from(Object.keys(data));
-        expect(targets.length).toBe(1);
-
-        // The world coordinate is on the white bar so value is 255
-        expect(data[targets[0]].value).toBe(255);
-
-        annotation.state.removeAnnotation(probeAnnotation.annotationUID);
-        done();
-      });
-    };
-
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      const index1 = [11, 20, 0];
-
-      const { imageData } = vp.getImageData();
-
-      const {
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-        worldCoord: worldCoord1,
-      } = createNormalizedMouseEvent(imageData, index1, element, vp);
-
-      // Mouse Down
-      const mouseDownEvt = new MouseEvent('mousedown', {
-        target: element,
-        buttons: 1,
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      });
-      // Mouse Up instantly after
-      const mouseUpEvt = new MouseEvent('mouseup');
-
-      performMouseDownAndUp(
-        element,
-        mouseDownEvt,
-        mouseUpEvt,
-        // Since there is tool rendering happening for any mouse event
-        // we just attach a listener before the last one -> mouse up
-        addEventListenerForAnnotationRendered
-      );
+      sliceIndex,
     });
+  }
 
-    try {
-      vp.setStack([imageId1], 0);
-      renderingEngine.render();
-    } catch (e) {
-      done.fail(e);
-    }
-  });
-
-  it('Should read the probe value on a stack image other than the first one', function (done) {
-    const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+  const smallImageId = imageWithBar(64, 10, 5);
+  for (const { name, width, height, imageIds, point, value } of [
+    {
+      name: 'reads the white bar on a wide canvas',
       width: 512,
       height: 128,
-      viewportId: viewportId,
-    });
-
-    const imageInfo = {
-      loader: 'fakeImageLoader',
-      name: 'imageURI',
-      rows: 64,
-      columns: 64,
-      barStart: 10,
-      barWidth: 5,
-      xSpacing: 1,
-      ySpacing: 1,
-    };
-
-    const imageId0 = encodeImageIdInfo({ ...imageInfo, sliceIndex: 0 });
-    const imageId1 = encodeImageIdInfo({ ...imageInfo, sliceIndex: 1 });
-    const vp = renderingEngine.getViewport(viewportId);
-
-    const addEventListenerForAnnotationRendered = () => {
-      element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
-        expect(probeAnnotations.length).toBe(1);
-
-        const probeAnnotation = probeAnnotations[0];
-        expect(probeAnnotation.metadata.referencedImageId).toBe(imageId1);
-
-        const data = probeAnnotation.data.cachedStats;
-        const targets = Array.from(Object.keys(data));
-        expect(targets.length).toBe(1);
-
-        // The world coordinate is on the white bar of the second image
-        expect(data[targets[0]].value).toBe(255);
-        // The displayed index still reports the stack position
-        expect(data[targets[0]].index[2]).toBe(1);
-
-        annotation.state.removeAnnotation(probeAnnotation.annotationUID);
-        done();
+      imageIds: [smallImageId],
+      point: [11, 20, 0],
+      value: 255,
+    },
+    {
+      name: 'reads the second image and reports its stack index',
+      width: 512,
+      height: 128,
+      // The same point is black on the first slice.
+      imageIds: [imageWithBar(64, 30, 5), imageWithBar(64, 10, 5, 1)],
+      point: [11, 20, 0],
+      value: 255,
+    },
+    {
+      name: 'reads the white bar on a tall canvas',
+      width: 256,
+      height: 512,
+      imageIds: [imageWithBar(256, 100, 100)],
+      point: [150, 100, 0],
+      value: 255,
+    },
+    {
+      name: 'reads the background on a tall canvas',
+      width: 256,
+      height: 512,
+      imageIds: [smallImageId],
+      point: [35, 35, 0],
+      value: 0,
+    },
+  ]) {
+    it(name, async () => {
+      const element = createViewports(renderingEngine, {
+        viewportType: ViewportType.PLANAR,
+        width,
+        height,
+        viewportId,
       });
-    };
-
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      const index1 = [11, 20, 0];
-
-      const { imageData } = vp.getImageData();
-
-      const {
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      } = createNormalizedMouseEvent(imageData, index1, element, vp);
-
-      const mouseDownEvt = new MouseEvent('mousedown', {
-        target: element,
-        buttons: 1,
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      });
-      const mouseUpEvt = new MouseEvent('mouseup');
-
-      performMouseDownAndUp(
-        element,
-        mouseDownEvt,
-        mouseUpEvt,
-        addEventListenerForAnnotationRendered
+      const viewport = renderingEngine.getViewport(viewportId);
+      const slice = imageIds.length - 1;
+      const imageRendered = new Promise((resolve) =>
+        testUtils.onNextImageRendered(element, resolve)
       );
-    });
-
-    try {
-      vp.setStack([imageId0, imageId1], 1);
+      await testUtils.setStackOnNextViewport(viewport, imageIds, slice);
       renderingEngine.render();
-    } catch (e) {
-      done.fail(e);
-    }
-  });
+      await imageRendered;
+
+      const { imageData } = viewport.getImageData();
+      const coords = createNormalizedMouseEvent(
+        imageData,
+        point,
+        element,
+        viewport
+      );
+      // The mouse down also draws. Wait for the annotation drawn on release.
+      let annotationRendered;
+      await performMouseDownAndUp(
+        element,
+        new MouseEvent('mousedown', { ...coords, buttons: 1 }),
+        new MouseEvent('mouseup'),
+        () => {
+          annotationRendered = new Promise((resolve) => {
+            element.addEventListener(
+              csToolsEvents.ANNOTATION_RENDERED,
+              resolve,
+              {
+                once: true,
+              }
+            );
+          });
+        }
+      );
+      await annotationRendered;
+
+      const probes = annotation.state.getAnnotations({
+        toolName: ProbeTool.toolName,
+      });
+      expect(probes.length).toBe(1);
+      const [probe] = probes;
+      expect(probe.metadata.referencedImageId).toBe(imageIds[slice]);
+      expect(probe.metadata.toolName).toBe(ProbeTool.toolName);
+      expect(probe.invalidated).toBe(false);
+
+      const stats = Object.values(probe.data.cachedStats);
+      expect(stats.length).toBe(1);
+      expect(stats[0].value).toBe(value);
+      expect(stats[0].index[2]).toBe(slice);
+      annotation.state.removeAnnotation(probe.annotationUID);
+    });
+  }
 
   it('Should successfully click to put two probe tools on a canvas - 256 x 256', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
       viewportId: viewportId,
     });
 
-    const imageInfo1 = {
-      loader: 'fakeImageLoader',
-      name: 'imageURI',
-      rows: 64,
-      columns: 64,
-      barStart: 10,
-      barWidth: 5,
-      xSpacing: 1,
-      ySpacing: 1,
-      sliceIndex: 0,
-    };
-
-    const imageId1 = encodeImageIdInfo(imageInfo1);
     const vp = renderingEngine.getViewport(viewportId);
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
         // Can successfully add probe tool to annotationManager
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
+        const probeAnnotations = annotation.state.getAnnotations({
+          toolName: ProbeTool.toolName,
+        });
         expect(probeAnnotations).toBeDefined();
         expect(probeAnnotations.length).toBe(2);
 
         const firstProbeAnnotation = probeAnnotations[0];
-        expect(firstProbeAnnotation.metadata.referencedImageId).toBe(imageId1);
+        expect(firstProbeAnnotation.metadata.referencedImageId).toBe(
+          smallImageId
+        );
         expect(firstProbeAnnotation.metadata.toolName).toBe(ProbeTool.toolName);
         expect(firstProbeAnnotation.invalidated).toBe(false);
 
@@ -328,7 +219,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [11, 20, 0]; // 255
       const index2 = [20, 20, 0]; // 0
 
@@ -339,7 +230,6 @@ describe('Probe Tool:', () => {
         pageY: pageY1,
         clientX: clientX1,
         clientY: clientY1,
-        worldCoord: worldCoord1,
       } = createNormalizedMouseEvent(imageData, index1, element, vp);
 
       const {
@@ -347,7 +237,6 @@ describe('Probe Tool:', () => {
         pageY: pageY2,
         clientX: clientX2,
         clientY: clientY2,
-        worldCoord: worldCoord2,
       } = createNormalizedMouseEvent(imageData, index2, element, vp);
 
       // Mouse Down
@@ -387,202 +276,16 @@ describe('Probe Tool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [smallImageId], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
     }
   });
 
-  it('Should successfully click to put a probe tool on a canvas - 256 x 512', function (done) {
+  it('Should successfully create a probe tool on a canvas with mouse drag in a Volume viewport - 512 x 128', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
-      width: 256,
-      height: 512,
-      viewportId: viewportId,
-    });
-
-    const imageInfo1 = {
-      loader: 'fakeImageLoader',
-      name: 'imageURI',
-      rows: 256,
-      columns: 256,
-      barStart: 100,
-      barWidth: 100,
-      xSpacing: 1,
-      ySpacing: 1,
-      sliceIndex: 0,
-    };
-
-    const imageId1 = encodeImageIdInfo(imageInfo1);
-    const vp = renderingEngine.getViewport(viewportId);
-
-    const addEventListenerForAnnotationRendered = () => {
-      element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        // Can successfully add probe tool to annotationManager
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
-        expect(probeAnnotations).toBeDefined();
-        expect(probeAnnotations.length).toBe(1);
-
-        const probeAnnotation = probeAnnotations[0];
-        expect(probeAnnotation.metadata.referencedImageId).toBe(imageId1);
-        expect(probeAnnotation.metadata.toolName).toBe(ProbeTool.toolName);
-        expect(probeAnnotation.invalidated).toBe(false);
-
-        const data = probeAnnotation.data.cachedStats;
-        const targets = Array.from(Object.keys(data));
-        expect(targets.length).toBe(1);
-
-        // The world coordinate is on the white bar so value is 255
-        expect(data[targets[0]].value).toBe(255);
-
-        annotation.state.removeAnnotation(probeAnnotation.annotationUID);
-        done();
-      });
-    };
-
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      const index1 = [150, 100, 0]; // 255
-
-      const { imageData } = vp.getImageData();
-
-      const {
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-        worldCoord: worldCoord1,
-      } = createNormalizedMouseEvent(imageData, index1, element, vp);
-
-      // Mouse Down
-      const mouseDownEvt = new MouseEvent('mousedown', {
-        target: element,
-        buttons: 1,
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      });
-
-      // Mouse Up instantly after
-      const mouseUpEvt = new MouseEvent('mouseup');
-
-      performMouseDownAndUp(
-        element,
-        mouseDownEvt,
-        mouseUpEvt,
-        addEventListenerForAnnotationRendered
-      );
-    });
-
-    try {
-      vp.setStack([imageId1], 0);
-      renderingEngine.render();
-    } catch (e) {
-      done.fail(e);
-    }
-  });
-
-  it('Should successfully click to put a probe tool on a canvas - 256 x 512', function (done) {
-    const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
-      width: 256,
-      height: 512,
-      viewportId: viewportId,
-    });
-
-    const imageInfo1 = {
-      loader: 'fakeImageLoader',
-      name: 'imageURI',
-      rows: 64,
-      columns: 64,
-      barStart: 10,
-      barWidth: 5,
-      xSpacing: 1,
-      ySpacing: 1,
-      sliceIndex: 0,
-    };
-
-    const imageId1 = encodeImageIdInfo(imageInfo1);
-    const vp = renderingEngine.getViewport(viewportId);
-
-    const addEventListenerForAnnotationRendered = () => {
-      element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        // Can successfully add probe tool to annotationManager
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
-        expect(probeAnnotations).toBeDefined();
-        expect(probeAnnotations.length).toBe(1);
-
-        const probeAnnotation = probeAnnotations[0];
-        expect(probeAnnotation.metadata.referencedImageId).toBe(imageId1);
-        expect(probeAnnotation.metadata.toolName).toBe(ProbeTool.toolName);
-        expect(probeAnnotation.invalidated).toBe(false);
-
-        const data = probeAnnotation.data.cachedStats;
-        const targets = Array.from(Object.keys(data));
-        expect(targets.length).toBe(1);
-
-        // The world coordinate is on the white bar so value is 255
-        expect(data[targets[0]].value).toBe(0);
-
-        annotation.state.removeAnnotation(probeAnnotation.annotationUID);
-        done();
-      });
-    };
-
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      const index1 = [35, 35, 0]; // 0
-
-      const { imageData } = vp.getImageData();
-
-      const {
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-        worldCoord: worldCoord1,
-      } = createNormalizedMouseEvent(imageData, index1, element, vp);
-
-      // Mouse Down
-      const mouseDownEvt = new MouseEvent('mousedown', {
-        target: element,
-        buttons: 1,
-        pageX: pageX1,
-        pageY: pageY1,
-        clientX: clientX1,
-        clientY: clientY1,
-      });
-
-      // Mouse Up instantly after
-      const mouseUpEvt = new MouseEvent('mouseup');
-
-      performMouseDownAndUp(
-        element,
-        mouseDownEvt,
-        mouseUpEvt,
-        addEventListenerForAnnotationRendered
-      );
-      element.dispatchEvent(mouseDownEvt);
-      document.dispatchEvent(mouseDownEvt);
-    });
-
-    try {
-      vp.setStack([imageId1], 0);
-      renderingEngine.render();
-    } catch (e) {
-      done.fail(e);
-    }
-  });
-
-  it('Should successfully create a prob tool on a canvas with mouse drag in a Volume viewport - 512 x 128', function (done) {
-    const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
       viewportId: viewportId,
@@ -592,11 +295,10 @@ describe('Probe Tool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
-        // Can successfully add Length tool to annotationManager
+        const probeAnnotations = annotation.state.getAnnotations({
+          toolName: ProbeTool.toolName,
+        });
+        // Can successfully add probe tool to annotationManager
         expect(probeAnnotations).toBeDefined();
         expect(probeAnnotations.length).toBe(1);
 
@@ -615,8 +317,8 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      const index1 = [50, 50, 4];
+    testUtils.onNextImageRendered(element, () => {
+      const index1 = [45, 50, 4];
 
       const { imageData } = vp.getImageData();
 
@@ -625,7 +327,6 @@ describe('Probe Tool:', () => {
         pageY: pageY1,
         clientX: clientX1,
         clientY: clientY1,
-        worldCoord: worldCoord1,
       } = createNormalizedMouseEvent(imageData, index1, element, vp);
 
       // Mouse Down
@@ -651,11 +352,7 @@ describe('Probe Tool:', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        );
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]);
         vp.render();
       });
     } catch (e) {
@@ -665,41 +362,27 @@ describe('Probe Tool:', () => {
 
   it('Should successfully create a Probe tool and select AND move it', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
       viewportId: viewportId,
     });
 
-    const imageInfo1 = {
-      loader: 'fakeImageLoader',
-      name: 'imageURI',
-      rows: 64,
-      columns: 64,
-      barStart: 10,
-      barWidth: 5,
-      xSpacing: 1,
-      ySpacing: 1,
-      sliceIndex: 0,
-    };
-
-    const imageId1 = encodeImageIdInfo(imageInfo1);
     const vp = renderingEngine.getViewport(viewportId);
 
     let p2;
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
-        // Can successfully add Length tool to annotationManager
+        const probeAnnotations = annotation.state.getAnnotations({
+          toolName: ProbeTool.toolName,
+        });
+        // Can successfully add probe tool to annotationManager
         expect(probeAnnotations).toBeDefined();
         expect(probeAnnotations.length).toBe(1);
 
         const probeAnnotation = probeAnnotations[0];
-        expect(probeAnnotation.metadata.referencedImageId).toBe(imageId1);
+        expect(probeAnnotation.metadata.referencedImageId).toBe(smallImageId);
         expect(probeAnnotation.metadata.toolName).toBe(ProbeTool.toolName);
         expect(probeAnnotation.invalidated).toBe(false);
 
@@ -719,7 +402,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [11, 20, 0]; // 255
       const index2 = [40, 40, 0]; // 0
 
@@ -730,7 +413,6 @@ describe('Probe Tool:', () => {
         pageY: pageY1,
         clientX: clientX1,
         clientY: clientY1,
-        worldCoord: worldCoord1,
       } = createNormalizedMouseEvent(imageData, index1, element, vp);
 
       const {
@@ -786,7 +468,7 @@ describe('Probe Tool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [smallImageId], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);

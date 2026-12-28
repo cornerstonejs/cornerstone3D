@@ -1,3 +1,4 @@
+import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type CanvasActor from '.';
 
 /**
@@ -11,8 +12,16 @@ export default class CanvasMapper {
     this.actor = actor;
   }
 
+  private projected?: vtkImageData;
   getInputData() {
-    return this.actor.getImage();
+    return this.projected ?? this.actor.getImage();
+  }
+  getProjectedSlice() {
+    return this.projected;
+  }
+  setInputData(slice: vtkImageData) {
+    this.projected = slice;
+    this.actor.modified();
   }
 
   modified() {

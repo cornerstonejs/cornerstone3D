@@ -5,11 +5,11 @@ export function validateSurface(surfaceData: PublicSurfaceData): void {
     throw new Error('Surface must have an id');
   }
 
-  if (surfaceData.points?.length === 0) {
+  if (!surfaceData.points?.length) {
     throw new Error('Surface must have non-empty points array');
   }
 
-  if (surfaceData.polys?.length === 0) {
+  if (!surfaceData.polys?.length) {
     throw new Error('Surface must have non-empty polys array');
   }
 

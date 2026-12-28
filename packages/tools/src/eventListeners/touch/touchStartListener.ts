@@ -1,3 +1,4 @@
+import { setPointerHeld } from '../pointerState';
 import {
   getEnabledElement,
   triggerEvent,
@@ -56,6 +57,7 @@ interface ITouchStartListenerState {
 
   // only trigger one touch event in the case the user puts down multiple fingers
   isTouchStart: boolean;
+  lastEvent?: TouchEvent;
   startTime: Date;
 
   // handle long press
@@ -138,6 +140,7 @@ const defaultTapState: ITouchTapListenerState = {
 };
 
 let state: ITouchStartListenerState = utilities.deepClone(defaultState);
+let pendingTap: (() => void) | undefined;
 let tapState: ITouchTapListenerState = utilities.deepClone(defaultTapState);
 
 function triggerEventCallback(ele, name, eventDetail) {
@@ -162,23 +165,28 @@ function triggerEventCallback(ele, name, eventDetail) {
  * @private
  */
 function touchStartListener(evt: TouchEvent) {
-  // if a user adds an extra finger when a touch/multi touch has already started
-  // don't trigger another touch.
+  if (state.isTouchStart) {
+    // The second finger often arrives in its own event. Save its position
+    // before the first pinch movement, without activating a drawing twice.
+    if (evt.currentTarget === state.element) {
+      state.lastPointsList = getTouchEventPoints(evt, state.element);
+      state.lastEvent = evt;
+      clearTimeout(state.pressTimeout);
+    }
+    return;
+  }
   state.element = <HTMLDivElement>evt.currentTarget;
   const enabledElement = getEnabledElement(state.element);
   const { renderingEngineId, viewportId } = enabledElement;
   state.renderingEngineId = renderingEngineId;
   state.viewportId = viewportId;
-  // this prevents multiple start firing
-  if (state.isTouchStart) {
-    return;
-  }
   // this will clear on touchstart and touchend
   clearTimeout(state.pressTimeout);
   state.pressTimeout = setTimeout(() => _onTouchPress(evt), state.pressDelay);
 
   _onTouchStart(evt);
   document.addEventListener('touchmove', _onTouchDrag); // also checks for swipe
+  document.addEventListener('touchcancel', onTouchCancel);
   document.addEventListener('touchend', _onTouchEnd); // also checks for tap
 }
 
@@ -217,6 +225,8 @@ function _onTouchPress(evt: TouchEvent) {
  */
 function _onTouchStart(evt: TouchEvent) {
   state.isTouchStart = true;
+  state.lastEvent = evt;
+  setPointerHeld('touch', true);
   state.startTime = new Date();
   const startPointsList = getTouchEventPoints(evt, state.element);
   const startPoints = getMeanTouchPoints(startPointsList);
@@ -269,6 +279,7 @@ function _onTouchStart(evt: TouchEvent) {
  * @param evt - The touch event (touchmove)
  */
 function _onTouchDrag(evt: TouchEvent) {
+  state.lastEvent = evt;
   const currentPointsList = getTouchEventPoints(evt, state.element);
   const lastPointsList = _updateTouchEventsLastPoints(
     state.element,
@@ -344,11 +355,13 @@ function _onTouchDrag(evt: TouchEvent) {
  * @private
  * @param evt - The touch event.
  */
-function _onTouchEnd(evt: TouchEvent): void {
-  // in case it was a tap event we don't want to fire the cornerstone normalized
-  // touch end event if the touch start never happend
+function _onTouchEnd(evt: TouchEvent, interrupted = false): void {
+  if (!state.isTouchStart) return;
+  state.isTouchStart = false;
   clearTimeout(state.pressTimeout);
-  const currentPointsList = getTouchEventPoints(evt, state.element);
+  const currentPointsList = interrupted
+    ? copyPointsList(state.lastPointsList)
+    : getTouchEventPoints(evt, state.element);
   const lastPointsList = _updateTouchEventsLastPoints(
     state.element,
     state.lastPointsList
@@ -378,13 +391,59 @@ function _onTouchEnd(evt: TouchEvent): void {
     deltaDistance,
   };
 
-  triggerEventCallback(eventDetail.element, TOUCH_END, eventDetail);
-  _checkTouchTap(evt);
+  try {
+    triggerEventCallback(eventDetail.element, TOUCH_END, eventDetail);
+    if (!interrupted) _checkTouchTap(evt);
+  } finally {
+    releaseTouch();
+  }
+}
 
-  // reset to default state
+function releaseTouch() {
+  clearTimeout(state.pressTimeout);
   state = utilities.deepClone(defaultState);
   document.removeEventListener('touchmove', _onTouchDrag);
   document.removeEventListener('touchend', _onTouchEnd);
+  document.removeEventListener('touchcancel', onTouchCancel);
+  setPointerHeld('touch', false);
+}
+
+/** The pane of a tap that waits for a possible second one. */
+export const tappedViewport = () =>
+  pendingTap && getEnabledElement(tapState.element)?.viewport;
+
+export function flushTouchTap(next?: PointerEvent) {
+  if (
+    !pendingTap ||
+    state.isTouchStart ||
+    next?.composedPath().includes(tapState.element)
+  )
+    return;
+  clearTimeout(tapState.tapTimeout);
+  const deliver = pendingTap;
+  pendingTap = undefined;
+  deliver();
+}
+
+function onTouchCancel(evt: TouchEvent) {
+  _onTouchEnd(evt, true);
+}
+
+export function finishTouchInput(element?: HTMLDivElement) {
+  if (state.isTouchStart && (!element || element === state.element)) {
+    _onTouchEnd(state.lastEvent, true);
+  }
+  if (!element) flushTouchTap();
+  else clearTouchInput(element);
+}
+
+export function clearTouchInput(element?: HTMLDivElement) {
+  if (!element || state.element === element) releaseTouch();
+  if (!element || tapState.element === element) {
+    clearTimeout(tapState.tapTimeout);
+    pendingTap = undefined;
+    tapState = utilities.deepClone(defaultTapState);
+  }
 }
 
 function _checkTouchTap(evt: TouchEvent): void {
@@ -437,7 +496,8 @@ function _checkTouchTap(evt: TouchEvent): void {
   clearTimeout(tapState.tapTimeout);
   tapState.taps += 1;
 
-  tapState.tapTimeout = setTimeout(() => {
+  pendingTap = () => {
+    pendingTap = undefined;
     // A new touch gesture is already in progress; emitting the deferred tap
     // now would interrupt the active tool's touch loop mid-stroke.
     if (state.isTouchStart) {
@@ -457,7 +517,8 @@ function _checkTouchTap(evt: TouchEvent): void {
     };
     triggerEventCallback(eventDetail.element, TOUCH_TAP, eventDetail);
     tapState = utilities.deepClone(defaultTapState);
-  }, tapState.tapToleranceMs);
+  };
+  tapState.tapTimeout = setTimeout(pendingTap, tapState.tapToleranceMs);
 }
 
 function _checkTouchSwipe(evt: TouchEvent, deltaPoints: IPoints) {

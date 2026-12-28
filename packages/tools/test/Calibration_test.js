@@ -7,7 +7,6 @@ const {
   RenderingEngine,
   Enums,
   utilities,
-  setVolumesForViewports,
   getEnabledElement,
   metaData,
 } = cornerstone3D;
@@ -73,7 +72,7 @@ describe('Calibration ', () => {
   it('Should be able to calibrate an image and update the tool', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -99,10 +98,9 @@ describe('Calibration ', () => {
 
     const secondCallback = () => {
       setTimeout(() => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
 
@@ -126,8 +124,7 @@ describe('Calibration ', () => {
     };
 
     const firstCallback = () => {
-      element.removeEventListener(Events.IMAGE_RENDERED, firstCallback);
-      element.addEventListener(Events.IMAGE_RENDERED, secondCallback);
+      testUtils.onNextImageRendered(element, secondCallback);
 
       const { imageData } = vp.getImageData();
 
@@ -178,10 +175,10 @@ describe('Calibration ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, firstCallback);
+    testUtils.onNextImageRendered(element, firstCallback);
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       console.warn('Calibrate failed:', e);

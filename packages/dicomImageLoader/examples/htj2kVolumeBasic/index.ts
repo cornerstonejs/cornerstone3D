@@ -1,14 +1,14 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
   cache,
   eventTarget,
   utilities,
   ProgressiveRetrieveImages,
   imageLoadPoolManager,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -46,11 +46,7 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_SAGITTAL_STACK_3',
-];
+const viewportIds = ['CT_SAGITTAL', 'CT_CORONAL', 'CT_AXIAL'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -261,7 +257,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -270,7 +266,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -279,7 +275,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[2],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -329,7 +325,17 @@ async function run() {
       } ms for ${text} with ${imageIds.length} items`;
     });
 
-    setVolumesForViewports(renderingEngine, [{ volumeId }], viewportIds);
+    const displaySetId = `htj2kVolumeBasic:${volumeId}`;
+
+    displaySetRegistry.add(displaySetId, {
+      imageIds,
+      volumeId,
+    });
+    viewportIds.forEach((viewportId) => {
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId });
+    });
 
     // Render the image
     renderingEngine.renderViewports(viewportIds);

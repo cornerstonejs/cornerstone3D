@@ -1,10 +1,5 @@
-import type {
-  IImageData,
-  IStackViewport,
-  IVolumeViewport,
-  Point2,
-  Point3,
-} from '../types';
+import type { IImageData, Point2, Point3 } from '../types';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
 
 /**
  * Given a viewport, return the corners of the image in the viewport in world coordinates.
@@ -16,7 +11,7 @@ import type {
  * @returns The corners of the image in the viewport in world coordinates.
  */
 export default function getViewportImageCornersInWorld(
-  viewport: IStackViewport | IVolumeViewport
+  viewport: PlanarViewport
 ): Point3[] {
   const { imageData, dimensions } =
     (viewport.getImageData() as IImageData) || {};

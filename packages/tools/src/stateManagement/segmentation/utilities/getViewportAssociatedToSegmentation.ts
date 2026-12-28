@@ -1,35 +1,12 @@
+import { scopeContext, atContourSource } from '../../../display/scope';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 
 import type { ContourSegmentationAnnotation } from '../../../types';
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 import getViewportICamera from '../../../utilities/getViewportICamera';
-import { getViewportIdsWithSegmentation } from '../getViewportIdsWithSegmentation';
+import { getViewportsWithSegmentation as getViewportsAssociatedToSegmentation } from '../getViewportIdsWithSegmentation';
 
-/**
- * Gets all viewports associated with a given segmentation ID.
- * Returns all viewports that contain the segmentation.
- *
- * @param segmentationId - The unique identifier of the segmentation
- * @returns Array of viewports associated with the segmentation, or empty array if none found
- */
-export function getViewportsAssociatedToSegmentation(
-  segmentationId: string
-): Types.IViewport[] {
-  const viewportIds = getViewportIdsWithSegmentation(segmentationId);
-  if (viewportIds?.length === 0) {
-    return [];
-  }
-
-  const viewports: Types.IViewport[] = [];
-  for (const viewportId of viewportIds) {
-    const { viewport } = getEnabledElementByViewportId(viewportId) || {};
-    if (viewport) {
-      viewports.push(viewport);
-    }
-  }
-  return viewports;
-}
+export { getViewportsAssociatedToSegmentation };
 
 /**
  * Gets the viewport associated with a given segmentation ID.
@@ -68,6 +45,7 @@ export function getViewportWithMatchingViewPlaneNormal(
   vec3.normalize(normalizedAnnotationNormal, annotationViewPlaneNormal as vec3);
 
   for (const viewport of viewports) {
+    if (!atContourSource(scopeContext(viewport), annotation)) continue;
     // Native ("next") viewports expose no getCamera; read orientation via the bridge.
     const camera = getViewportICamera(viewport);
     if (!camera?.viewPlaneNormal) {

@@ -1,9 +1,10 @@
 import { BaseTool } from './base';
-import { getEnabledElement, VolumeViewport } from '@cornerstonejs/core';
-import { type Types, utilities } from '@cornerstonejs/core';
+import { Enums, getEnabledElement } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import { getPointInLineOfSightWithCriteria } from '../utilities/planar';
 import type { PublicToolProps, ToolProps } from '../types';
 import { getToolGroupForViewport } from '../store/ToolGroupManager';
+import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -17,7 +18,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * the highest intensity value in the MIP.
  */
 class MIPJumpToClickTool extends BaseTool {
-  static toolName;
+  static toolName: string;
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -45,10 +46,8 @@ class MIPJumpToClickTool extends BaseTool {
 
     // 1. Getting the enabled element
     const enabledElement = getEnabledElement(element);
-    const { viewport, renderingEngine } = enabledElement as {
-      viewport: Types.IVolumeViewport;
-      renderingEngine: Types.IRenderingEngine;
-    };
+    const { renderingEngine } = enabledElement;
+    const viewport = enabledElement.viewport as PlanarViewport;
 
     // 2. Getting the target volume that is clicked on
     const volumeId = viewport.getVolumeId();
@@ -70,7 +69,7 @@ class MIPJumpToClickTool extends BaseTool {
 
     // 4. Search for the brightest point location in the line of sight
     const brightestPoint = getPointInLineOfSightWithCriteria(
-      viewport as Types.IVolumeViewport,
+      viewport as PlanarViewport,
       currentPoints.world,
       volumeId,
       maxFn
@@ -97,11 +96,14 @@ class MIPJumpToClickTool extends BaseTool {
     viewports.forEach((viewport) => {
       // Todo: current limitation is that we cannot jump in viewports
       // that don't belong to the renderingEngine of the source clicked viewport
-      if (viewport instanceof VolumeViewport) {
-        viewport.jumpToWorld(brightestPoint);
+      if (
+        viewport.type === Enums.ViewportType.PLANAR &&
+        navigatePlanarViewportToPoint(viewport, brightestPoint)
+      ) {
+        viewport.render();
       } else {
         cs3dLogger.warn(
-          'Cannot jump to specified world coordinates for a viewport that is not a VolumeViewport'
+          'Cannot jump to specified world coordinates for a viewport that is not a planar viewport with data'
         );
       }
     });

@@ -1,0 +1,22 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "setDisplaySets: a planar mount has no mode in 6.0: delete it; the viewport decides by itself whether it draws the images or their volume, and the picture is the same, so name an orientation other than ACQUISITION only to show another plane"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "21",
+        "rule": "setDisplaySets: the viewport is not shown, if it is a planar viewport a planar mount has no mode in 6.0: delete it; the viewport decides by itself whether it draws the images or their volume, and the picture is the same, so name an orientation other than ACQUISITION only to show another plane"
+      },
+      "count": 1
+    }
+  ]
+}

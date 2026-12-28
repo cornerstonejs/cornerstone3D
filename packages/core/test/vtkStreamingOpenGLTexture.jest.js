@@ -2,6 +2,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 
 const mockConfig = { rendering: {} };
 const mockVolumes = new Map();
+const mockImages = new Map();
 
 jest.mock('../src/init', () => ({
   getConfiguration: () => mockConfig,
@@ -38,7 +39,7 @@ jest.mock('../src/cache/cache', () => ({
   __esModule: true,
   default: {
     getVolume: (volumeId) => mockVolumes.get(volumeId),
-    getImage: () => undefined,
+    getImage: (id) => mockImages.get(id),
   },
 }));
 
@@ -111,6 +112,46 @@ function emptyVolume() {
 
   return volume;
 }
+
+it('widens compact CT uploads in one scratch slice per fill, with each value copied before reuse', () => {
+  const imageIds = ['ct:0', 'ct:1', 'ct:2'];
+  const volume = {
+    dataType: 'Float32Array',
+    isDynamicVolume: () => false,
+    imageIds,
+  };
+  const { texture, model } = reducedTexture(volume);
+  Object.assign(model, {
+    width: 4,
+    height: 4,
+    depth: 3,
+    components: 1,
+    inputDataType: 'Float32Array',
+  });
+  const copies = [];
+  const buffers = new Set();
+  model.context.texSubImage3D.mockImplementation((...args) => {
+    const data = args.at(-1);
+    buffers.add(data);
+    copies.push(data[0]);
+  });
+  imageIds.forEach((id, i) => {
+    const frame = new Int16Array(16).fill(i * 2000 - 1024);
+    mockImages.set(id, { voxelManager: { getScalarData: () => frame } });
+  });
+  try {
+    texture.update3DFromRaw();
+    expect(copies).toEqual([-1024, 976, 2976]);
+    expect(buffers.size).toBe(1);
+    expect([...buffers][0]).toBeInstanceOf(Float32Array);
+    texture.markAllFramesUpdated();
+    texture.update3DFromRaw();
+    expect(copies.slice(3)).toEqual(copies.slice(0, 3));
+    expect(buffers.size).toBe(2);
+  } finally {
+    mockImages.clear();
+  }
+});
 
 describe('vtkStreamingOpenGLTexture budgeted fill of a reduced texture', () => {
   // An unreachable time budget makes the slice budget the only limit, so the
@@ -312,5 +353,136 @@ describe('vtkStreamingOpenGLTexture allocation tracking', () => {
     } finally {
       cancel.mockRestore();
     }
+  });
+});
+
+describe('the texture of a 4D volume', () => {
+  const [A, B, C] = ['a', 'b', 'c'];
+
+  /**
+   * Three slices, whose phases hold the images of `groups`. The volume of a
+   * series lists the images of all phases, and that of a mask those of the phase
+   * that it shows, without the slices that this phase misses.
+   */
+  function phaseTexture(
+    groups,
+    { sizeOf = () => 16, isMask = false, ownGroup } = {}
+  ) {
+    const lists = groups.map((group) =>
+      group.includes(undefined) ? group.filter(Boolean) : group
+    );
+    const allImageIds = lists.flat();
+    const volume = {
+      dataType: 'Int16Array',
+      dimensions: [4, 4, 3],
+      isDynamicVolume: () => true,
+      dimensionGroupNumber: 1,
+      get imageIds() {
+        return isMask ? lists[volume.dimensionGroupNumber - 1] : allImageIds;
+      },
+      getDimensionGroupSliceImageIds: (group) => groups[group - 1] ?? [],
+      getDimensionGroupImageIds: (group) => lists[group - 1] ?? [],
+      getCurrentDimensionGroupImageIds: () =>
+        lists[volume.dimensionGroupNumber - 1],
+      voxelManager: {
+        getDimensionGroupVoxelManager: (group) => ({
+          getSliceData: ({ sliceIndex }) =>
+            new Int16Array(16).fill(10 * group + sliceIndex),
+        }),
+      },
+    };
+
+    allImageIds.forEach((id, i) =>
+      mockImages.set(id, {
+        voxelManager: {
+          getScalarData: () => new Int16Array(sizeOf(id)).fill(i + 1),
+        },
+      })
+    );
+
+    const { texture, model } = reducedTexture(volume);
+    const shown = [0, 0, 0];
+
+    Object.assign(model, {
+      grid: undefined,
+      width: 4,
+      height: 4,
+      depth: 3,
+      components: 1,
+      inputDataType: 'Int16Array',
+      writtenSlices: new Uint8Array(3),
+    });
+    model.context.texSubImage3D.mockImplementation((...args) => {
+      expect(args.at(-1)).toHaveLength(16);
+      shown[args[4]] = args.at(-1)[0];
+    });
+    if (ownGroup) {
+      texture.setDimensionGroupNumber(ownGroup);
+    }
+
+    return (group) => {
+      volume.dimensionGroupNumber = group;
+      texture.markAllFramesUpdated();
+      texture.update3DFromRaw();
+      return [...shown];
+    };
+  }
+
+  describe.each([
+    ['a series', false],
+    ['a mask', true],
+  ])('of %s', (_name, isMask) => {
+    it('holds the slices of the phase on display, and nothing where it has none', () => {
+      const show = phaseTexture(
+        [
+          [A, B, C],
+          [undefined, 'd', undefined],
+          ['e', undefined, undefined],
+        ],
+        { isMask }
+      );
+
+      expect(show(1)).toEqual([1, 2, 3]);
+      expect(show(2)).toEqual([0, 4, 0]);
+      expect(show(3)).toEqual([5, 0, 0]);
+      expect(show(1)).toEqual([1, 2, 3]);
+    });
+
+    it('holds the slices of the phase of its pane, whichever one the volume shows', () => {
+      const groups = [
+        [A, B, C],
+        [undefined, 'd', undefined],
+        ['e', 'f', 'g'],
+      ];
+      const showsShort = phaseTexture(groups, { isMask, ownGroup: 2 });
+
+      expect([1, 2, 3].map(showsShort)).toEqual(new Array(3).fill([0, 4, 0]));
+
+      const showsFull = phaseTexture(groups, { isMask, ownGroup: 3 });
+
+      expect([1, 2, 3].map(showsFull)).toEqual(new Array(3).fill([5, 6, 7]));
+      // A mask can have no image at all at the phase of a pane.
+      expect(phaseTexture(groups, { isMask, ownGroup: 4 })(1)).toEqual([
+        0, 0, 0,
+      ]);
+    });
+  });
+
+  it('keeps phases apart that have as many images together as the grid has slices', () => {
+    const show = phaseTexture([
+      [A, undefined, undefined],
+      [undefined, B, C],
+    ]);
+
+    expect(show(1)).toEqual([1, 0, 0]);
+    expect(show(2)).toEqual([0, 2, 3]);
+  });
+
+  it('scales a reduced image to the slice', () => {
+    const show = phaseTexture([[A, B, C]], {
+      sizeOf: (id) => (id === B ? 4 : 16),
+    });
+
+    expect(show(1)).toEqual([1, 11, 3]);
   });
 });

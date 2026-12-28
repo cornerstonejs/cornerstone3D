@@ -1,167 +1,166 @@
-import type { Types } from '@cornerstonejs/core';
-import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import type { BoundsIJK } from '../../types';
+import { utilities, type Types } from '@cornerstonejs/core';
+import { rejectChange } from '../../stateManagement/records';
 import type { ThresholdInformation } from './utilities';
-import { getVoxelOverlap, processVolumes } from './utilities';
+import { getVoxelOverlap } from './utilities';
+import type { Marks } from './editRegions';
+import { volumeEdit } from './labelmapWrite';
+import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 
 export type ThresholdRangeOptions = {
+  /** Replace all segment values of the target phase. Requires every segment to be editable. */
   overwrite: boolean;
   segmentationId: string;
-  boundsIJK: BoundsIJK;
+  boundsIJK?: Types.BoundsIJK;
+  /** Require any (0) or all (1) overlapping voxels to match on a different grid. */
   overlapType?: number;
   segmentIndex?: number;
+  viewport?: Types.IViewport;
 };
 
-/**
- * It thresholds a segmentation volume based on a set of threshold values with
- * respect to a list of volumes and respective threshold ranges.
- * @param segmentationVolume - the segmentation volume to be modified
- * @param thresholdVolumeInformation - array of objects containing volume data
- * and a range (lower and upper values) to threshold
- * @param options - the options for thresholding
- * As there is a chance the volumes might have different dimensions and spacing,
- * could be the case of no 1 to 1 mapping. So we need to work with the idea of
- * voxel overlaps (1 to many mappings). We consider all intersections valid, to
- * avoid the complexity to calculate a minimum voxel intersection percentage.
- * This function, given a voxel center and spacing, calculates the overlap of
- * the voxel with another volume and range check the voxels in the overlap.
- * Three situations can occur: all voxels pass the range check, some voxels pass
- * or none voxels pass. The overlapType parameter indicates if the user requires
- * all voxels pass (overlapType = 1) or any voxel pass (overlapType = 0)
- *
- * @returns segmented volume
- */
-function thresholdVolumeByRange(
-  segmentationVolume: Types.IImageVolume,
-  thresholdVolumeInformation: ThresholdInformation[],
-  options: ThresholdRangeOptions
-): Types.IImageVolume {
-  const { imageData: segmentationImageData } = segmentationVolume;
+const AXIAL = [1, 0, 0, 0, 1, 0, 0, 0, 1] as Types.Mat3;
 
-  const { overwrite, boundsIJK, segmentationId } = options;
-  if (!segmentationId) {
-    throw new Error(
-      'Segmentation ID is required to be passed inside thresholdVolumeByRange as options'
-    );
-  }
-  const overlapType = options?.overlapType || 0;
-  const segVoxelManager =
-    segmentationVolume.voxelManager as Types.IVoxelManager<number>;
-  const scalarDataLength =
-    segmentationVolume.voxelManager.getScalarDataLength();
-
-  // set the segmentation to all zeros
-  if (overwrite) {
-    for (let i = 0; i < scalarDataLength; i++) {
-      segVoxelManager.setAtIndex(i, 0);
-    }
-  }
-
-  const { baseVolumeIdx, volumeInfoList } = processVolumes(
-    segmentationVolume,
-    thresholdVolumeInformation
-  );
-
-  // global variables used in callbackOverlap function
-  let overlaps, total, range;
-
-  const testOverlapRange = (volumeInfo, voxelSpacing, voxelCenter) => {
-    /**
-     * This callback function will test all overlaps between a voxel in base
-     * volume (the reference for segmentation volume creation) and voxels in other
-     * volumes.
-     */
-    const callbackOverlap = ({ value }) => {
-      total = total + 1;
-      if (value >= range.lower && value <= range.upper) {
-        overlaps = overlaps + 1;
-      }
-    };
-
-    const { imageData, dimensions, lower, upper } = volumeInfo;
-
-    const overlapBounds = getVoxelOverlap(
-      imageData,
-      dimensions,
-      voxelSpacing,
-      voxelCenter
-    );
-
-    // reset global variables and setting the range check
-    total = 0;
-    overlaps = 0;
-    range = { lower, upper };
-
-    let overlapTest = false;
-
-    const { voxelManager } = imageData.get('voxelManager');
-    // check all voxel overlaps
-    voxelManager.forEach(callbackOverlap, {
-      imageData,
-      boundsIJK: overlapBounds,
-    });
-
-    if (overlapType === 0) {
-      overlapTest = overlaps > 0; // any voxel overlap is accepted
-    } else if (overlapType == 1) {
-      overlapTest = overlaps === total; // require all voxel overlaps
-    }
-    return overlapTest;
-  };
-
-  // range checks a voxel in a volume with same dimension as the segmentation
-  const testRange = (volumeInfo, pointIJK) => {
-    const { imageData, lower, upper } = volumeInfo;
-    const voxelManager = imageData.get('voxelManager').voxelManager;
-    const offset = voxelManager.toIndex(pointIJK);
-
-    const value = voxelManager.getAtIndex(offset);
-    if (value <= lower || value >= upper) {
-      return false;
-    } else {
-      return true;
-    }
-  };
-
-  /**
-   * This callback function will test all overlaps between a voxel in base
-   * volume (the reference for segmentation volume creation) and voxels in other
-   * volumes.
-   */
-  const callback = ({ index, pointIJK, pointLPS }) => {
-    let insert = volumeInfoList.length > 0;
-    for (let i = 0; i < volumeInfoList.length; i++) {
-      // if volume has the same size as segmentation volume, just range check
-      if (volumeInfoList[i].volumeSize === scalarDataLength) {
-        insert = testRange(volumeInfoList[i], pointIJK);
-      } else {
-        // if not, need to calculate overlaps
-        insert = testOverlapRange(
-          volumeInfoList[i],
-          volumeInfoList[baseVolumeIdx].spacing,
-          pointLPS
-        );
-      }
-      if (!insert) {
-        break;
-      }
-    }
-
-    if (insert) {
-      segVoxelManager.setAtIndex(index, options.segmentIndex || 1);
-    }
-  };
-
-  const voxelManager = segmentationVolume.voxelManager;
-
-  voxelManager.forEach(callback, {
-    imageData: segmentationImageData,
-    boundsIJK,
-  });
-
-  triggerSegmentationDataModified(options.segmentationId);
-
-  return segmentationVolume;
+function isUnbounded({ lower, upper }: ThresholdInformation) {
+  return lower === -Infinity && upper === Infinity;
 }
 
-export default thresholdVolumeByRange;
+/** Both limits are inclusive. On a different grid, test the overlapping
+ * source voxels in world space with the requested any/all rule. */
+function rangeTest(
+  destination: Types.IImageVolume,
+  range: ThresholdInformation,
+  options: ThresholdRangeOptions,
+  allowMissing: boolean
+) {
+  const volume = utilities.getViewportVolume(options.viewport, range.volume);
+  const pixels = volume.voxelManager as Types.IVoxelManager<number>;
+  // Compare endpoints at the precision of the source samples. An epsilon
+  // would admit adjacent representable values beyond an inclusive bound.
+  const float32 = pixels.getConstructor?.() === Float32Array;
+  const lower = float32 ? Math.fround(range.lower) : range.lower;
+  const upper = float32 ? Math.fround(range.upper) : range.upper;
+  // Do not let a missing slice compare equal to a stored zero.
+  const isInRange = (sample: number | null) =>
+    sample === null ? allowMissing : sample >= lower && sample <= upper;
+  if (
+    utilities.isEqual(destination.dimensions, volume.dimensions) &&
+    utilities.isEqual(destination.spacing, volume.spacing) &&
+    utilities.isEqual(destination.origin, volume.origin) &&
+    utilities.isEqual(destination.direction, volume.direction)
+  ) {
+    return (index: number) => isInRange(pixels.getAtIndex(index));
+  }
+  const all = options.overlapType === 1;
+  const isAxial = utilities.isEqual(destination.direction, AXIAL);
+  return (_index: number, x: number, y: number, z: number) => {
+    const center = utilities.transformIndexToWorld(destination.imageData, [
+      x,
+      y,
+      z,
+    ]);
+    const [[x0, x1], [y0, y1], [z0, z1]] = getVoxelOverlap(
+      volume.imageData,
+      volume.dimensions,
+      destination.spacing,
+      center,
+      isAxial ? undefined : destination.direction
+    );
+    for (let k = z0; k <= z1; k++)
+      for (let j = y0; j <= y1; j++)
+        for (let i = x0; i <= x1; i++) {
+          const matches = isInRange(pixels.getAtIJK(i, j, k));
+          if (matches !== all) return matches;
+        }
+    return all && x0 <= x1 && y0 <= y1 && z0 <= z1;
+  };
+}
+
+/** Threshold the selected layer and group as one undo step. Refused and empty
+ * edits return false. A successful call returns the volume containing the result.
+ * A value threshold requires a sample. Alongside a value threshold, a source
+ * with both limits open (-Infinity, Infinity) can clip the result to its grid
+ * even before its images load. */
+export default function thresholdVolumeByRange(
+  segmentationVolume: Types.IImageVolume,
+  ranges: ThresholdInformation[],
+  options: ThresholdRangeOptions
+): Types.IImageVolume | false {
+  const { segmentationId, segmentIndex = 1, viewport, overwrite } = options;
+  if (!segmentationId)
+    throw new Error('thresholdVolumeByRange requires a segmentationId');
+  const target = { segmentationId, segmentIndex };
+  if (
+    !ranges.length ||
+    ranges.some(({ volume, lower, upper }) => !volume || !(lower <= upper))
+  ) {
+    throw new Error(
+      'Provide at least one source volume with an ordered threshold range'
+    );
+  }
+  const edit = volumeEdit(target, { viewport, everySegment: overwrite });
+  if (!edit) return false;
+  const { volume } = edit;
+  if (
+    segmentationVolume !== volume &&
+    segmentationVolume !== getOrCreateSegmentationVolume(segmentationId)
+  ) {
+    return rejectChange('noTarget', target, viewport);
+  }
+
+  // A PET threshold can use the CT extent without requiring CT intensities.
+  // If every range is open, still require samples to avoid painting empty data.
+  const hasValueFilter = ranges.some((range) => !isUnbounded(range));
+  const tests = ranges.map((range) =>
+    rangeTest(volume, range, options, hasValueFilter && isUnbounded(range))
+  );
+  const size = volume.dimensions;
+  const bounds = options.boundsIJK ?? edit.pixels.getDefaultBounds();
+  if (
+    bounds.length !== 3 ||
+    bounds.some(
+      ([min, max]) =>
+        !Number.isFinite(min) || !Number.isFinite(max) || min > max
+    )
+  ) {
+    throw new RangeError('Invalid threshold bounds');
+  }
+  const [[x0, x1], [y0, y1], [z0, z1]] = bounds.map(([min, max], i) => [
+    Math.max(0, Math.ceil(min)),
+    Math.min(size[i] - 1, Math.floor(max)),
+  ]);
+  if (x0 > x1 || y0 > y1 || z0 > z1) return false;
+  const [width] = size;
+  const inRange: Marks = {
+    slices: new Set(Array.from({ length: z1 - z0 + 1 }, (_, i) => z0 + i)),
+    visit(z, { paint }) {
+      const base = z * edit.frame.size;
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const offset = y * width + x;
+          if (tests.every((test) => test(base + offset, x, y, z)))
+            paint(offset);
+        }
+      }
+    },
+  };
+  const everything: Marks = {
+    visit(_z, { clear, erase }) {
+      if (clear) return clear();
+      for (let i = 0; i < edit.frame.size; i++) erase(i);
+    },
+  };
+  const changed = edit.commit([
+    ...(overwrite
+      ? [
+          {
+            marks: everything,
+            policy: 'all' as const,
+            scope: 'everySegment' as const,
+          },
+        ]
+      : []),
+    { marks: inRange },
+  ]);
+  return changed
+    ? getOrCreateSegmentationVolume(segmentationId, segmentIndex)
+    : false;
+}

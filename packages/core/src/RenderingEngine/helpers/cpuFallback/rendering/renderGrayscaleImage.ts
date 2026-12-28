@@ -7,33 +7,14 @@ import getLut from './getLut';
 import doesImageNeedToBeRendered from './doesImageNeedToBeRendered';
 import initializeRenderCanvas from './initializeRenderCanvas';
 import saveLastRendered from './saveLastRendered';
-import getVOILut from './getVOILut';
+import { continuousVOI, needsContinuousVOI } from './continuousVOI';
+export { getPreScaledVOIFunction } from './continuousVOI';
 import type {
   IImage,
   CPUFallbackEnabledElement,
   CPUFallbackViewport,
 } from '../../../../types';
 import { createCanvas } from '../../getOrCreateCanvas';
-
-/**
- * Gets the function that maps a prescaled (floating point) value to a display
- * value from 0 to 255. It uses the same curve as the GPU path: the linear
- * ramp, the exact ramp, the sigmoid, or the VOI LUT Sequence of the viewport.
- * The caller writes the result into a Uint8ClampedArray, which rounds it.
- */
-export function getPreScaledVOIFunction(
-  viewport: CPUFallbackViewport
-): (value: number) => number {
-  const { windowWidth, windowCenter, voiLUTFunction } = viewport.voi;
-  const voiFunction = getVOILut(
-    windowWidth,
-    windowCenter,
-    viewport.voiLUT,
-    voiLUTFunction
-  );
-
-  return viewport.invert ? (value) => 255 - voiFunction(value) : voiFunction;
-}
 
 /**
  * Writes the display values of a grayscale image into an RGBA buffer, with
@@ -48,15 +29,15 @@ export function fillGrayscaleImageData(
   useAlphaChannel = true
 ): void {
   image.stats = image.stats || {};
-  // If modality is 'PT' and the image is scaled then the results are floating points,
-  // and we cannot create a lut for it (cannot have float indices). Therefore,
-  // we use a mapping function to get the voiLUT from the values by applying
-  // the windowLevel and windowWidth.
-  if (viewport.modality === 'PT' && image.isPreScaled) {
+  if (
+    needsContinuousVOI(image) ||
+    (viewport.modality === 'PT' && image.isPreScaled)
+  ) {
     storedPixelDataToCanvasImageDataPET(
       image,
-      getPreScaledVOIFunction(viewport),
-      data
+      continuousVOI(image, viewport),
+      data,
+      useAlphaChannel
     );
   } else {
     // Get the lut to use

@@ -12,6 +12,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  verify-native-polyseg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version: '24'
+      - name: Rebuild the pinned PolySeg launcher and WASM and check allocation failure
+        run: sh packages/polyseg-wasm/scripts/build-wasm.sh --verify
+      - name: Rebuild the core reslice WASM and check it matches the committed module
+        run: |
+          node packages/core/wasm/reslice/build.mjs
+          git diff --exit-code -- packages/core/src/utilities/resliceWasm.generated.ts
+
   build-packages:
     runs-on: ubuntu-latest
     permissions:
@@ -34,8 +53,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify new package and partial release handling
+        run: node --test scripts/release-mode.test.mjs
+
       - name: Build packages
         run: pnpm run build
+
+      - name: Check the public display API, migration guide and examples against the build
+        run: |
+          pnpm run test:display-api
+          pnpm run test:example-types
+
+      - name: Run the PolySeg converters from the built package and compare them with ICR 0.4.0
+        run: pnpm --filter @cornerstonejs/polyseg-wasm test
 
       - name: Archive built ESM output
         run: tar -czf built-esm-packages.tgz packages/*/dist/esm
@@ -85,3 +115,26 @@ jobs:
 
       - name: Validate ESM packaging (extensions, publint, attw, native-Node import)
         run: pnpm run validate:packaging
+
+  # publish.yml starts this workflow on the version commit that it pushes to
+  # beta. GitHub leaves the checks of such a run off the pull request, so this
+  # job reports the result there as a commit status.
+  report:
+    name: Report the result on the version commit
+    needs: [verify-native-polyseg, build-packages, validate-packaging]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$STATE" \
+            -f context="$GITHUB_WORKFLOW" \
+            -f description='Run on the version commit of the release' \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

@@ -24,6 +24,7 @@ export interface WSIImageMetadataSource {
     Value?: string[];
   };
   ['00200052']?: {
+    vr?: string;
     Value?: string[];
   };
   isMultiframe?: unknown;
@@ -40,8 +41,28 @@ export interface WSIClientLike {
 }
 
 export interface WSIMapViewLike {
+  /** Ends the zoom that the wheel or the end of a pinch started. */
+  cancelAnimations?(): void;
+  /** Shows an extent of the map as large as a size allows. */
+  fit?(extent: number[], options?: { size?: number[] }): void;
   getCenter(): [number, number];
+  /**
+   * The resolution that the view allows nearest to a resolution, as the
+   * OpenLayers view gives it: towards a larger resolution for a direction of
+   * 1. `View.fit` snaps its resolution with it.
+   */
+  getConstrainedResolution?(resolution: number, direction?: number): number;
+  /** The centre that the view allows nearest to a centre. */
+  getConstrainedCenter?(center: [number, number]): [number, number];
   getExtent?(): number[];
+  /** Whether the view moves by itself, as after a step of the wheel. */
+  getAnimating?(): boolean;
+  /** Whether a gesture of the map is under way. */
+  getInteracting?(): boolean;
+  /** The largest resolution of the view, as the OpenLayers view gives it. */
+  getMaxResolution?(): number;
+  /** The finest resolution of the view, as the OpenLayers view gives it. */
+  getMinResolution?(): number;
   getProjection(): {
     getExtent(): number[];
   };
@@ -49,18 +70,55 @@ export interface WSIMapViewLike {
   getResolutionForZoom?(zoom: number): number;
   getRotation(): number;
   getZoom(): number;
+  /** The zoom level of a resolution. */
+  getZoomForResolution?(resolution: number): number;
+  /** Sets a property or an option of the view, as every OpenLayers object. */
+  set?(key: string, value: unknown): void;
   setCenter(center: [number, number]): void;
+  /**
+   * Moves the limit of the finest resolution to a zoom level, a whole number of
+   * levels from the one of `setMinZoom`.
+   */
+  setMaxZoom?(zoom: number): void;
+  /** Moves the limit of the coarsest resolution to a zoom level. */
+  setMinZoom?(zoom: number): void;
   setResolution?(resolution: number): void;
   setRotation(rotation: number): void;
   setZoom(zoom: number): void;
 }
 
+/** An event of the map: what OpenLayers gives the listeners of its map. */
+export interface WSIMapEventLike {
+  originalEvent?: Event;
+  /** The pointers that are down, for a press. */
+  activePointers?: PointerEvent[];
+  /** The frame that the map drew, for an event of its drawing. */
+  frameState?: {
+    viewState: {
+      center: number[];
+      resolution: number;
+      rotation: number;
+    };
+  };
+}
+
 export interface WSIMapLike {
+  /** The element of the controls, as the OpenLayers map gives it. */
+  getOverlayContainerStopEvent?(): HTMLElement;
+  /** The size of the map in CSS pixels, undefined before it has one. */
+  getSize?(): number[] | undefined;
   getView(): WSIMapViewLike;
   getViewport(): HTMLElement;
-  on(eventName: string, handler: () => void): void;
+  /** A handler that gives false keeps the event from the map interactions. */
+  on(
+    eventName: string,
+    handler: (event?: WSIMapEventLike) => void | boolean
+  ): void;
   render(): void;
-  un(eventName: string, handler: () => void): void;
+  un(
+    eventName: string,
+    handler: (event?: WSIMapEventLike) => void | boolean
+  ): void;
   updateSize?(): void;
 }
 
@@ -70,6 +128,8 @@ export interface WSIViewerLike {
   getAffine(): unknown;
   getMap(): WSIMapLike;
   render(args: { container: HTMLElement }): void;
+  /** Fits the map and its overview to the size of the container. */
+  resize?(): void;
 }
 
 export interface WSITransformUtilitiesLike {
@@ -96,6 +156,7 @@ export interface DicomMicroscopyViewerLike {
       metadata: WSIImageVolumeLike[];
       controls: string[];
       retrieveRendered: boolean;
+      useTileGridResolutions?: boolean;
       bindings: Record<string, unknown>;
     }) => WSIViewerLike;
   };
@@ -198,7 +259,8 @@ export function getWSIImageDataMetadata(args: {
   ] as Point3;
   const xSpacing = width / columns;
   const ySpacing = height / rows;
-  // Some slides have a depth of 0, which makes indexToWorld not invertible.
+  // A single-plane slide may omit depth or report zero. Its coordinate
+  // transform still needs an invertible third axis for panning and drawing.
   const zSpacing = depth || 1;
   const xVoxels = columns;
   const yVoxels = rows;
@@ -246,9 +308,12 @@ export async function loadWSIData(args: {
     const imageFrameOfReference = imageMetadata['00200052']?.Value?.[0];
 
     if (!frameOfReferenceUID) {
-      frameOfReferenceUID = imageFrameOfReference;
+      frameOfReferenceUID = imageFrameOfReference ?? null;
     } else if (imageFrameOfReference !== frameOfReferenceUID) {
-      imageMetadata['00200052'].Value = [frameOfReferenceUID];
+      imageMetadata['00200052'] = {
+        vr: 'UI',
+        Value: [frameOfReferenceUID],
+      };
     }
 
     return imageMetadata;
@@ -266,6 +331,14 @@ export async function loadWSIData(args: {
       volumeImages.push(image);
     }
   });
+
+  if (!volumeImages.length) {
+    throw new Error(
+      `The slide of ${imageIds[0]} has no VOLUME or THUMBNAIL image to show, only ${metadataDicomweb
+        .map((metadata) => metadata['00080008']?.Value?.[2] ?? 'unnamed')
+        .join(', ')}`
+    );
+  }
 
   return {
     volumeImages,

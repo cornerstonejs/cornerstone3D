@@ -8,11 +8,10 @@ type SurfaceProps = SurfaceData;
  */
 export class Surface {
   readonly id: string;
-  readonly sizeInBytes: number;
   readonly frameOfReferenceUID: string;
   private _color: RGB = [200, 0, 0]; // default color
-  private _points: number[];
-  private _polys: number[];
+  private _points: SurfaceData['points'];
+  private _polys: SurfaceData['polys'];
   private _segmentIndex: number;
   private _centroid: Point3;
   private _visible: boolean;
@@ -28,18 +27,18 @@ export class Surface {
     this._color = props.color ?? this._color;
     this.frameOfReferenceUID = props.frameOfReferenceUID;
     this._segmentIndex = props.segmentIndex;
-    this.sizeInBytes = this._getSizeInBytes();
     this._updateCentroid();
     this._visible = true;
   }
 
-  /**
-   * Calculates the size of the surface in bytes.
-   * @returns {number} The size of the surface in bytes.
-   * @private
-   */
-  private _getSizeInBytes(): number {
-    return this._points.length * 4 + this._polys.length * 4;
+  /** Use the actual storage for transferred data. Preserve the historic
+   * four-byte estimate for regular JS arrays. */
+  get sizeInBytes(): number {
+    const { points, polys } = this;
+    return (
+      (Array.isArray(points) ? points.length * 4 : points.byteLength) +
+      (Array.isArray(polys) ? polys.length * 4 : polys.byteLength)
+    );
   }
 
   /**
@@ -83,34 +82,34 @@ export class Surface {
 
   /**
    * Gets the points of the surface.
-   * @returns {number[]} The points of the surface.
+   * @returns The points of the surface.
    */
-  get points(): number[] {
+  get points(): SurfaceData['points'] {
     return this._points;
   }
 
   /**
    * Sets the points of the surface and updates the centroid.
-   * @param {number[]} points - The new points for the surface.
+   * @param points - The new points for the surface.
    */
-  set points(points: number[]) {
+  set points(points: SurfaceData['points']) {
     this._points = points;
     this._updateCentroid();
   }
 
   /**
    * Gets the polygons of the surface.
-   * @returns {number[]} The polygons of the surface.
+   * @returns The polygons of the surface.
    */
-  get polys(): number[] {
+  get polys(): SurfaceData['polys'] {
     return this._polys;
   }
 
   /**
    * Sets the polygons of the surface.
-   * @param {number[]} polys - The new polygons for the surface.
+   * @param polys - The new polygons for the surface.
    */
-  set polys(polys: number[]) {
+  set polys(polys: SurfaceData['polys']) {
     this._polys = polys;
   }
 
@@ -147,9 +146,9 @@ export class Surface {
 
   /**
    * Gets a flat array of all points.
-   * @returns {number[]} A flat array of all points.
+   * @returns A flat array of all points.
    */
-  get flatPointsArray(): number[] {
+  get flatPointsArray(): SurfaceData['points'] {
     return this._points;
   }
 

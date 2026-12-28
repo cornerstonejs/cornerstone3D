@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "histogram: check the viewport parameter. If it became PlanarViewport, narrow vp with instanceof PlanarViewport or handle the other viewport kinds in the helper"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "cine: check the viewport parameter. If it became PlanarViewport, narrow vp with instanceof PlanarViewport or handle the other viewport kinds in the helper"
+      },
+      "count": 1
+    }
+  ]
+}

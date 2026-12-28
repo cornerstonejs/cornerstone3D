@@ -6,9 +6,14 @@ summary: Guide for configuring various aspects of the Cornerstone3D library, inc
 
 # Configuration
 
-Cornerstone Core accepts configuration through its `init` function. Pass the
-configuration on the first call to `init`; subsequent calls return immediately
-after Cornerstone has been initialized.
+Each package takes its configuration in its `init` function. All of them are synchronous.
+
+- **Core and tools** read it at the first call. Later calls do nothing.
+- **The DICOM image loader** reads it at each call, and each call
+  [empties the cache](./open-and-close-a-viewer.md#start-once). So call it once too.
+
+Values that you can change while the application runs are on the page
+[Settings](../concepts/cornerstone-core/settings.md).
 
 ## Logging
 
@@ -54,7 +59,7 @@ cs3d.<PACKAGE>.<PATH>.<FILEORAREA>
 
 Examples of names:
 
-- `cs3d.core.RenderingEngine.StackViewport`
+- `cs3d.core.RenderingEngine.PlanarViewport`
 - `cs3d.core.utilities.VoxelManager`
 - `cs3d.dicomImageLoader.wadouri`
 - `cs3d.adapters.Cornerstone3D.MeasurementReport`

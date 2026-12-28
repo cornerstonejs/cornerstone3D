@@ -5,7 +5,6 @@ import { convertContourPolylineToCanvasSpace } from './sharedOperations';
 import { getViewReferenceFromAnnotation } from './getViewReferenceFromAnnotation';
 import { runBooleanOpByView } from './polylineSetOps';
 import { BooleanOp } from './clipperBooleanOps';
-import { getChildAnnotations } from '../../stateManagement/annotation/annotationState';
 
 /**
  * Union two sets of polylines. Overlapping polygons in the same view reference
@@ -49,13 +48,8 @@ export function unifyAnnotationPolylines(
   const toInfo = (
     annotation: ContourSegmentationAnnotation
   ): PolylineInfoCanvas => {
-    // Holes are stored as child annotations with opposite winding; convert
-    // them alongside the outer polyline so Union can preserve them.
-    const holePolylines = getChildAnnotations(annotation).map((child) =>
-      convertContourPolylineToCanvasSpace(
-        (child as ContourSegmentationAnnotation).data.contour.polyline,
-        viewport
-      )
+    const holePolylines = (annotation.data.contour.holes ?? []).map(
+      ({ polyline }) => convertContourPolylineToCanvasSpace(polyline, viewport)
     );
     return {
       polyline: convertContourPolylineToCanvasSpace(

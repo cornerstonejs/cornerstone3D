@@ -1,11 +1,11 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  init as csInit,
   volumeLoader,
-  setVolumesForViewports,
   eventTarget,
   imageLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -85,6 +85,7 @@ const viewportId2 = 'CT_NIFTI_SAGITTAL';
 const viewportId3 = 'CT_NIFTI_CORONAL';
 
 const viewportIds = [viewportId1, viewportId2, viewportId3];
+const displaySetId = 'niftiWithTools:ct';
 
 const toolsNames = [
   WindowLevelTool.toolName,
@@ -225,7 +226,7 @@ async function setup() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: Enums.ViewportType.ORTHOGRAPHIC,
+      type: Enums.ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -233,7 +234,7 @@ async function setup() {
     },
     {
       viewportId: viewportId2,
-      type: Enums.ViewportType.ORTHOGRAPHIC,
+      type: Enums.ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -241,7 +242,7 @@ async function setup() {
     },
     {
       viewportId: viewportId3,
-      type: Enums.ViewportType.ORTHOGRAPHIC,
+      type: Enums.ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -280,17 +281,23 @@ async function setup() {
     updateProgress
   );
 
-  // This will load the nifti file, no need to call .load again for nifti
+  // This file is 3D. For a file that can be 4D, see the niftiBasic example.
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
     imageIds,
   });
+  volume.load();
 
-  await volume.load();
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    viewportInputArray.map((v) => v.viewportId)
+  await Promise.all(
+    viewportInputArray.map((v) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(v.viewportId)
+        .setDisplaySets({ displaySetId })
+    )
   );
 
   renderingEngine.render();

@@ -22,26 +22,15 @@ const cloneIfNecessary = (value, optionsArgument) => {
     : value;
 };
 
-const defaultArrayMerge = (target, source, optionsArgument) => {
-  const destination = target.slice();
-
-  source.forEach(function (e, i) {
-    if (typeof destination[i] === 'undefined') {
-      destination[i] = cloneIfNecessary(e, optionsArgument);
-    } else if (isMergeableObject(e)) {
-      destination[i] = deepMerge(target[i], e, optionsArgument);
-    } else if (target.indexOf(e) === -1) {
-      // IMPORTANT: WE SHOULD NOT PUSH NEW ELEMENTS TO THE ARRAY
-      // INSTEAD WE SHOULD REPLACE THE ELEMENT, this will result
-      // in unexpected behaviors if the initial tool parameters
-      // are desired to override the default tool parameters that are
-      // arrays
-      destination[i] = cloneIfNecessary(e, optionsArgument);
-    }
-  });
-
-  return destination;
-};
+/**
+ * A source array replaces the target array: the result is a new array with the
+ * elements and the length of the source. Elements are not merged with the
+ * target element at the same index, so a configured array (for example a list
+ * of zoom factors or of bindings) is used as given and does not keep default
+ * elements.
+ */
+const defaultArrayMerge = (_target, source, optionsArgument) =>
+  source.map((e) => cloneIfNecessary(e, optionsArgument));
 
 const mergeObject = (target, source, optionsArgument) => {
   const destination = {};
@@ -63,7 +52,8 @@ const mergeObject = (target, source, optionsArgument) => {
 };
 
 /**
- * Merge two objects, recursively merging any objects that are arrays
+ * Merge two objects recursively. An array of the source replaces the array of
+ * the target as a whole.
  * @param target - The target object.
  * @param source - The source object to merge into the target object.
  * @param optionsArgument - The options object.

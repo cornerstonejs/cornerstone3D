@@ -1,7 +1,11 @@
 import { vec3 } from 'gl-matrix';
 import type { Types } from '@cornerstonejs/core';
-import { utilities as csUtils } from '@cornerstonejs/core';
+import { cache, metaData, utilities as csUtils } from '@cornerstonejs/core';
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
+import { getImageFrame } from '@cornerstonejs/core/utilities/imageFrame';
 import { getBoundingBoxAroundShapeIJK } from './boundingBox';
+import getWorldGrid from './getWorldGrid';
+import { getSliceImageIds } from './segmentation/volumeSlices';
 
 const {
   asUnitNormal,
@@ -36,11 +40,13 @@ export type AreaAnnotationVoxel = {
 export interface AreaAnnotationVoxelsOptions {
   /**
    * The annotation. The function reads `metadata.viewPlaneNormal`,
-   * `metadata.planeRestriction`, and nothing else.
+   * `metadata.planeRestriction`, `metadata.referencedImageId`, and nothing
+   * else.
    */
   annotation: {
     metadata?: {
       viewPlaneNormal?: Types.Point3;
+      referencedImageId?: string;
       planeRestriction?: {
         referencePlaneThickness?: number;
         inPlaneVector1?: Types.Point3;
@@ -49,10 +55,9 @@ export interface AreaAnnotationVoxelsOptions {
     };
   };
   /**
-   * The target's `IImageData`, and NOT `image.imageData`. The inner image data
-   * of the CPU fallback supplies every geometry getter except `getOrigin`, so
-   * the four geometry fields are read from the enclosing object, where the GPU
-   * path and the CPU path both carry them as plain properties.
+   * The target's `IImageData`, and NOT `image.imageData`. The voxels are placed
+   * on the grid of the image in the world (`getWorldGrid`), whose steps are not
+   * the `spacing` of the image on a video.
    */
   image: AreaAnnotationVolume & { imageData };
   /** Where the values come from. */
@@ -160,10 +165,10 @@ export default function sampleAreaAnnotationVoxels({
   // The annotation's own points define the plane's depth, which is what makes
   // this independent of where the camera happens to be focused. The shape and
   // the iterator must use the same anchor, so name it once here.
-  const planePoint = planePointOverride ?? (points[0] as Types.Point3);
+  let planePoint = planePointOverride ?? (points[0] as Types.Point3);
 
-  const { dimensions, direction, spacing, origin, imageData } = image;
-  const volume = { dimensions, direction, spacing, origin };
+  const { imageData } = image;
+  const volume = getWorldGrid(image);
   const voxelThickness = getVoxelThicknessAlongNormal(volume, viewPlaneNormal);
 
   // T: the annotation's own thickness, captured from the viewport slab when
@@ -174,18 +179,40 @@ export default function sampleAreaAnnotationVoxels({
   // Resolve it once, because the bounds below must use the value the iterator
   // uses: an unresolved absent thickness gives a half width of T_v / 2, which
   // clips the bounds by half a voxel and drops the outermost layer.
+  const recordedThickness =
+    annotation.metadata?.planeRestriction?.referencePlaneThickness;
   const referencePlaneThickness = resolveReferencePlaneThickness(
-    annotation.metadata?.planeRestriction?.referencePlaneThickness,
+    recordedThickness,
     voxelThickness
   );
 
   // A caller returns nothing for a degenerate annotation, such as a rectangle
   // of zero width. The shape factories throw on one, and an exception inside
   // the render loop stops the whole viewport.
-  const shape = createShape({ volume, planePoint, viewPlaneNormal });
+  let shape = createShape({ volume, planePoint, viewPlaneNormal });
 
   if (!shape) {
     return [];
+  }
+
+  // An annotation of one slice that was drawn on an image of this volume
+  // measures the layer of that image.
+  if (!(recordedThickness > 0) && !shape.getRequiredThickness()) {
+    const toLayer = getOffsetToImageLayer(
+      annotation.metadata?.referencedImageId,
+      image,
+      planePoint,
+      viewPlaneNormal
+    );
+
+    if (toLayer) {
+      const move = (point: Types.Point3) =>
+        vec3.add([0, 0, 0], point, toLayer) as Types.Point3;
+
+      planePoint = move(planePoint);
+      points = points.map(move);
+      shape = createShape({ volume, planePoint, viewPlaneNormal }) ?? shape;
+    }
   }
 
   // A planar shape reports 0, so the annotation's own thickness stands. A
@@ -215,6 +242,95 @@ export default function sampleAreaAnnotationVoxels({
 }
 
 /**
+ * How far a plane may lie from an acquired image, as a part of the slice
+ * spacing, and still count as drawn on it.
+ */
+const ON_IMAGE_TOLERANCE = 0.01;
+
+/** The least cosine of the angle between two parallel normals. */
+const PARALLEL = 1 - 1e-6;
+
+/**
+ * The way from the plane of an annotation to the layer of a volume that is the
+ * image the annotation was drawn on.
+ *
+ * The layers of a volume are evenly spaced, and the positions of the images in
+ * the files are rounded, or uneven by a little. So an annotation on an image
+ * lies next to the layer of that image and not in it. A slab of one voxel
+ * around the plane then reaches into the next layer too, and the same outline
+ * would measure one slice on the image and two in the volume.
+ *
+ * @returns undefined when the volume does not have the image, or the
+ * annotation lies on another plane: between two images, or across them.
+ */
+function getOffsetToImageLayer(
+  referencedImageId: string | undefined,
+  image: AreaAnnotationVoxelsOptions['image'],
+  planePoint: Types.Point3,
+  viewPlaneNormal: Types.Point3
+): Types.Point3 | undefined {
+  const volume =
+    referencedImageId &&
+    cache.getVolumes().find(({ imageData }) => imageData === image.imageData);
+  const layer = volume ? getLayerOfImage(volume, referencedImageId) : -1;
+
+  if (layer < 0) {
+    return;
+  }
+
+  const plane = metaData.get('imagePlaneModule', referencedImageId);
+  const { dimensions, direction, origin, spacing } = image;
+  const scanAxis = Array.from(direction).slice(6, 9) as Types.Point3;
+  const isParallel = [imagePlaneNormal(plane), scanAxis].every(
+    (normal) =>
+      normal &&
+      Math.abs(vec3.dot(normal as vec3, viewPlaneNormal as vec3)) > PARALLEL
+  );
+  const depthTo = (point: Types.Point3) =>
+    csUtils.voxelSlab.signedDistanceToPlane(point, planePoint, viewPlaneNormal);
+
+  if (
+    !isParallel ||
+    layer >= dimensions[2] ||
+    Math.abs(depthTo(getImageFrame(plane).origin)) >
+      ON_IMAGE_TOLERANCE * spacing[2]
+  ) {
+    return;
+  }
+
+  const layerOrigin = vec3.scaleAndAdd(
+    [0, 0, 0],
+    origin as vec3,
+    scanAxis as vec3,
+    layer * spacing[2]
+  ) as Types.Point3;
+
+  return vec3.scale(
+    [0, 0, 0],
+    viewPlaneNormal as vec3,
+    depthTo(layerOrigin)
+  ) as Types.Point3;
+}
+
+/** The layer of a volume that holds an image, in any phase of a 4D series. */
+function getLayerOfImage(volume: Types.IImageVolume, imageId: string): number {
+  const { numDimensionGroups = 1 } = volume as Types.IDynamicImageVolume;
+  const imageURI = csUtils.imageIdToURI(imageId);
+
+  for (let group = 1; group <= numDimensionGroups; group++) {
+    const layer = getSliceImageIds(volume, group).findIndex(
+      (id) => id && csUtils.imageIdToURI(id) === imageURI
+    );
+
+    if (layer >= 0) {
+      return layer;
+    }
+  }
+
+  return -1;
+}
+
+/**
  * The unit normal of the annotation's own plane.
  *
  * `metadata.viewPlaneNormal` is the recorded value, and every tool records it
@@ -225,9 +341,14 @@ export default function sampleAreaAnnotationVoxels({
  * Neither source reads a viewport, so the voxel set stays a property of the
  * annotation and the data in both cases.
  *
- * @returns undefined when neither source gives a plane. Two points give one
- * in-plane direction and no plane, so a two point annotation that arrives
- * without a normal, such as a circle from an SR, reports no statistics.
+ * A 2D annotation from an SR records at most one in-plane direction: a two
+ * point annotation, such as a circle, gives one, and the adapter's SCOORD
+ * output gives none. One direction gives no plane. The SR references the image
+ * the annotation was drawn on, so the normal of that image, and not of the
+ * statistics target, which can lie in another plane, is the annotation's
+ * plane, provided the one direction, when there is one, lies in it.
+ *
+ * @returns undefined when no source gives a plane.
  */
 function resolveAnnotationNormal(
   metadata: AreaAnnotationVoxelsOptions['annotation']['metadata']
@@ -241,7 +362,10 @@ function resolveAnnotationNormal(
   const { inPlaneVector1, inPlaneVector2 } = metadata?.planeRestriction ?? {};
 
   if (!inPlaneVector1 || !inPlaneVector2) {
-    return undefined;
+    return getReferencedImageNormalContaining(
+      metadata?.referencedImageId,
+      inPlaneVector1 ?? inPlaneVector2
+    );
   }
 
   const normal = vec3.cross(
@@ -254,6 +378,30 @@ function resolveAnnotationNormal(
   return vec3.squaredLength(normal) > 0
     ? (asUnitNormal(normal as unknown as Types.Point3) as Types.Point3)
     : undefined;
+}
+
+/**
+ * The normal of the referenced image, when `inPlaneVector`, if given, lies in
+ * the image plane. An annotation on a reformatted plane has an in-plane
+ * direction that leaves the image plane, and then the image says nothing about
+ * its plane.
+ */
+function getReferencedImageNormalContaining(
+  referencedImageId?: string,
+  inPlaneVector?: Types.Point3
+): Types.Point3 | undefined {
+  const normal = referencedImageId
+    ? imagePlaneNormal(metaData.get('imagePlaneModule', referencedImageId))
+    : undefined;
+
+  if (!normal || !inPlaneVector) {
+    return normal;
+  }
+
+  const length = vec3.length(inPlaneVector as vec3);
+  const outOfPlane = Math.abs(vec3.dot(normal as vec3, inPlaneVector as vec3));
+
+  return length > 0 && outOfPlane < 1e-3 * length ? normal : undefined;
 }
 
 /**

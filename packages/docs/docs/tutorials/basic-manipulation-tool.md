@@ -10,11 +10,8 @@ In this tutorial, you will learn how to add a zoom manipulation tool.
 
 ## Preface
 
-In order to render a volume we need:
-
-- init the libraries
-- A HTMLDivElement to render the viewport
-- The path to the images (`imageId`s).
+Start from the [project](./intro.md) of the tutorials, with the file
+`src/createImageIds.js` from [Load Images](./load-images.md).
 
 ## Implementation
 
@@ -25,14 +22,12 @@ import { init as coreInit } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 
-await coreInit();
-await dicomImageLoaderInit();
-await cornerstoneToolsInit();
+coreInit();
+dicomImageLoaderInit();
+cornerstoneToolsInit();
 ```
 
-We have already stored images on a server for the purpose of this tutorial.
-
-First let's create a HTMLDivElements and style it.
+First let's create an element and style it.
 
 ```js
 const content = document.getElementById('content');
@@ -54,7 +49,7 @@ const renderingEngineId = 'myRenderingEngine';
 const renderingEngine = new RenderingEngine(renderingEngineId);
 ```
 
-We can use a StackViewport for this example.
+We can use a planar viewport that shows a stack for this example.
 
 ```js
 const viewportId = 'CT_AXIAL_STACK';
@@ -62,18 +57,23 @@ const viewportId = 'CT_AXIAL_STACK';
 const viewportInput = {
   viewportId,
   element,
-  type: ViewportType.STACK,
+  type: ViewportType.PLANAR,
 };
 
 renderingEngine.enableElement(viewportInput);
 ```
 
-RenderingEngine will handle creation of the viewports, and we can get the viewport object and set the images on it.
+RenderingEngine will handle creation of the viewports. We register the images once as a display set, and show it in the viewport.
 
 ```js
 const viewport = renderingEngine.getViewport(viewportId);
+const displaySetId = 'ctStack';
 
-viewport.setStack(imageIds);
+displaySetRegistry.add(displaySetId, {
+  imageIds,
+});
+
+await viewport.setDisplaySets({ displaySetId });
 
 viewport.render();
 ```
@@ -100,7 +100,7 @@ toolGroup.addViewport(viewportId, renderingEngineId);
 
 :::note Tip
 
-Why do add renderingEngineUID to the ToolGroup? Because viewportId is unique within each renderingEngine.
+Why do we add the `renderingEngineId` to the ToolGroup? Because a `viewportId` is unique within its rendering engine only.
 
 :::
 
@@ -131,7 +131,12 @@ toolGroup.setToolActive(ZoomTool.toolName, {
 <summary>Final Code</summary>
 
 ```js
-import { init as coreInit, RenderingEngine, Enums } from '@cornerstonejs/core';
+import {
+  init as coreInit,
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import {
   init as cornerstoneToolsInit,
@@ -141,7 +146,7 @@ import {
   Enums as csToolsEnums,
   addTool,
 } from '@cornerstonejs/tools';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import { createImageIds } from './createImageIds.js';
 
 const { ViewportType } = Enums;
 
@@ -161,11 +166,11 @@ content.appendChild(element);
  * Runs the demo
  */
 async function run() {
-  await coreInit();
-  await dicomImageLoaderInit();
-  await cornerstoneToolsInit();
+  coreInit();
+  dicomImageLoaderInit();
+  cornerstoneToolsInit();
 
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await createImageIds({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
@@ -182,14 +187,19 @@ async function run() {
   const viewportInput = {
     viewportId,
     element,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
   };
 
   renderingEngine.enableElement(viewportInput);
 
   const viewport = renderingEngine.getViewport(viewportId);
+  const displaySetId = 'ctStack';
 
-  viewport.setStack(imageIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
 
   viewport.render();
 
@@ -201,7 +211,7 @@ async function run() {
   toolGroup.addTool(ZoomTool.toolName);
   toolGroup.addTool(WindowLevelTool.toolName);
 
-  toolGroup.addViewport(viewportId);
+  toolGroup.addViewport(viewportId, renderingEngineId);
 
   toolGroup.setToolActive(WindowLevelTool.toolName, {
     bindings: [

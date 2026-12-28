@@ -54,9 +54,9 @@ The `TiledRenderingEngine` is the original implementation that uses a single, la
 - **Simplicity**: Straightforward implementation that works well for small numbers of viewports
 - **Track Record**: Proven reliability for 5 years, and for most basic use cases, it performs adequately
 
-### ContextPoolRenderingEngine (SequentialRenderingEngine)
+### ContextPoolRenderingEngine
 
-The `ContextPoolRenderingEngine` (internally called `SequentialRenderingEngine`) fundamentally solves the limitations of the tiled approach by using a different rendering strategy:
+The `ContextPoolRenderingEngine` solves the limitations of the tiled approach by using a different rendering strategy:
 
 - Renders each viewport individually to a viewport-sized offscreen canvas
 - Copies the result to the corresponding onscreen canvas
@@ -73,43 +73,33 @@ The `ContextPoolRenderingEngine` (internally called `SequentialRenderingEngine`)
 
 ### Configuring the Rendering Engine
 
-The `ContextPoolRenderingEngine` is now the default in Cornerstone3D. If you need to use the legacy `TiledRenderingEngine`, you can configure it during initialization:
+The `ContextPoolRenderingEngine` is the default. To use the `TiledRenderingEngine`, say so at the start:
 
 ```js
-import { init } from '@cornerstonejs/core';
+import { Enums, init } from '@cornerstonejs/core';
 
-// To use the legacy TiledRenderingEngine
 init({
   rendering: {
-    renderingEngineMode: 'standard',
-  },
-});
-
-// The ContextPoolRenderingEngine is used by default, or you can explicitly set it
-init({
-  rendering: {
-    renderingEngineMode: 'next',
+    renderingEngineMode: Enums.RenderingEngineModeEnum.Tiled,
   },
 });
 ```
 
-For `ContextPoolRenderingEngine` you can also configure the number of WebGL contexts to use for batch rendering:
+The `ContextPoolRenderingEngine` draws with several WebGL contexts. You can set their number:
 
 ```js
 import { init } from '@cornerstonejs/core';
 
-// To use the ContextPoolRenderingEngine with a specific number of WebGL contexts
 init({
   rendering: {
-    renderingEngineMode: 'next',
-    webGLContextCount: 7, // Default is 7, can be adjusted based on your needs
+    webGlContextCount: 4, // The default is 7
   },
 });
 ```
 
 ## General usage
 
-After creating a renderingEngine, we can assign viewports to it for rendering. There are two main approach for creating `Stack` or `Volume` viewports which we will discuss now.
+After creating a renderingEngine, we can assign viewports to it for rendering. There are two main approaches for creating viewports, which we will discuss now. A planar viewport (`ViewportType.PLANAR`) shows a stack of images or a slice of a volume: what it shows decides which, not its type.
 
 ### Instantiating a `RenderingEngine`
 
@@ -133,7 +123,7 @@ PublicViewportInput = {
   element: HTMLDivElement
   /** unique id for the viewport in the renderingEngine */
   viewportId: string
-  /** type of the viewport VolumeViewport or StackViewport*/
+  /** type of the viewport, for example ViewportType.PLANAR or ViewportType.VOLUME_3D */
   type: ViewportType
   /** options for the viewport */
   defaultOptions: ViewportInputOptions
@@ -149,32 +139,29 @@ events.
 
 ```js
 const viewportInput = [
-  // CT Volume Viewport - Axial
+  // CT volume - Axial
   {
     viewportId: 'ctAxial',
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: htmlElement1,
     defaultOptions: {
       orientation: Enums.OrientationAxis.AXIAL,
     },
   },
-  // CT Volume Viewport - Sagittal
+  // CT volume - Sagittal
   {
     viewportId: 'ctSagittal',
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: htmlElement2,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
     },
   },
-  // CT Axial Stack Viewport
+  // CT stack: no orientation, a stack shows in its acquisition plane
   {
     viewportId: 'ctStack',
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element: htmlElement3,
-    defaultOptions: {
-      orientation: Enums.OrientationAxis.AXIAL,
-    },
   },
 ];
 
@@ -190,7 +177,7 @@ can use the `enableElement` and `disableElement` API. After enabling the element
 ```js
 const viewport = {
   viewportId: 'ctAxial',
-  type: ViewportType.ORTHOGRAPHIC,
+  type: ViewportType.PLANAR,
   element: element1,
   defaultOptions: {
     orientation: Enums.OrientationAxis.AXIAL,
@@ -204,5 +191,21 @@ You can disable any viewport by using its `viewportId`, after disabling,
 renderingEngine will resize its offScreen canvas.
 
 ```js
-renderingEngine.disableElement(viewportId: string)
+renderingEngine.disableElement(viewportId);
 ```
+
+`ELEMENT_DISABLED` fires, and `detail.viewport` is the viewport that closes. Use it
+instead of a lookup by ID. If your page opens a new viewport under the same IDs
+before the old one closes, the IDs already name the new one.
+
+#### Drawing
+
+`renderingEngine.render()`, `renderViewports(ids)` and `renderViewport(id)` draw in
+the next animation frame, on the GPU and on the CPU. Call one of them after you
+changed something that the viewport cannot notice, such as an annotation record.
+
+#### Closing the engine
+
+`renderingEngine.destroy()` closes its viewports and frees their GPU memory. Images
+and volumes stay in the [cache](./cahce.md). `renderingEngine.hasBeenDestroyed` tells
+whether an engine that you kept is still usable.

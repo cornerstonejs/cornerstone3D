@@ -13,10 +13,6 @@ import { coreLog } from '../utilities/logger';
 const log = coreLog.getLogger('RenderingEngine');
 
 class RenderingEngine {
-  public hasBeenDestroyed: boolean;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public offscreenMultiRenderWindow: VtkOffscreenMultiRenderWindow;
   private _implementation?: BaseRenderingEngine;
 
   constructor(id?: string) {
@@ -41,6 +37,20 @@ class RenderingEngine {
 
   get id(): string {
     return this._implementation.id;
+  }
+
+  /** Whether `destroy()` ran. The engine then draws nothing and takes no viewport. */
+  get hasBeenDestroyed(): boolean {
+    return this._implementation.hasBeenDestroyed;
+  }
+
+  /**
+   * The one offscreen window of the tiled engine. The context pool engine has a
+   * window for each context and gives undefined here: use
+   * `getOffscreenMultiRenderWindow(viewportId)`, which works for both.
+   */
+  get offscreenMultiRenderWindow(): VtkOffscreenMultiRenderWindow | undefined {
+    return this._implementation.offscreenMultiRenderWindow;
   }
 
   public disableViewport(viewportId: string): void {
@@ -95,6 +105,20 @@ class RenderingEngine {
 
   public renderViewport(viewportId: string): void {
     return this._implementation.renderViewport(viewportId);
+  }
+
+  /**
+   * Registers a task that runs after each frame that drew viewports, with
+   * the ids of those viewports, synchronously right after the
+   * `IMAGE_RENDERED` events of the frame. See
+   * `BaseRenderingEngine.registerAfterRenderTask`.
+   *
+   * @returns A function that removes the task
+   */
+  public registerAfterRenderTask(
+    task: (renderedViewportIds: ReadonlyArray<string>) => void
+  ): () => void {
+    return this._implementation.registerAfterRenderTask(task);
   }
 
   public destroy(): void {

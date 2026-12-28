@@ -1,366 +1,257 @@
-import {
-  describe,
-  it,
-  expect,
-  jest,
-  beforeEach,
-  afterEach,
-} from '@jest/globals';
-import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
-import BaseVolumeViewport from '../src/RenderingEngine/BaseVolumeViewport';
-import VolumeViewport from '../src/RenderingEngine/VolumeViewport';
-import { createVolumeVOITransferFunction } from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
-import createSigmoidRGBTransferFunction from '../src/utilities/createSigmoidRGBTransferFunction';
-import cache from '../src/cache/cache';
-import { Events } from '../src/enums';
+import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
+import vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
+import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
+import {
+  applyVolume3DAppearance,
+  forgetVolume3DAppearance,
+  readVolume3DVOILUTState,
+} from '../src/RenderingEngine/Viewports/Volume3D/applyVolume3DAppearance';
+import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 
-const volumeId = 'volume-1';
-const voiLUT = { firstValueMapped: 0, numBitsPerEntry: 8, lut: [0, 64, 255] };
+const lut = { firstValueMapped: 0, numBitsPerEntry: 8, lut: [0, 64, 255] };
+const defaultVOIRange = { lower: 0, upper: 2 };
+const sequence = { VOILUTFunction: 'LINEAR', voiLUTSequenceApplied: true };
+const sigmoid = { VOILUTFunction: 'SIGMOID', voiLUTSequenceApplied: false };
 
-function linearRamp(lower, upper) {
-  const transferFunction = vtkColorTransferFunction.newInstance();
-  transferFunction.addRGBPoint(lower, 0, 0, 0);
-  transferFunction.addRGBPoint(upper, 1, 1, 1);
-  return transferFunction;
-}
-
-/** The actor of a load: the curve of the sequence, or a linear ramp. */
-function mockLoadedActor({ volumeId, curve, callback }) {
-  const volumeActor = vtkVolume.newInstance();
-  const transferFunction = curve
-    ? createVolumeVOITransferFunction({
-        voiRange: { lower: 0, upper: 2 },
-        voiLUT,
-      })
-    : linearRamp(-1000, 1000);
-
-  volumeActor.getProperty().setRGBTransferFunction(0, transferFunction);
-  callback?.({ volumeActor, volumeId });
-
-  return volumeActor;
-}
-
-jest.mock('../src/RenderingEngine/helpers/createVolumeActor', () => ({
-  __esModule: true,
-  default: jest.fn(async (props) => mockLoadedActor(props)),
-}));
-
-/** A cached volume with a window in its own metadata, or none. */
-function cachedVolume(id, voiLut) {
+function makeRendering(volumeId, defaults) {
+  const actor = vtkVolume.newInstance();
+  const mapper = vtkVolumeMapper.newInstance();
+  const data = vtkImageData.newInstance();
+  data.set({ voxelManager: { getRange: () => [0, 2] } }, true);
+  mapper.setInputData(data);
+  actor.setMapper(mapper);
   return {
-    volumeId: id,
-    imageIds: [],
-    loadStatus: { loaded: true },
-    metadata: { FrameOfReferenceUID: '1.2.3', voiLut },
+    renderMode: 'vtkVolume3d',
+    imageVolume: { volumeId },
+    actor,
+    mapper,
+    defaultVOIRange,
+    ...defaults,
   };
 }
 
-/**
- * A real viewport. Only the WebGL parts of the constructor are stubbed, and the
- * actor list is a plain array.
- */
-function legacyViewport(
-  shape,
-  volumeIds = [volumeId],
-  Base = BaseVolumeViewport
-) {
-  const P = BaseVolumeViewport.prototype;
-  jest.spyOn(P, '_configureRenderingPipeline').mockImplementation(() => {});
-  jest.spyOn(P, 'getRenderer').mockReturnValue({ setActiveCamera() {} });
-  jest
-    .spyOn(P, 'initializeVolumeNewImageEventDispatcher')
-    .mockImplementation(() => {});
-  jest
-    .spyOn(P, 'initializeVolumeModifiedRenderDispatcher')
-    .mockImplementation(() => {});
-
-  const Viewport = class extends Base {};
-  const viewport = new Viewport({
-    id: 'viewport-1',
-    renderingEngineId: 'engine-1',
-    type: 'orthographic',
-    element: document.createElement('div'),
-    defaultOptions: {},
+function makeViewport(Viewport) {
+  const view = Object.create(Viewport.prototype);
+  const bindings = new Map();
+  function mount(id, volumeId, defaults) {
+    const rendering = makeRendering(volumeId, defaults);
+    bindings.set(id, { data: { id }, rendering });
+    return rendering;
+  }
+  const ct = mount('ct', 'ct-volume', { defaultVOILUT: lut });
+  const pt = mount('pt', 'pt-volume', { defaultVOILUTFunction: 'SIGMOID' });
+  Object.assign(view, {
+    bindings,
+    getCurrentBinding: () => bindings.get('ct'),
+    getSourceDisplaySetId: () => 'ct',
+    getDisplaySetIdForVolumeId: (id) =>
+      [...bindings.values()].find(
+        (b) => b.rendering.imageVolume.volumeId === id
+      )?.data.id,
+    getDisplaySetAppearance: (id) =>
+      bindings.get(id)?.rendering.appliedAppearance,
   });
-  const actors = volumeIds.map((id) => ({
-    uid: `actor-${id}`,
-    referencedId: id,
-    actor: vtkVolume.newInstance(),
-  }));
-
-  volumeIds.forEach((id) =>
-    viewport.volumeVOIShapes.set(id, { shape, loaded: true })
-  );
-
-  return Object.assign(viewport, {
-    getActors: () => actors,
-    setActors: (entries) => actors.splice(0, actors.length, ...entries),
-    addActors: (entries) => actors.push(...entries),
-    render: () => undefined,
-    getRenderingEngine: () => ({}),
-    _isValidVolumeInputArray: async () => undefined,
-  });
+  return { view, mount, ct, pt };
 }
 
-beforeEach(() => {
-  jest.spyOn(cache, 'getVolume').mockImplementation((id) => cachedVolume(id));
+describe.each([PlanarViewport, VolumeViewport3D])(
+  '%p volume VOI state',
+  (Viewport) => {
+    it('reports a separate state for each display set before any edits', () => {
+      const { view } = makeViewport(Viewport);
+      expect(view.getVOILUTState()).toEqual(sequence);
+      expect(view.getVOILUTState('ct')).toEqual(sequence);
+      expect(view.getVOILUTState('pt-volume')).toEqual(sigmoid);
+      expect(view.getVOILUTState('unknown')).toBeUndefined();
+    });
+
+    it('reads overrides of the requested volume, leaving the other volume alone', () => {
+      const { view, ct } = makeViewport(Viewport);
+      ct.appliedAppearance = { useVOILUTSequence: false };
+      expect(view.getVOILUTState('ct-volume').voiLUTSequenceApplied).toBe(
+        false
+      );
+      expect(view.getVOILUTState('pt')).toEqual(sigmoid);
+      ct.appliedAppearance = { voiLUTFunction: 'SIGMOID' };
+      expect(view.getVOILUTState()).toEqual(sigmoid);
+      ct.appliedAppearance.useVOILUTSequence = true;
+      expect(view.getVOILUTState().voiLUTSequenceApplied).toBe(true);
+      ct.appliedAppearance.colormap = { name: 'hsv' };
+      expect(view.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+      ct.appliedAppearance = undefined;
+      expect(view.getVOILUTState()).toEqual(sequence);
+    });
+
+    it('reports a sequence replaced by the application on one actor and restores it on reset', () => {
+      const { view, ct } = makeViewport(Viewport);
+      applyVolume3DAppearance(ct);
+      expect(view.getVOILUTState()).toEqual(sequence);
+      const property = ct.actor.getProperty();
+      const replacement = vtkColorTransferFunction.newInstance();
+      replacement.addRGBPoint(0, 1, 0, 0);
+      replacement.addRGBPoint(2, 0, 1, 0);
+      property.setRGBTransferFunction(0, replacement);
+      expect(view.getVOILUTState('ct-volume')).toEqual({
+        ...sequence,
+        voiLUTSequenceApplied: false,
+      });
+      expect(view.getVOILUTState('pt-volume')).toEqual(sigmoid);
+      ct.appliedAppearance = undefined;
+      applyVolume3DAppearance(ct);
+      expect(view.getVOILUTState()).toEqual(sequence);
+      expect(property.getRGBTransferFunction(0).getRedValue(1)).toBeCloseTo(
+        64 / 255
+      );
+    });
+
+    it('uses the new data after replacement even with another overlay mounted', () => {
+      const { view, ct, mount } = makeViewport(Viewport);
+      ct.appliedAppearance = { useVOILUTSequence: false };
+      mount('seg', 'seg-volume', {});
+      mount('ct', 'ct-next', { defaultVOILUTFunction: 'SIGMOID' });
+      expect(view.getVOILUTState('ct-volume')).toBeUndefined();
+      expect(view.getVOILUTState()).toEqual(sigmoid);
+      mount('ct', 'ct-other', { defaultVOILUT: lut });
+      expect(view.getVOILUTState()).toEqual(sequence);
+    });
+  }
+);
+
+it('evaluates a proposed planar appearance without changing the actor or mounted state', () => {
+  const { view, ct } = makeViewport(PlanarViewport);
+  applyVolume3DAppearance(ct);
+  const property = ct.actor.getProperty();
+  const original = property.getRGBTransferFunction(0);
+  expect(view.getVOILUTState('ct', { voiLUTFunction: 'SIGMOID' })).toEqual(
+    sigmoid
+  );
+  expect(
+    view.getVOILUTState('ct-volume', { useVOILUTSequence: false })
+  ).toEqual({ ...sequence, voiLUTSequenceApplied: false });
+  expect(view.getVOILUTState()).toEqual(sequence);
+  expect(property.getRGBTransferFunction(0)).toBe(original);
+  const custom = vtkColorTransferFunction.newInstance();
+  property.setRGBTransferFunction(0, custom);
+  expect(view.getVOILUTState('ct').voiLUTSequenceApplied).toBe(false);
+  expect(view.getVOILUTState('ct', {})).toEqual(sequence);
+  expect(property.getRGBTransferFunction(0)).toBe(custom);
+  expect(view.getVOILUTState('missing', {})).toBeUndefined();
 });
 
-afterEach(() => {
-  jest.restoreAllMocks();
-});
-
-describe('BaseVolumeViewport.getVOILUTState', () => {
-  it('returns the state of VOI_MODIFIED for the default volume', () => {
-    const viewport = legacyViewport({ voiLUT, voiLUTFunction: 'LINEAR_EXACT' });
-    let detail;
-    viewport.element.addEventListener(
-      Events.VOI_MODIFIED,
-      (evt) => (detail = evt.detail)
-    );
-
-    viewport.setVOI({ lower: 0, upper: 2 });
-
-    expect(viewport.getVOILUTState()).toEqual({
-      VOILUTFunction: 'LINEAR_EXACT',
-      voiLUTSequenceApplied: true,
-    });
-    expect(viewport.getVOILUTState(volumeId)).toEqual({
-      VOILUTFunction: detail.VOILUTFunction,
-      voiLUTSequenceApplied: detail.voiLUTSequenceApplied,
-    });
+describe('3D renderer and the reported VOI state', () => {
+  it('rescales a sequence, allows choosing a window and puts the original nodes back on reset', () => {
+    const { view, ct } = makeViewport(VolumeViewport3D);
+    const curve = () => ct.actor.getProperty().getRGBTransferFunction(0);
+    applyVolume3DAppearance(ct);
+    expect(curve().getRedValue(1)).toBeCloseTo(64 / 255);
+    applyVolume3DAppearance(ct, { voiRange: { lower: 0, upper: 100 } });
+    expect(curve().getRedValue(50)).toBeCloseTo(64 / 255);
+    applyVolume3DAppearance(ct, { useVOILUTSequence: false });
+    expect(curve().getRedValue(1)).toBeCloseTo(0.5);
+    expect(view.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+    applyVolume3DAppearance(ct, {});
+    expect(curve().getRedValue(1)).toBeCloseTo(64 / 255);
+    expect(view.getVOILUTState()).toEqual(sequence);
   });
 
-  it('returns the state at mount, before any setVOI or VOI_MODIFIED', () => {
-    const viewport = legacyViewport({ voiLUT });
-    const [entry] = viewport.getActors();
-    entry.actor = mockLoadedActor({ volumeId, curve: true });
-
-    viewport._recordVolumeVOICurves(viewport.getActors());
-
-    expect(viewport.getVOILUTState()).toEqual({
-      VOILUTFunction: 'LINEAR',
-      voiLUTSequenceApplied: true,
-    });
-  });
-
-  it('reports each volume by the curve on its own actor', () => {
-    const viewport = legacyViewport({ voiLUT }, ['A', 'B']);
-
-    viewport.setVOI({ lower: 0, upper: 2 }, 'A');
-    viewport.setVOI({ lower: 0, upper: 2 }, 'B');
-    // What setProperties({ useVOILUTSequence: false }, 'B') does: a
-    // viewport-wide flag, and a new transfer function for B only.
-    viewport.useVOILUTSequence = false;
-    viewport.setVOI({ lower: 0, upper: 2 }, 'B');
-
-    expect(viewport.getVOILUTState('A').voiLUTSequenceApplied).toBe(true);
-    expect(viewport.getVOILUTState('B').voiLUTSequenceApplied).toBe(false);
-  });
-
-  it('returns undefined for a volume that the viewport does not hold', () => {
-    const viewport = legacyViewport({ voiLUT });
-
-    expect(viewport.getVOILUTState('other')).toBeUndefined();
-  });
-
-  it('reports a sequence that a load callback replaced as not applied', async () => {
-    const viewport = legacyViewport({ voiLUT }, ['A']);
-    viewport.volumeVOIShapes.set('B', { shape: { voiLUT }, loaded: true });
-    viewport.volumeVOIShapes.set('C', { shape: { voiLUT }, loaded: true });
-    const applied = [];
-    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      applied.push(evt.detail.voiLUTSequenceApplied)
-    );
-    const colormap = ({ volumeActor }) =>
-      volumeActor
-        .getProperty()
-        .setRGBTransferFunction(0, vtkColorTransferFunction.newInstance());
-
-    await viewport.addVolumes([
-      { volumeId: 'B', curve: true, visibility: true },
-      { volumeId: 'C', curve: true, visibility: true, callback: colormap },
-    ]);
-
-    expect(applied).toEqual([true, false]);
-  });
-
-  it('shows the function of the file after setVolumes replaces a volume', async () => {
-    cache.getVolume.mockImplementation((id) =>
-      cachedVolume(id, [
-        { windowWidth: 2, windowCenter: 1, voiLUTFunction: 'LINEAR_EXACT' },
-      ])
-    );
-    const viewport = legacyViewport({ voiLUT, voiLUTFunction: 'SIGMOID' });
-    viewport.setVOILUTFunction('SAMPLED_SIGMOID');
-    const seen = [];
-    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      seen.push([
-        evt.detail.VOILUTFunction,
-        viewport.getVOILUTState(evt.detail.volumeId).VOILUTFunction,
-      ])
-    );
-
-    await viewport.setVolumes([{ volumeId: 'B' }]);
-
-    expect(seen).toEqual([['LINEAR_EXACT', 'LINEAR_EXACT']]);
-  });
-});
-
-describe('BaseVolumeViewport.getProperties', () => {
-  it('reads the window from the curve that the actor holds', () => {
-    const viewport = legacyViewport({ voiLUT, voiLUTFunction: 'SIGMOID' });
-    const [entry] = viewport.getActors();
-    entry.actor = mockLoadedActor({ volumeId, curve: true });
-    viewport._recordVolumeVOICurves([entry]);
-    // A sequence curve is not a sigmoid, even when the file says SIGMOID.
-    viewport.useVOILUTSequence = false;
-
-    expect(viewport.getProperties().voiRange).toEqual({ lower: 0, upper: 2 });
-
-    // A sigmoid curve is decoded, even when the application asks for LINEAR.
-    const sigmoid = createSigmoidRGBTransferFunction({ lower: 0, upper: 100 });
-    entry.actor.getProperty().setRGBTransferFunction(0, sigmoid);
-    viewport.volumeVOICurveApplied.set(volumeId, 'sigmoid');
-    viewport.viewportProperties.VOILUTFunction = 'LINEAR';
-
-    const { lower, upper } = viewport.getProperties().voiRange;
-    expect(lower).toBeCloseTo(0);
-    expect(upper).toBeCloseTo(100);
+  it('keeps the curve of the file until the user chooses a different function', () => {
+    const { view, pt } = makeViewport(VolumeViewport3D);
+    const curve = () => pt.actor.getProperty().getRGBTransferFunction(0);
+    applyVolume3DAppearance(pt);
+    expect(curve().getSize()).toBeGreaterThan(2);
+    applyVolume3DAppearance(pt, { voiLUTFunction: 'LINEAR' });
+    expect(curve().getSize()).toBe(2);
+    expect(view.getVOILUTState('pt-volume').VOILUTFunction).toBe('LINEAR');
+    applyVolume3DAppearance(pt, {});
+    expect(view.getVOILUTState('pt-volume')).toEqual(sigmoid);
+    expect(curve().getSize()).toBeGreaterThan(2);
   });
 });
 
-describe('VolumeViewport.resetProperties', () => {
-  it('drops the choice of the application next to a segmentation', async () => {
-    cache.getVolume.mockImplementation((id) =>
-      cachedVolume(id, [{ windowWidth: 400, windowCenter: 40 }])
-    );
-    const viewport = legacyViewport({}, [volumeId], VolumeViewport);
-    viewport.resetCamera = () => true;
-    const actors = viewport.getActors();
-    actors[0].actor = mockLoadedActor({ volumeId });
-    actors.push({
-      uid: 'seg',
-      referencedId: 'labelmap',
-      representationUID: 'seg-labelmap',
-      actor: vtkVolume.newInstance(),
-    });
-    viewport.setVOILUTFunction('SAMPLED_SIGMOID', volumeId);
-    const events = [];
-    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      events.push(evt.detail)
-    );
+describe('The appearance that a 3D volume remembers', () => {
+  it('has the colours of a preset in place of the sequence of the file', () => {
+    const { ct } = makeViewport(VolumeViewport3D);
 
-    viewport.resetProperties();
-
-    expect(viewport.getVOILUTState()).toEqual({
-      VOILUTFunction: 'LINEAR',
+    applyVolume3DAppearance(ct);
+    expect(readVolume3DVOILUTState(ct, {})).toEqual(sequence);
+    expect(readVolume3DVOILUTState(ct, { preset: 'CT-Bone' })).toEqual({
+      ...sequence,
       voiLUTSequenceApplied: false,
     });
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      VOILUTFunction: 'LINEAR',
-      voiLUTSequenceApplied: false,
-      range: { lower: -160, upper: 239 },
-    });
-
-    // Without VOI metadata the range waits for the middle slice. A volume that
-    // leaves the viewport during the wait gets no event.
-    jest.spyOn(cache, 'getImage').mockReturnValue({
-      voxelManager: { getMinMax: () => ({ min: 0, max: 10 }) },
-    });
-    cache.getVolume.mockImplementation((id) => ({
-      ...cachedVolume(id),
-      imageIds: ['fake:1'],
-      referencedImageIds: ['fake:1'],
-    }));
-    viewport.resetProperties();
-    actors[0] = { ...actors[0], actor: vtkVolume.newInstance() };
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(events).toHaveLength(1);
   });
 
-  it('finishes a reset without VOI metadata when the middle slice loads', async () => {
-    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-    jest.spyOn(cache, 'getImage').mockReturnValue({
-      voxelManager: { getMinMax: () => ({ min: 0, max: 10 }) },
-    });
-    cache.getVolume.mockImplementation((id) => ({
-      ...cachedVolume(id),
-      imageIds: ['fake:1'],
-      referencedImageIds: ['fake:1'],
-    }));
-    const viewport = legacyViewport({}, [volumeId], VolumeViewport);
-    viewport.resetCamera = () => true;
-    viewport.getActors()[0].actor = mockLoadedActor({ volumeId });
-    const ranges = [];
-    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      ranges.push(evt.detail.range)
+  it('is built anew after it was forgotten, also where nothing differs', () => {
+    const { ct } = makeViewport(VolumeViewport3D);
+    const property = ct.actor.getProperty();
+
+    applyVolume3DAppearance(ct);
+    // The application changes the curve, which no appearance knows about.
+    property.setRGBTransferFunction(0, vtkColorTransferFunction.newInstance());
+
+    const replaced = property.getRGBTransferFunction(0);
+
+    applyVolume3DAppearance(ct);
+    expect(property.getRGBTransferFunction(0)).toBe(replaced);
+    forgetVolume3DAppearance(ct);
+    applyVolume3DAppearance(ct);
+    expect(property.getRGBTransferFunction(0)).not.toBe(replaced);
+    expect(property.getRGBTransferFunction(0).getRedValue(1)).toBeCloseTo(
+      64 / 255
     );
-
-    viewport.resetProperties();
-    // A property that does not change the VOI does not stop the reset.
-    viewport.setProperties({ sharpening: 0 });
-    await flush();
-
-    expect(ranges).toEqual([{ lower: 0, upper: 10 }]);
-
-    // A VOI change during the wait wins over the late default range.
-    viewport.resetProperties();
-    viewport.setProperties({ voiRange: { lower: 5, upper: 6 } });
-    await flush();
-
-    expect(ranges).toEqual([
-      { lower: 0, upper: 10 },
-      { lower: 5, upper: 6 },
-    ]);
-    expect(viewport.getProperties().voiRange).toEqual({ lower: 5, upper: 6 });
   });
+});
 
-  it('puts the sequence back after useVOILUTSequence: false', () => {
-    // The sequence of the file, as the image loader caches it.
-    jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
-    cache.getVolume.mockImplementation((id) => ({
-      ...cachedVolume(id),
-      imageIds: ['fake:1'],
-    }));
-    const viewport = legacyViewport({ voiLUT }, [volumeId], VolumeViewport);
-    viewport.resetCamera = () => true;
-    const [entry] = viewport.getActors();
-    entry.actor = mockLoadedActor({ volumeId, curve: true });
-    viewport._recordVolumeVOICurves([entry]);
-    viewport.setProperties({ useVOILUTSequence: false });
-    expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
-    const events = [];
-    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      events.push(evt.detail.voiLUTSequenceApplied)
+describe('3D appearance changes preserve the complete colour transform', () => {
+  const voiRange = { lower: 0, upper: 1000 };
+  const sample = (actor, x) => {
+    const tf = actor.getProperty().getRGBTransferFunction(0);
+    return [tf.getRedValue(x), tf.getGreenValue(x), tf.getBlueValue(x)];
+  };
+
+  it('keeps inversion when replacing the VOI curve in either direction', () => {
+    const rendering = makeRendering('ct', { defaultVOIRange: voiRange });
+    applyVolume3DAppearance(rendering);
+    for (const voiLUTFunction of ['SIGMOID', 'LINEAR']) {
+      const props = { voiRange, invert: true, voiLUTFunction };
+      applyVolume3DAppearance(rendering, props);
+      const fresh = makeRendering('fresh');
+      applyVolume3DAppearance(fresh, props);
+      expect(sample(rendering.actor, 0)[0]).toBeGreaterThan(0.8);
+      expect(sample(rendering.actor, 1000)[0]).toBeLessThan(0.2);
+      expect(sample(rendering.actor, 250)).toEqual(sample(fresh.actor, 250));
+    }
+  });
+  it('keeps the selected colormap through a VOI change, including invert', () => {
+    const rendering = makeRendering('ct', { defaultVOIRange: voiRange });
+    const props = {
+      voiRange,
+      colormap: { name: 'hsv' },
+      voiLUTFunction: 'LINEAR',
+    };
+    applyVolume3DAppearance(rendering, props);
+    const before = sample(rendering.actor, 250);
+    expect(Math.max(...before) - Math.min(...before)).toBeGreaterThan(0.9);
+    applyVolume3DAppearance(rendering, { ...props, voiLUTFunction: 'SIGMOID' });
+    expect(sample(rendering.actor, 250)).toEqual(before);
+    applyVolume3DAppearance(rendering, { ...props, invert: true });
+    sample(rendering.actor, 250).forEach((v, i) =>
+      expect(v).toBeCloseTo(1 - before[i])
     );
-
-    viewport.resetProperties();
-
-    expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
-    expect(events).toEqual([true]);
   });
-
-  it('does not put the nodes of an earlier series on the reset curve', async () => {
-    // The sequence of the second series, as the image loader caches it.
-    jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
-    cache.getVolume.mockImplementation((id) => ({
-      ...cachedVolume(id),
-      imageIds: id === 'MR' ? ['fake:1'] : [],
-    }));
-    const viewport = legacyViewport({}, []);
-
-    await viewport.setVolumes([{ volumeId: 'CT' }], false, true);
-    await viewport.setVolumes([{ volumeId: 'MR', curve: true }], false, true);
-    const [entry] = viewport.getActors();
-    viewport._resetVolumeVOI(entry, 'MR', cache.getVolume('MR'));
-
-    const transferFunction = entry.actor
-      .getProperty()
-      .getRGBTransferFunction(0);
-    expect(viewport.getVOILUTState('MR').voiLUTSequenceApplied).toBe(true);
-    expect(transferFunction.getRange()).toEqual([0, 2]);
+  it('maps a threshold to distinct colors without changing the public range', () => {
+    const rendering = makeRendering('ct');
+    const props = {
+      voiRange: { lower: 100, upper: 100 },
+      colormap: { name: 'Grayscale' },
+    };
+    applyVolume3DAppearance(rendering, props);
+    expect(sample(rendering.actor, 90)).toEqual([0, 0, 0]);
+    expect(sample(rendering.actor, 110)).toEqual([1, 1, 1]);
+    expect(rendering.appliedAppearance.voiRange).toEqual({
+      lower: 100,
+      upper: 100,
+    });
   });
 });

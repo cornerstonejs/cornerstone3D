@@ -2,6 +2,12 @@
  * Cornerstone Core events
  */
 enum Events {
+  /** A memo was restored. These wire names also serve existing Tools clients. */
+  HISTORY_UNDO = 'CORNERSTONE_TOOLS_HISTORY_UNDO',
+  HISTORY_REDO = 'CORNERSTONE_TOOLS_HISTORY_REDO',
+  /** Availability changed, including a changed edit restriction. */
+  UNDO_STATE_CHANGED = 'CORNERSTONE_TOOLS_UNDO_STATE_CHANGED',
+
   /**
    * ERROR CODES
    */
@@ -34,25 +40,18 @@ enum Events {
    */
   CAMERA_RESET = 'CORNERSTONE_CAMERA_RESET',
   /**
-   * Triggers on the HTML element when viewport modifies its VOI
+   * Triggers on the HTML element of a viewport when the appearance of one of
+   * its display sets changes: the window, invert, colormap, opacity,
+   * visibility, blend mode, preset, interpolation, sharpening, smoothing,
+   * slab thickness or any other key of the appearance of its family. It
+   * fires once per change, with the keys that changed and the `cause`:
+   * `'mount'`, `'edit'`, `'reset'` or `'default'`. The layer of a
+   * segmentation fires nothing.
    *
-   * Make use of {@link EventTypes.VoiModifiedEvent | VoiModified Event Type } for typing your event listeners for VOI_MODIFIED event,
-   * and see what event detail is included in {@link EventTypes.VoiModifiedEventDetail | VoiModified Event Detail }
+   * Make use of {@link EventTypes.DisplaySetAppearanceChangedEvent | DisplaySetAppearanceChanged Event Type } for typing your event listeners for DISPLAY_SET_APPEARANCE_CHANGED event,
+   * and see what event detail is included in {@link EventTypes.DisplaySetAppearanceChangedEventDetail | DisplaySetAppearanceChanged Event Detail }
    */
-  VOI_MODIFIED = 'CORNERSTONE_VOI_MODIFIED',
-  /**
-   * Triggers on the HTML element when viewport modifies its preset (used in volume viewport 3D)
-   *
-   * Make use of {@link EventTypes.PresetModifiedEvent | PresetModified Event Type } for typing your event listeners for PRESET_MODIFIED event,
-   */
-  PRESET_MODIFIED = 'CORNERSTONE_VIEWPORT_RENDERING_PRESET_MODIFIED',
-  /**
-   * Triggers on the HTML element when viewport modifies its display area
-   *
-   * Make use of {@link EventTypes.DisplayAreaModifiedEvent | DisplayAreaModified Event Type } for typing your event listeners for DISPLAY_AREA_MODIFIED event,
-   * and see what event detail is included in {@link EventTypes.DisplayAreaModifiedEventDetail | DisplayAreaModified Event Detail }
-   */
-  DISPLAY_AREA_MODIFIED = 'CORNERSTONE_DISPLAY_AREA_MODIFIED',
+  DISPLAY_SET_APPEARANCE_CHANGED = 'CORNERSTONE_DISPLAY_SET_APPEARANCE_CHANGED',
   /**
    * Triggers on the eventTarget when the element is disabled
    *
@@ -94,8 +93,11 @@ enum Events {
    */
   IMAGE_VOLUME_MODIFIED = 'CORNERSTONE_IMAGE_VOLUME_MODIFIED',
   /**
-   * Triggers on the eventTarget when the image volume loading is completed and all
-   * frames are loaded and inserted into a volume.
+   * Triggers on the eventTarget at the end of each load of a streaming volume,
+   * also when images failed. `volume.loadStatus.loaded` is true only when every
+   * image is there. Add the listener before the load starts: the event is not
+   * repeated for a later one, and a load of cached images ends inside
+   * `volume.load()`. A cancelled load triggers `IMAGE_VOLUME_LOADING_CANCELLED`.
    *
    * Make use of {@link EventTypes.ImageVolumeLoadingCompletedEvent | ImageVolumeLoadingCompleted Event Type } for typing your
    * event listeners for IMAGE_VOLUME_LOADING_COMPLETED event, and see what event detail is included
@@ -130,10 +132,6 @@ enum Events {
    * and see what event detail is included in {@link EventTypes.ImageLoadedFailedEventDetail | ImageLoadedFailed Event Detail }
    */
   IMAGE_LOAD_FAILED = 'CORNERSTONE_IMAGE_LOAD_FAILED',
-  /**
-   * Triggers on element when a new voluem is set on the volume viewport
-   */
-  VOLUME_VIEWPORT_NEW_VOLUME = 'CORNERSTONE_VOLUME_VIEWPORT_NEW_VOLUME',
 
   /**
    * Triggers on the eventTarget when the volume has successfully loaded by volumeLoaders
@@ -185,29 +183,19 @@ enum Events {
    */
   VOLUME_TEXTURE_LIMITS_CHANGED = 'CORNERSTONE_VOLUME_TEXTURE_LIMITS_CHANGED',
   /**
-   * Triggers on the element when a new image is set on the stackViewport
+   * Triggers on the element when a viewport shows another image of its source
+   * display set: another image of a stack, another slice of a volume or
+   * another frame of a video. A planar viewport fires it once at a mount, for
+   * what the mount shows, and once for each change of what is on display. A
+   * video viewport fires it for each frame while it plays and for the frame
+   * of a seek. An overlay, such as a labelmap, fires nothing. The detail has
+   * the same keys in every mode.
    *
-   * Make use of {@link EventTypes.StackNewImageEvent | StackNewImage Event Type } for typing your event listeners for STACK_NEW_IMAGE event,
-   * and see what event detail is included in {@link EventTypes.StackNewImageEventDetail | StackNewImage Event Detail }
+   * Make use of {@link EventTypes.NewImageEvent | NewImage Event Type } for typing your event listeners for NEW_IMAGE event,
+   * and see what event detail is included in {@link EventTypes.NewImageEventDetail | NewImage Event Detail }
    */
-  STACK_NEW_IMAGE = 'CORNERSTONE_STACK_NEW_IMAGE',
+  NEW_IMAGE = 'CORNERSTONE_NEW_IMAGE',
 
-  /**
-   * Triggers on the element when a new image is set on the volumeViewport, this can be due to scrolling or other
-   * tools that change the camera position or focal point.
-   *
-   * Make use of {@link EventTypes.VolumeNewImageEvent | VolumeNewImage Event Type } for typing your event listeners for VOLUME_NEW_IMAGE event,
-   * and see what event detail is included in {@link EventTypes.VolumeNewImageEventDetail | VolumeNewImage Event Detail }
-   */
-  VOLUME_NEW_IMAGE = 'CORNERSTONE_VOLUME_NEW_IMAGE',
-
-  /**
-   * Triggers on the element when a new image is about to be set on the stackViewport, pre display
-   *
-   * Make use of {@link EventTypes.PreStackNewImageEvent | PreStackNewImage Event Type } for typing your event listeners for PRE_STACK_NEW_IMAGE event,
-   * and see what event detail is included in {@link EventTypes.PreStackNewImageEventDetail | PreStackNewImage Event Detail }
-   */
-  PRE_STACK_NEW_IMAGE = 'CORNERSTONE_PRE_STACK_NEW_IMAGE',
   /**
    * Triggers on the element when the viewport's image has calibrated its pixel spacings
    *
@@ -217,23 +205,33 @@ enum Events {
   IMAGE_SPACING_CALIBRATED = 'CORNERSTONE_IMAGE_SPACING_CALIBRATED',
 
   /**
-   * Triggers on the event target when a new stack is set on its stack viewport.
-   * Make use of {@link EventTypes.StackViewportNewStack | StackViewportNewStack Event Type } for typing your event listeners for VIEWPORT_NEW_IMAGE_SET event,
-   * and see what event detail is included in {@link EventTypes.StackViewportNewStackEventDetail | StackViewportNewStack Event Detail }
+   * Triggers on the element once for each committed `setDisplaySets`,
+   * `addDisplaySet` and `removeDisplaySet` of a viewport of any family, for
+   * an overlay as well as for the source. A call is committed when its data
+   * is loaded and bound and the getters of the viewport answer for the new
+   * display sets; a call that a newer `setDisplaySets` supersedes, or that
+   * fails, fires nothing. `detail.sourceChanged` is false when only an
+   * overlay came or went: a listener that cares only for the source returns
+   * early then.
+   *
+   * Make use of {@link EventTypes.DisplaySetsChangedEvent | DisplaySetsChanged Event Type } for typing your event listeners for DISPLAY_SETS_CHANGED event,
+   * and see what event detail is included in {@link EventTypes.DisplaySetsChangedEventDetail | DisplaySetsChanged Event Detail }
    */
-  VIEWPORT_NEW_IMAGE_SET = 'CORNERSTONE_VIEWPORT_NEW_IMAGE_SET',
+  DISPLAY_SETS_CHANGED = 'CORNERSTONE_DISPLAY_SETS_CHANGED',
 
   /**
-   * Triggers on the element when the underlying StackViewport is scrolled.
-   * Make use of {@link EventTypes.StackViewportScroll | StackViewportScroll Event Type } for typing your event listeners for STACK_VIEWPORT_SCROLL event,
-   * and see what event detail is included in {@link EventTypes.StackViewportScrollEventDetail | StackViewportScroll Event Detail }
+   * Triggers when a scroll without `loop` stops at the first or the last
+   * position short of the position it asked for: an image of a stack, a
+   * slice of a volume along the view in any orientation, a slab with
+   * `scrollSlabs`, or a frame of a video. `utilities.scroll` and `scroll()`
+   * of a planar and of a video viewport fire it, after the viewport moved,
+   * once on the element of the viewport and once on the eventTarget. A
+   * scroll inside the range fires NEW_IMAGE and CAMERA_MODIFIED, not this.
+   *
+   * Make use of {@link EventTypes.ScrollOutOfBoundsEvent | ScrollOutOfBounds Event Type } for typing your event listeners for SCROLL_OUT_OF_BOUNDS event,
+   * and see what event detail is included in {@link EventTypes.ScrollOutOfBoundsEventDetail | ScrollOutOfBounds Event Detail }
    */
-  STACK_VIEWPORT_SCROLL = 'CORNERSTONE_STACK_VIEWPORT_SCROLL',
-
-  /**
-   * Triggers when the scroll function is called with a delta that is out of bounds in the stack viewport.
-   */
-  STACK_SCROLL_OUT_OF_BOUNDS = 'STACK_SCROLL_OUT_OF_BOUNDS',
+  SCROLL_OUT_OF_BOUNDS = 'CORNERSTONE_SCROLL_OUT_OF_BOUNDS',
 
   /**
    * Triggers on the eventTarget when a new geometry is added to the geometry cache
@@ -244,33 +242,10 @@ enum Events {
   GEOMETRY_CACHE_GEOMETRY_REMOVED = 'CORNERSTONE_GEOMETRY_CACHE_GEOMETRY_REMOVED',
 
   /**
-   * Triggers when the scroll function is called with a delta that is out of bounds.
-   * This is usually for signaling that the user may want a different volume for partially loaded volumes which is meant to optimize memory.
-   */
-  VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS = 'VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS',
-
-  /**
-   * Triggers when the scroll function is called on a volume.
-   */
-  VOLUME_VIEWPORT_SCROLL = 'VOLUME_VIEWPORT_SCROLL',
-
-  /**
-   * Triggers when the clipping planes has been updated
-   */
-  CLIPPING_PLANES_UPDATED = 'CORNERSTONE_CLIPPING_PLANES_UPDATED',
-
-  /**
    * Triggers when the webworker has made progress
    * You should use it with a workerType to indicate the type of worker that is making progress
    */
   WEB_WORKER_PROGRESS = 'CORNERSTONE_WEB_WORKER_PROGRESS',
-
-  /**
-   * Triggers on the HTML element when viewport modifies its colormap
-   * Make use of {@link EventTypes.ColormapModifiedEvent | ColormapModified Event Type } for typing your event listeners for COLORMAP_MODIFIED event,
-   * and see what event detail is included in {@link EventTypes.ColormapModifiedEventDetail | ColormapModified Event Detail }
-   */
-  COLORMAP_MODIFIED = 'CORNERSTONE_COLORMAP_MODIFIED',
 
   /**
    * Dynamic image volume dimension group number changed
@@ -279,24 +254,23 @@ enum Events {
   DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED = 'DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED',
 
   /**
-   * Dynamic image volume time point index changed
-   * The first timepoint index is 0
-   * @deprecated use DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED instead
-   */
-  DYNAMIC_VOLUME_TIME_POINT_INDEX_CHANGED = 'DYNAMIC_VOLUME_TIME_POINT_INDEX_CHANGED',
-
-  /**
    * Dynamic image volume dimension group loaded
    * The first dimension group number is 1
    */
   DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED = 'DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED',
 
   /**
-   * Dynamic image volume time point loaded
-   * The first timepoint starts at 0
-   * @deprecated use DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED instead
+   * Triggers on the element of a planar viewport and on the eventTarget when
+   * the dimension group that the viewport shows of a dynamic (4D) volume
+   * changes: by its own dimension group (`setViewReference({
+   * dimensionGroupNumber })`, `setViewState({ dimensionGroupNumber })`,
+   * `resetViewState()`), or by the dimension group of the volume while the
+   * viewport has none of its own. The first dimension group number is 1.
+   *
+   * Make use of {@link EventTypes.ViewportDimensionGroupChangedEvent | ViewportDimensionGroupChanged Event Type } for typing your event listeners for VIEWPORT_DIMENSION_GROUP_CHANGED event,
+   * and see what event detail is included in {@link EventTypes.ViewportDimensionGroupChangedEventDetail | ViewportDimensionGroupChanged Event Detail }
    */
-  DYNAMIC_VOLUME_TIME_POINT_LOADED = 'DYNAMIC_VOLUME_TIME_POINT_LOADED',
+  VIEWPORT_DIMENSION_GROUP_CHANGED = 'CORNERSTONE_VIEWPORT_DIMENSION_GROUP_CHANGED',
 
   /**
    * Triggers on the eventTarget when a geometry has successfully loaded by geometryLoaders
@@ -323,11 +297,6 @@ enum Events {
   GEOMETRY_LOADED_FAILED = 'GEOMETRY_LOADED_FAILED',
 
   /**
-   * Triggers on the viewport's element when the actors are changed via set operator
-   */
-  ACTORS_CHANGED = 'CORNERSTONE_ACTORS_CHANGED',
-
-  /**
    * Triggers on the eventTarget after the global render backend changes
    * (setRenderBackend, or a deprecated CPU-rendering toggle that changed the
    * effective backend). Detail: `{ previous, current, effectiveBackend, reason }`.
@@ -346,8 +315,38 @@ enum Events {
   /**
    * Triggers on the eventTarget when a previously lost WebGL context is
    * restored by the browser. Detail: `{ renderingEngineId, contextIndex }`.
+   *
+   * Before this event fires, cornerstone drops every GL object of that
+   * context (programs, buffers, 2D and 3D textures, framebuffers). Right after
+   * it, the rendering engine renders once every viewport that draws through
+   * that context, and that render builds the GL objects again from the images,
+   * volumes and actors in memory. An application no longer has to render,
+   * reload images or volumes, or recreate viewports to get the picture back.
+   *
+   * An application still has to restore what cornerstone does not own: GL
+   * objects it made itself in that context, and anything it changed when
+   * WEBGL_CONTEXT_LOST fired. Cornerstone does not change the render backend:
+   * if contexts keep getting lost, the application decides whether to call
+   * setRenderBackend('cpu').
    */
   WEBGL_CONTEXT_RESTORED = 'CORNERSTONE_WEBGL_CONTEXT_RESTORED',
+
+  /**
+   * Triggers on the eventTarget, at most once for each GPU memory failure,
+   * when a WebGL context whose loss `GPU_MEMORY_FAILURE` reported did not
+   * come back: it is still lost after ten seconds in which the page was
+   * visible and WebGL was available to the site, counted from the switch of
+   * automatic planar views to Canvas (two seconds after the loss) or from the
+   * end of a wait for WebGL. The page must reload to draw with WebGL there
+   * again. The detail is that failure with `mustReload: true`
+   * (`WebGLContextRestoreTimeoutEventDetail`), and `getLastGpuMemoryFailure()`
+   * returns it. A context that comes back later still draws, and
+   * WEBGL_CONTEXT_RESTORED fires: an application then withdraws its offer to
+   * reload.
+   *
+   * @experimental It may change in a future release.
+   */
+  WEBGL_CONTEXT_RESTORE_TIMEOUT = 'CORNERSTONE_WEBGL_CONTEXT_RESTORE_TIMEOUT',
 
   /**
    * Triggers on the eventTarget when a large GPU allocation fails: a context
@@ -355,7 +354,7 @@ enum Events {
    * The detail holds the failure, the record and a suggested limit, which
    * Cornerstone3D does not apply. See `GpuMemoryFailureEventDetail`.
    *
-   * @experimental It may change in a later 5.x version.
+   * @experimental It may change in a future release.
    */
   GPU_MEMORY_FAILURE = 'CORNERSTONE_GPU_MEMORY_FAILURE',
 
@@ -364,7 +363,7 @@ enum Events {
    * `resetGpuMemoryLimit` runs. `VOLUME_TEXTURE_LIMITS_CHANGED` follows.
    * See `GpuMemoryLimitChangedEventDetail`.
    *
-   * @experimental It may change in a later 5.x version.
+   * @experimental It may change in a future release.
    */
   GPU_MEMORY_LIMIT_CHANGED = 'CORNERSTONE_GPU_MEMORY_LIMIT_CHANGED',
 
@@ -372,7 +371,7 @@ enum Events {
    * Triggers on the eventTarget when a calibration run ends with a result.
    * See `GpuMemoryCalibratedEventDetail`.
    *
-   * @experimental It may change in a later 5.x version.
+   * @experimental It may change in a future release.
    */
   GPU_MEMORY_CALIBRATED = 'CORNERSTONE_GPU_MEMORY_CALIBRATED',
 
@@ -381,15 +380,19 @@ enum Events {
    * allocations start to wait, and again when the wait ends, in every open
    * tab of the site. See `WebGLAvailabilityChangedEventDetail`.
    *
-   * @experimental It may change in a later 5.x version.
+   * @experimental It may change in a future release.
    */
   WEBGL_AVAILABILITY_CHANGED = 'CORNERSTONE_WEBGL_AVAILABILITY_CHANGED',
 
   /**
-   * Triggers on the eventTarget when a GenericViewport render path throws
-   * while mounting or rendering data. Like WEBGL_CONTEXT_LOST this is a
-   * degradation signal for applications; no automatic backend switch happens.
-   * Detail: `{ renderingEngineId, viewportId, dataId, error }`.
+   * Triggers on the eventTarget when a BaseViewport render path throws
+   * while mounting or rendering data, and when the draw of a viewport throws,
+   * for example because a shader does not compile. An error that repeats
+   * triggers it once. After a failed WebGL draw, a planar viewport with the
+   * 'auto' render backend draws on the canvas until `retryGpu()`. Another
+   * viewport keeps its last picture.
+   * Detail: `{ renderingEngineId, viewportId, displaySetId, error }`, with no
+   * `displaySetId` for a failed draw.
    */
   RENDER_PATH_ERROR = 'CORNERSTONE_RENDER_PATH_ERROR',
 
@@ -402,6 +405,19 @@ enum Events {
    * overlays. Detail: `{ renderingEngineId, viewportId }`.
    */
   RENDERING_PIPELINE_CHANGED = 'CORNERSTONE_RENDERING_PIPELINE_CHANGED',
+
+  /**
+   * Triggers on the viewport element and on the eventTarget when the render
+   * plan of one layer of a planar viewport changes
+   * (`PlanarViewport.getRenderPlan`): how one plane of it is read
+   * (`reslice`), its slab, what draws it, its render backend or the reason.
+   * A turn to a plane that is read another way (`'none'` to `'gather'`) and a
+   * new slab thickness change the entry too. It fires at most once for each
+   * layer in one pass of the render path decision, and also for a layer that
+   * was just added. Detail (`RenderPlanChangedEventDetail`): `{ renderingEngineId,
+   * viewportId, displaySetId, previous, current, reason }`.
+   */
+  RENDER_PLAN_CHANGED = 'CORNERSTONE_RENDER_PLAN_CHANGED',
 }
 
 export default Events;

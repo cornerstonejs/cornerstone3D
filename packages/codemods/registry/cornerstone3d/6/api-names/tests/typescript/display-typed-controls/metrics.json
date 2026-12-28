@@ -1,0 +1,100 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "ViewportDisplay.update: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "ViewportDisplay.setVisible: Choose an existing annotation, segmentation or segment. Use its display for shared changes or display.forViewport(viewport) for local changes. For bulk changes use batch. Initialize visibility on import for future records"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "ViewportDisplay.set: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "ViewportDisplay.update: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "representation: Use defaultRepresentation for the viewport default. Choose a representation on the item display for one segmentation. Omit a missing default rather than passing null"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "23",
+        "rule": "overrides: Use item.display.forViewport(viewport) for local appearance or restore a complete DisplaySnapshot. configure only accepts pane options"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "24",
+        "rule": "styles: Use item.display.forViewport(viewport) for local appearance or restore a complete DisplaySnapshot. configure only accepts pane options"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "25",
+        "rule": "collections: List the collections to admit, using edit or view. Leave an excluded collection out and check wildcard access"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "26",
+        "rule": "scope: Move rules to view.scope.configure(rules). Change one exception with view.scope.exclude(target) or view.scope.reset(target). An exclude list here replaced every exception, so keep only the exceptions this call meant. Use scope.annotation for measurements and scope.segmentation for all segmentation representations. Check which source and phase should match"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "drawTo: Omit a field to keep it in a patch. For replacement use restore with the intended settings. Do not substitute null for an omitted field"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "activeSegmentationId: Pass undefined to clear the brush target. Omitting the field keeps it in a patch"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "34",
+        "rule": "scope: Move rules to view.scope.configure(rules). Change one exception with view.scope.exclude(target) or view.scope.reset(target). An exclude list here replaced every exception, so keep only the exceptions this call meant"
+      },
+      "count": 1
+    }
+  ]
+}

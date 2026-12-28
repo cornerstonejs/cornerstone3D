@@ -30,7 +30,10 @@ const conversionPaths = new Map([
   ],
   [
     Enums.SegmentationRepresentations.Surface,
-    new Set([Enums.SegmentationRepresentations.Labelmap]),
+    new Set([
+      Enums.SegmentationRepresentations.Labelmap,
+      Enums.SegmentationRepresentations.Contour,
+    ]),
   ],
 ]);
 
@@ -50,13 +53,18 @@ function canComputeRequestedRepresentation(
   segmentationId: string,
   representationType: Enums.SegmentationRepresentations
 ): boolean {
-  const { representationData } = getSegmentation(segmentationId);
+  const mask = getSegmentation(segmentationId);
+  if (!mask) return false;
+  const { representationData, sourceRepresentation } = mask;
 
   const existingRepresentationTypes =
     getExistingRepresentationTypes(representationData);
 
-  return existingRepresentationTypes.some((existingRepresentationType) =>
-    canConvertFromTo(existingRepresentationType, representationType)
+  return existingRepresentationTypes.some(
+    (existingRepresentationType) =>
+      (!sourceRepresentation ||
+        existingRepresentationType === sourceRepresentation) &&
+      canConvertFromTo(existingRepresentationType, representationType)
   );
 }
 
@@ -100,7 +108,7 @@ function getExistingRepresentationTypes(
   return supportedTypes;
 }
 
-async function canConvertFromTo(fromRepresentationType, toRepresentationType) {
+function canConvertFromTo(fromRepresentationType, toRepresentationType) {
   return (
     conversionPaths.get(fromRepresentationType)?.has(toRepresentationType) ||
     false

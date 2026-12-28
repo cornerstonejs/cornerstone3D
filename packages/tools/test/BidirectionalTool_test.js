@@ -12,7 +12,6 @@ const {
   volumeLoader,
   metaData,
   eventTarget,
-  setVolumesForViewports,
 } = cornerstone3D;
 
 const { Events, ViewportType } = Enums;
@@ -84,7 +83,7 @@ describe('Cornerstone Tools: ', () => {
   it('Should successfully create a Bidirectional tool on a canvas with mouse drag - 512 x 128', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -108,10 +107,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -134,7 +132,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
@@ -201,7 +199,7 @@ describe('Cornerstone Tools: ', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -211,7 +209,7 @@ describe('Cornerstone Tools: ', () => {
   it('Should successfully create a bidirectional tool on a canvas with mouse drag Volume viewport - 512 x 128', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
     });
@@ -222,10 +220,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -248,7 +245,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 4];
         const index2 = [10, 1, 4];
@@ -315,11 +312,7 @@ describe('Cornerstone Tools: ', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        );
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]);
         vp.render();
       });
     } catch (e) {
@@ -330,7 +323,7 @@ describe('Cornerstone Tools: ', () => {
   it('Should successfully create a bidirectional tool and modify its handle', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -354,10 +347,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -383,7 +375,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         // Not not to move the handle too much since the length become width and it would fail
         const index1 = [50, 50, 0];
@@ -489,7 +481,7 @@ describe('Cornerstone Tools: ', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -499,7 +491,7 @@ describe('Cornerstone Tools: ', () => {
   it('Should successfully create a bidirectional tool and select but not move it', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -523,10 +515,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -552,7 +543,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -653,7 +644,7 @@ describe('Cornerstone Tools: ', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -663,7 +654,7 @@ describe('Cornerstone Tools: ', () => {
   it('Should successfully create a bidirectional tool and select AND move it', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -687,10 +678,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -751,7 +741,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -868,7 +858,7 @@ describe('Cornerstone Tools: ', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -878,7 +868,7 @@ describe('Cornerstone Tools: ', () => {
   it('Should successfully cancel drawing of a BidirectionalTool', function (done) {
     const element = testUtils.createViewports(renderingEngine, {
       viewportId,
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
     });
@@ -900,7 +890,7 @@ describe('Cornerstone Tools: ', () => {
 
     let p1, p2;
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [32, 32, 4];
       const index2 = [10, 1, 4];
 
@@ -964,10 +954,9 @@ describe('Cornerstone Tools: ', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -997,7 +986,7 @@ describe('Cornerstone Tools: ', () => {
     element.addEventListener(csToolsEvents.KEY_DOWN, cancelToolDrawing);
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);

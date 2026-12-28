@@ -21,6 +21,19 @@ describe('fidelityDetailsTextOf (FIDELITY-UI-5)', () => {
     expect(text).not.toMatch(/GPU|texture|HTJ2K|sample distance/i);
   });
 
+  it('gives only the reason for data that does not show', () => {
+    const message = 'Dimension group 9 cannot be shown.';
+
+    expect(
+      fidelityDetailsTextOf({
+        shownState: 'unavailable',
+        cause: 'memoryBudget',
+        magnitude: [1, 1, 1],
+        issues: [{ code: 'notEnoughTextureMemory', message }],
+      })
+    ).toBe(message);
+  });
+
   it('describes standing device reduction with magnitude and no wait', () => {
     const text = fidelityDetailsTextOf({
       cause: 'deviceTextureLimit',

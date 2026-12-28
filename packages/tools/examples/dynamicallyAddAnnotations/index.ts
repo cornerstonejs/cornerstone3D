@@ -1,16 +1,17 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   cache,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   AngleTool,
@@ -25,7 +26,7 @@ import {
 } from '@cornerstonejs/tools';
 import { createToolUI } from './toolSpecificUI';
 import addDropDownToToolbar from '../../../../utils/demo/helpers/addDropdownToToolbar';
-import { STACK_VIEWPORT_ID, VOLUME_VIEWPORT_ID } from './constants';
+import { ACQUISITION_VIEWPORT_ID, AXIAL_VIEWPORT_ID } from './constants';
 
 // This is for debugging purposes
 console.debug(
@@ -49,16 +50,19 @@ const { ViewportType } = Enums;
 const { MouseBindings } = cornerstoneTools.Enums;
 const renderingEngineId = 'myRenderingEngine';
 const toolGroupIds = new Set<string>();
+const stackDisplaySetId = 'dynamicallyAddAnnotations:stack';
+const volumeDisplaySetId = 'dynamicallyAddAnnotations:volume';
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 
 const viewportsInfo = [
   {
-    toolGroupId: 'STACK_TOOLGROUP_ID',
+    toolGroupId: 'ACQUISITION_TOOLGROUP_ID',
+    showsStack: true,
     viewportInput: {
-      viewportId: STACK_VIEWPORT_ID,
-      type: ViewportType.STACK,
+      viewportId: ACQUISITION_VIEWPORT_ID,
+      type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -66,10 +70,10 @@ const viewportsInfo = [
     },
   },
   {
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'AXIAL_TOOLGROUP_ID',
     viewportInput: {
-      viewportId: VOLUME_VIEWPORT_ID,
-      type: ViewportType.ORTHOGRAPHIC,
+      viewportId: AXIAL_VIEWPORT_ID,
+      type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -80,10 +84,8 @@ const viewportsInfo = [
 ];
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Dynamically Add Annotations',
-  'Enter the image coords or world coords and press Enter to add an annotation. (Left) Stack Viewport, (Right) Volume Viewport.' +
-    'These example provide canvas and image coordinates for the tools. Which internally convert to world coordinates. If you have the world' +
-    'coordinates, you can use them directly to add an annotation using each annotation static method.'
+  'Add annotations from coordinates',
+  'Enter image or world coordinates and press Enter. Compare the annotation on the source image and its reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -162,8 +164,8 @@ forms.forEach((form) => {
   demoToolbar.appendChild(form);
 });
 
-async function initializeVolumeViewport(
-  viewport: Types.IVolumeViewport,
+async function initializeAxialViewport(
+  viewport: PlanarViewport,
   volumeId: string,
   imageIds: string[]
 ) {
@@ -176,12 +178,15 @@ async function initializeVolumeViewport(
 
     // Set the volume to load
     volume.load();
+
+    displaySetRegistry.add(volumeDisplaySetId, { imageIds, volumeId });
   }
 
   // Set the volume on the viewport
-  await viewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  await viewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   return volume;
 }
@@ -209,20 +214,21 @@ async function initializeViewport(
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const viewport = <Types.IViewport>renderingEngine.getViewport(viewportId);
+  // Get the viewport that was created
+  const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
-  if (viewportInput.type === ViewportType.STACK) {
+  if (viewportInfo.showsStack) {
     // Set the stack on the viewport
-    (<Types.IStackViewport>viewport).setStack(imageIds);
-  } else if (viewportInput.type === ViewportType.ORTHOGRAPHIC) {
-    await initializeVolumeViewport(
-      viewport as Types.IVolumeViewport,
-      volumeId,
-      imageIds
-    );
+    displaySetRegistry.add(stackDisplaySetId, {
+      imageIds,
+    });
+
+    await viewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
   } else {
-    throw new Error('Invalid viewport type');
+    await initializeAxialViewport(viewport, volumeId, imageIds);
   }
 
   element.addEventListener('mousemove', (evt) => {

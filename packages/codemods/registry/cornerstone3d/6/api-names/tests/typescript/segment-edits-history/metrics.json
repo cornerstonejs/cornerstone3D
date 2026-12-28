@@ -1,0 +1,22 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "57",
+        "rule": "annotation.state.removeAnnotation: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "segmentation.helpers.moveSegmentToPrivateLabelmap: the move belongs to the latest undo step now. Undo takes both back in one press"
+      },
+      "count": 1
+    }
+  ]
+}

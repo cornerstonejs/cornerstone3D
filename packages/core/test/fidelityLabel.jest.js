@@ -15,4 +15,8 @@ describe('fidelityLabelOf', () => {
   it('uses Low Fidelity for a standing reduction', () => {
     expect(fidelityLabelOf('lossy')).toBe('Low Fidelity');
   });
+
+  it('names data that does not show at all', () => {
+    expect(fidelityLabelOf('unavailable')).toBe('Image Not Available');
+  });
 });

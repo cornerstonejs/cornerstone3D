@@ -1,0 +1,3610 @@
+import { announcePlanarImageOfNextSource } from './planarImageEvents';
+import {
+  dropAwaitedLayerImage,
+  getViewStateOfNextSource,
+} from './planarLayerImages';
+import {
+  CONTENT_MODE_MEMBER,
+  readContentMode,
+  type ViewportContentMode,
+} from '../../../internal/viewportContentMode';
+import { type CropPlane, updatePlanarCrop } from './planarCrop';
+import { canvasFrameReady } from '../../helpers/canvasRecovery';
+import type { VOILUTState } from '../../../types';
+import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
+import {
+  readVOILUTState,
+  type VOILUTDefaults,
+} from '../../helpers/planarImageRendering';
+import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
+import {
+  hasFailedDraw,
+  isWebGLUnavailable,
+  recordFailedDraw,
+  validateTextureMode,
+} from '../../../init';
+import { Events, ViewportStatus, ViewportType } from '../../../enums';
+import { PlanarRenderModeId } from './planarRenderModeIds';
+import { coreLog } from '../../../utilities/logger';
+import {
+  getRenderSurfaceForRenderMode,
+  isImageRenderMode,
+  isVolumeRenderMode,
+} from '../../helpers/renderBackendRegistry';
+import type {
+  ActorEntry,
+  CPUIImageData,
+  ICamera,
+  IImage,
+  IImageData,
+  IStackInput,
+  ImageActor,
+  Point2,
+  Point3,
+  ReferenceCompatibleOptions,
+  ReferenceViewableCheck,
+  ScrollOptions,
+  VOIRange,
+  ViewReference,
+  ViewReferenceSpecifier,
+} from '../../../types';
+import { isImageActor } from '../../../utilities/actorCheck';
+import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
+import type { PlaneRestriction } from '../../../types/IViewport';
+import { deepClone } from '../../../utilities/deepClone';
+import { deepEqual } from '../../../utilities/deepEqual';
+import { announceViewChange } from '../../../utilities/viewChangeBridge';
+import imageIdToURI from '../../../utilities/imageIdToURI';
+import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
+import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
+import { indexStackDimensionGroups } from '../../../utilities/getViewportDimensionGroup';
+import triggerEvent from '../../../utilities/triggerEvent';
+import eventTarget from '../../../eventTarget';
+import renderingEngineCache from '../../renderingEngineCache';
+import getDevicePixelSize from '../../helpers/getDevicePixelSize';
+import * as metaData from '../../../metaData';
+import type {
+  LoadedData,
+  MountedRendering,
+  ViewportDataBinding,
+} from '../ViewportArchitectureTypes';
+import BaseViewport from '../BaseViewport';
+import { noteMarkerLayout } from '../../helpers/orientationMarkerPlace';
+import { disableViewportWidgets } from '../viewportWidgets';
+import { isSegmentationOverlayData } from '../renderingFidelity';
+import type { ViewportWidget } from '../Volume3D/VolumeViewport3DTypes';
+import type { ViewReferenceContext } from '../viewReferenceCompatibility';
+import {
+  SLICE_BAND_MEMBER,
+  type SliceBand,
+} from '../../../utilities/sliceBand';
+import {
+  registerTemporaryDisplaySet,
+  getVolumeOrImageDisplaySet,
+} from '../displaySetAccess';
+import scrollViewport from '../viewportScroll';
+import { DefaultPlanarDataProvider } from './DefaultPlanarDataProvider';
+import { getPlanarWorldToIndexMatrix } from './planarImageData';
+import { createPlanarRenderPathResolver } from './PlanarRenderPathResolver';
+import { getShownSliceImageIds, getShownVolume } from '../volumeDimensionGroup';
+import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
+import {
+  getPlanarRotationAfterFlips,
+  normalizePlanarRotation,
+} from './planarViewFraming';
+import {
+  cloneDisplayArea,
+  createDefaultPlanarViewState,
+  normalizePlanarViewState,
+  withDisplayAreaFraming,
+} from './planarViewState';
+import {
+  normalizePlanarScale,
+  type PlanarScaleInput,
+} from './planarCameraScale';
+import {
+  getPlanarProjectionPan,
+  getPlanarProjectionScale,
+  getPlanarProjectionSnapshot,
+  getPlanarProjectionZoom,
+  type PlanarProjectionSnapshot,
+} from './planarProjectionAdapter';
+import {
+  getPlanarProjectionFallbackCanvasToWorld,
+  getPlanarProjectionFallbackViewStateWithPan,
+  getPlanarProjectionFallbackWorldToCanvas,
+} from './planarProjectionFallback';
+import { getPlanarViewStateCanvasDimensions } from './PlanarResolvedView';
+import PlanarViewResolver from './PlanarViewResolver';
+import PlanarDimensionGroup from './PlanarDimensionGroup';
+import PlanarToolImages from './PlanarToolImages';
+import PlanarCanvasLayers from './PlanarCanvasLayers';
+import PlanarRendererContent from './PlanarRendererContent';
+import PlanarDrawHolds from './PlanarDrawHolds';
+import PlanarVolumeMoves from './PlanarVolumeMoves';
+import PlanarGpuSlabHolds from './PlanarGpuSlabHolds';
+import PlanarLayerRouting from './PlanarLayerRouting';
+import PlanarWithheldSlabs from './PlanarWithheldSlabs';
+import PlanarRemounts from './PlanarRemounts';
+import PlanarDataLoader from './PlanarDataLoader';
+import PlanarOrientations from './PlanarOrientations';
+import PlanarSceneMounts from './PlanarSceneMounts';
+import type { PlanarScene } from './planarScene';
+import { getPlanarViewStateKeptThroughResize } from './planarResizeCamera';
+import { getReducedLabelmapLines } from './planarLabelmapFidelity';
+import { getChangedDefaultAppearanceKeys } from './planarVolumeDefaultAppearance';
+import { createPlanarReferenceViewableCheck } from './planarReferenceViewableCheck';
+import { createPlanarSliceBand } from './planarSliceBand';
+import {
+  getPlanarOpeningSlice,
+  getPlanarSliceOfTurnedView,
+  getPlanarViewStateOnVolumePath,
+} from './planarSliceState';
+import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
+import PlanarRequestedImage, {
+  getRequestedImageLoad,
+} from './PlanarRequestedImage';
+import PlanarRenderPathErrors from './PlanarRenderPathErrors';
+import {
+  drawWithoutShowing,
+  scheduleBeforeEngineFrame,
+} from './planarEngineFrames';
+import type {
+  PlanarRendering,
+  PlanarVtkFrameRendering,
+  PlanarVtkGpuVolumeSliceRendering,
+} from './planarRuntimeTypes';
+import type { FidelityDisplay } from '../../helpers/fidelityIndicator/displaySpacingOfViewport';
+import { type FidelityLine } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
+import PlanarMountedData from './PlanarMountedData';
+import type { PlanarDataBinding } from './PlanarMountedData';
+import PlanarMountRecords from './PlanarMountRecords';
+import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
+import PlanarViewReferenceController from './PlanarViewReferenceController';
+import { getOrientationOfReference } from './planarReferenceOrientation';
+import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
+import {
+  getMountedOptions,
+  localImage,
+  type OverlayOptions,
+  overlayDescriptor,
+  warnOfMountMode,
+} from './planarMountOptions';
+import { type PlanarDataLoad, withBestCachedImage } from './planarDataLoad';
+export type { PlanarReferenceContext } from './PlanarViewReferenceController';
+export { getRemountedViewPropOrder } from './planarViewPropOrder';
+export { CPU_SLAB_RETURN_DELAY_MS } from './PlanarGpuSlabHolds';
+import type {
+  PlanarViewState,
+  PlanarDisplaySetAppearance,
+  PlanarDataProvider,
+  PlanarDisplayArea,
+  PlanarEffectiveRenderMode,
+  PlanarOrientation,
+  PlanarPayload,
+  PlanarDisplaySetDescriptor,
+  PlanarMountOptions,
+  PlanarViewFraming,
+  PlanarViewFramingSelector,
+  PlanarViewportRenderContext,
+  PlanarViewportInput,
+  PlanarViewportInputOptions,
+  RenderPlanLayer,
+} from './PlanarViewportTypes';
+
+export type PlanarResetViewStateOptions = {
+  resetPan?: boolean;
+  resetZoom?: boolean;
+  resetOrientation?: boolean;
+  resetFlip?: boolean;
+  /**
+   * Turns the view back to rotation 0. True by default. With `false` the
+   * rotation stays, and a reset of the pan and the zoom fits the turned slice.
+   */
+  resetRotation?: boolean;
+  /**
+   * Puts the viewport back on the dimension group of its dynamic volume
+   * (`PlanarViewState.dimensionGroupNumber` undefined). True by default; a
+   * reset for a resize keeps the dimension group.
+   */
+  resetDimensionGroup?: boolean;
+};
+
+const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
+
+class PlanarViewport extends BaseViewport<
+  PlanarViewState,
+  PlanarDisplaySetAppearance,
+  PlanarViewportRenderContext,
+  PlanarViewFraming,
+  PlanarViewFramingSelector
+> {
+  readonly type = ViewportType.PLANAR;
+  readonly renderingEngineId: string;
+  readonly canvas: HTMLCanvasElement;
+  /** The x offset of the viewport in the offscreen canvas of a tiled engine. */
+  sx: number;
+  /** The y offset of the viewport in the offscreen canvas of a tiled engine. */
+  sy: number;
+  sWidth: number;
+  sHeight: number;
+  defaultOptions: PlanarViewportInputOptions;
+  suppressEvents = false;
+  /**
+   * The display area that `resetViewState` goes back to: the last one given
+   * with `storeAsInitialCamera: true`, in `defaultOptions` or in a view state
+   * patch.
+   */
+  private initialDisplayArea?: PlanarDisplayArea;
+  /** See `registerBeforeDrawTask`. */
+  private readonly beforeDrawTasks = new Set<() => void>();
+  /** Set when a render path draws in `render()` instead of the engine. */
+  private drewOutsideEngine = false;
+  /** See `setDisjointCrop`. */
+  private disjointCrop?: readonly CropPlane[];
+  /** The widgets that tools keep on the viewport, by id. */
+  protected readonly widgets = new Map<string, ViewportWidget>();
+  protected renderContext: PlanarViewportRenderContext;
+
+  // The parts. Each one owns its state; the viewport connects them. None asks
+  // the viewport before this constructor has ended, see `PlanarScene`.
+
+  /** What the parts ask alike, answered by the members that a subclass has. */
+  private readonly scene: PlanarScene = {
+    getBindings: () => this.bindings,
+    getBinding: (displaySetId) => this.getBinding(displaySetId),
+    getRole: (displaySetId) => this.getDisplaySetRole(displaySetId),
+    getCurrentBinding: () => this.getCurrentBinding(),
+    getCurrentRendering: () => this.getCurrentPlanarRendering(),
+    getViewState: () => this.viewState,
+    getRenderContext: () => this.renderContext,
+    isDestroyed: () => this.isDestroyed,
+  };
+  /** Which display set is the source, and what the bindings answer. */
+  private readonly mountedData = new PlanarMountedData({
+    ...this.scene,
+    getFirstBinding: () => this.getFirstBinding(),
+    getMountedVolumeId: (displaySetId) =>
+      this.mountRecords.getVolumeId(displaySetId),
+    promoteFirstDisplaySetToSource: () => this.promoteFirstDisplaySetToSource(),
+  });
+  /** What each mount read and chose. */
+  private readonly mountRecords = new PlanarMountRecords(this.scene);
+  /** The render path and the data of a mount. */
+  private readonly dataLoader: PlanarDataLoader;
+  /** What `setDisplaySets` does in order. */
+  private readonly sceneMounts: PlanarSceneMounts;
+  /** The images that tools lay over the picture. */
+  private readonly toolImages: PlanarToolImages;
+
+  /** Which layers a change moves to another render mode. */
+  private readonly layerRouting: PlanarLayerRouting;
+  /** The mounts in place that such a move makes. */
+  private readonly remounts: PlanarRemounts;
+  /** The requests to move from the images to their volume. */
+  private readonly volumeMoves = new PlanarVolumeMoves({
+    ...this.scene,
+    viewportId: this.id,
+    records: this.mountRecords,
+  });
+  /** The slab that a binding keeps until its remount. */
+  private readonly withheldSlabByBinding = new PlanarWithheldSlabs();
+  /** The 3D textures that stay while a slab changes. */
+  private readonly gpuSlabHolds = new PlanarGpuSlabHolds((displaySetId) =>
+    this.layerRouting.slabRested(displaySetId)
+  );
+  /** How each layer is drawn, and why. */
+  private readonly renderPlan: PlanarRenderPlanTracker;
+
+  /** The resolved view and the size of the canvas. */
+  private readonly viewResolver: PlanarViewResolver;
+  /** The view references, given and taken. */
+  private readonly viewReferences = new PlanarViewReferenceController({
+    ...this.scene,
+    viewportId: this.id,
+    viewportType: this.type,
+    getSourceDisplaySetId: () => this.mountedData.getSourceDisplaySetId(),
+    getDisplaySetAppearance: (displaySetId) =>
+      this.getDisplaySetAppearance(displaySetId),
+    getMountedVolumeId: (displaySetId) =>
+      this.mountRecords.getVolumeId(displaySetId),
+    getResolvedView: (viewArgs) => this.getResolvedView(viewArgs),
+    getVolumeSliceWorldPointForImageIdIndex: (imageIdIndex) =>
+      this.getVolumeSliceWorldPointForImageIdIndex(imageIdIndex),
+    setImageIdIndex: (imageIdIndex) =>
+      this.stagesInitialViewReference
+        ? this.stageImageIdIndex(imageIdIndex)
+        : this.setImageIdIndex(imageIdIndex),
+    turnToViewReference: (viewRef) =>
+      !this.stagesInitialViewReference && this.turnToViewReference(viewRef),
+    setViewState: (viewStatePatch) =>
+      this.stagesInitialViewReference
+        ? this.stageViewState(viewStatePatch)
+        : this.setViewState(viewStatePatch),
+  });
+  /** The orientation of the view, asked for, reset or possible. */
+  private readonly orientations = new PlanarOrientations({
+    ...this.scene,
+    records: this.mountRecords,
+    volumeMoves: this.volumeMoves,
+    getDefaultOrientation: () =>
+      this.defaultOptions.orientation as PlanarOrientation,
+    getSourceDisplaySetId: () => this.getSourceDisplaySetId(),
+    getImageIds: () => this.getImageIds(),
+    getViewPlaneNormal: () => this.getResolvedCameraForEvent()?.viewPlaneNormal,
+  });
+  /** The time point of a dynamic volume. */
+  private readonly dimensionGroup: PlanarDimensionGroup;
+  /** Whether the image that was asked for last shows. */
+  private readonly requestedImage = new PlanarRequestedImage({
+    ...this.scene,
+    render: () => this.render(),
+  });
+
+  /** The two canvases and the picture on them. */
+  private readonly canvasLayers: PlanarCanvasLayers;
+  /** What an application put into the vtk.js renderer. */
+  private readonly rendererContent: PlanarRendererContent;
+  /** The draws that wait for the end of a change. */
+  private readonly drawHolds = new PlanarDrawHolds({
+    drawsOnOwnCanvas: () => this.drawsOnOwnCanvas(),
+    isCommittingMounts: () => this.sceneMounts.isCommitting(),
+    setNeedsRender: () => this.setNeedsRender(),
+    render: () => this.render(),
+  });
+  /** The render paths that threw. */
+  private readonly renderPathErrors: PlanarRenderPathErrors;
+
+  /** The `initialViewReference` of the source that mounts now. */
+  private pendingInitialViewReference?: {
+    displaySetId: string;
+    viewRef: ViewReference;
+  };
+  /** True while `applyInitialViewReference` runs. */
+  private stagesInitialViewReference = false;
+  private temporaryImage?: ReturnType<typeof registerTemporaryDisplaySet>;
+
+  // ── Static ───────────────────────────────────────────────────────────
+
+  /**
+   * True on a device without WebGL: the viewport then draws itself on the
+   * CPU, and the rendering engine makes no WebGL context for it, as for the
+   * 5.x stack viewport on such a device.
+   */
+  static get useCustomRenderingPipeline(): boolean {
+    return isWebGLUnavailable();
+  }
+
+  // ── Constructor ──────────────────────────────────────────────────────
+
+  constructor(args: PlanarViewportInput) {
+    super(args);
+    this.renderingEngineId = args.renderingEngineId;
+    this.canvas = args.canvas;
+    this.sx = args.sx;
+    this.sy = args.sy;
+    this.sWidth = args.sWidth;
+    this.sHeight = args.sHeight;
+    this.defaultOptions = deepClone(args.defaultOptions || {});
+    this.suppressEvents = Boolean(this.defaultOptions.suppressEvents);
+    this.dataProvider = args.dataProvider || new DefaultPlanarDataProvider();
+    this.renderPathResolver =
+      args.renderPathResolver || createPlanarRenderPathResolver();
+    const renderer = isWebGLUnavailable()
+      ? vtkRenderer.newInstance()
+      : renderingEngineCache.get(this.renderingEngineId)?.getRenderer(this.id);
+
+    if (!renderer) {
+      throw new Error(
+        '[PlanarViewport] No renderer available. Ensure WebGL is supported and the rendering engine has been properly initialized.'
+      );
+    }
+
+    this.canvasLayers = new PlanarCanvasLayers(
+      this.element,
+      this.canvas,
+      (canvas) => {
+        if (this.getCanvas() === canvas) {
+          this.render();
+        }
+      }
+    );
+    renderer.getActiveCamera().setParallelProjection(true);
+
+    this.renderContext = this.createRenderContext(renderer);
+    this.viewResolver = new PlanarViewResolver({
+      ...this.scene,
+      getSourceDisplaySetId: () => this.mountedData.getSourceDisplaySetId(),
+      getFrameOfReferenceUID: () => this.resolveFrameOfReferenceUID(),
+      keepCanvasSize: () => this.keepCanvasSize(),
+      getFramingCanvasSize: () => this.getFramingCanvasSize(),
+    });
+    this.renderPlan = new PlanarRenderPlanTracker({
+      ...this.scene,
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      element: this.element,
+      getDrawnAppearance: (displaySetId, binding) =>
+        this.withheldSlabByBinding.get(binding) ??
+        this.getAppliedAppearance(displaySetId),
+      getViewPlaneNormal: () =>
+        (
+          this.renderContext.view.activeSourceICamera ??
+          this.getResolvedView()?.toICamera()
+        )?.viewPlaneNormal,
+    });
+    this.renderPathErrors = new PlanarRenderPathErrors(
+      this.id,
+      this.renderingEngineId
+    );
+    this.dataLoader = new PlanarDataLoader({
+      ...this.scene,
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      records: this.mountRecords,
+      gpuSlabHolds: this.gpuSlabHolds,
+      getDataProvider: () => this.dataProvider as PlanarDataProvider,
+      getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
+      hasFailedDraw: () => hasFailedDraw(this),
+      resolveRequestedOrientation: (orientation, imageIds) =>
+        this.orientations.resolveRequested(orientation, imageIds),
+    });
+    this.sceneMounts = new PlanarSceneMounts({
+      ...this.scene,
+      records: this.mountRecords,
+      drawHolds: this.drawHolds,
+      getSourceDisplaySetId: () => this.getSourceDisplaySetId(),
+      loader: this.dataLoader,
+      announceChange: () => announceViewChange(this),
+      removeDisplaySet: (displaySetId) =>
+        this.removeDisplaySetBinding(displaySetId),
+      mountDisplaySet: (displaySetId, options, loaded) =>
+        this.addDisplaySetInternal(displaySetId, options, loaded),
+      onCommitEnd: () => this.clearLastPicture(),
+      announceDisplaySets: (displaySetIds) =>
+        this.triggerDisplaySetsChanged(displaySetIds),
+    });
+    this.remounts = new PlanarRemounts({
+      ...this.scene,
+      records: this.mountRecords,
+      renderPlan: this.renderPlan,
+      volumeMoves: this.volumeMoves,
+      withheldSlabs: this.withheldSlabByBinding,
+      drawHolds: this.drawHolds,
+      errors: this.renderPathErrors,
+      loader: this.dataLoader,
+      bind: (displaySetId, data, options, isStale) =>
+        this.addLoadedData(displaySetId, data, options, isStale),
+      watchAppearance: (displaySetId) => {
+        const before = this.getAppearanceSnapshot(displaySetId);
+
+        return () =>
+          this.notifyAppearanceChangedSince(displaySetId, 'default', before);
+      },
+      getAppliedAppearance: (displaySetId) =>
+        this.getAppliedAppearance(displaySetId),
+      watchCamera: () => {
+        const before = this.getResolvedCameraForEvent();
+
+        return () => {
+          if (before && !deepEqual(before, this.getResolvedCameraForEvent())) {
+            this.triggerCameraModifiedEvent(before);
+          }
+        };
+      },
+      stageViewOnVolume: (displaySetId, binding, data) =>
+        this.stageViewOnVolume(displaySetId, binding, data),
+      endVolumeMove: (displaySetId, moved) =>
+        this.endVolumeMove(displaySetId, moved),
+      refresh: () => this.finishRemount(),
+    });
+    this.layerRouting = new PlanarLayerRouting({
+      ...this.scene,
+      records: this.mountRecords,
+      renderPlan: this.renderPlan,
+      volumeMoves: this.volumeMoves,
+      gpuSlabHolds: this.gpuSlabHolds,
+      getDrawnVolumeId: (displaySetId) =>
+        this.getAppearanceEventVolumeId(displaySetId),
+      getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
+      getDecisionOptions: (displaySetId, options, appearance) =>
+        this.dataLoader.getDecisionOptions(
+          displaySetId,
+          options,
+          this.viewState.orientation,
+          appearance
+        ),
+      dropVolumeMove: (displaySetId) => this.endVolumeMove(displaySetId, false),
+      getPendingModes: () => this.remounts.getPendingModes(),
+      startRemount: () => this.remounts.start(),
+    });
+    this.dimensionGroup = new PlanarDimensionGroup({
+      ...this.scene,
+      viewport: {
+        element: this.element,
+        id: this.id,
+        renderingEngineId: this.renderingEngineId,
+      },
+      suppressesEvents: () => Boolean(this.defaultOptions.suppressEvents),
+    });
+    this.toolImages = new PlanarToolImages({
+      ...this.scene,
+      drawHolds: this.drawHolds,
+      getActorForDisplaySetId: (displaySetId) =>
+        this.mountedData.getActorForDisplaySetId(displaySetId),
+      getCurrentImageId: () => this.getCurrentImageId(),
+      getQueuedMountCount: () => this.getQueuedMountCount(),
+      queueMount: (displaySetId, mount) =>
+        this.queueAddDisplaySet(displaySetId, mount),
+      mountImage: (displaySetId, descriptor, isStale, deferRender) =>
+        this.addDisplaySetInternal(
+          displaySetId,
+          { role: 'overlay' },
+          undefined,
+          isStale,
+          deferRender,
+          descriptor
+        ),
+      announceDisplaySet: (displaySetId) =>
+        this.triggerDisplaySetsChanged([displaySetId]),
+      render: () => this.render(),
+    });
+    this.rendererContent = new PlanarRendererContent({
+      ...this.scene,
+      getActors: () => this.getActors(),
+      getWidgets: () => this.getWidgets(),
+      getCanvasSize: () => this.viewResolver.getCanvasSize(),
+      worldToCanvas: (point) => this.worldToCanvas(point),
+    });
+    const { displayArea } = this.defaultOptions;
+
+    this.initialDisplayArea = displayArea?.storeAsInitialCamera
+      ? cloneDisplayArea(displayArea)
+      : undefined;
+    this.viewState = normalizePlanarViewState({
+      ...createDefaultPlanarViewState(),
+      ...withDisplayAreaFraming({ displayArea: cloneDisplayArea(displayArea) }),
+      orientation: this.orientations.resolveRequested(),
+    });
+    this.canvasLayers.show('vtk');
+
+    this.element.setAttribute('data-viewport-uid', this.id);
+    this.element.setAttribute(
+      'data-rendering-engine-uid',
+      this.renderingEngineId
+    );
+    eventTarget.addEventListener(
+      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      this.onVolumeDimensionGroupChanged
+    );
+    eventTarget.addEventListener(
+      Events.IMAGE_VOLUME_LOADING_COMPLETED,
+      this.onVolumeLoaded
+    );
+    eventTarget.addEventListener(
+      Events.VOLUME_TEXTURE_LIMITS_CHANGED,
+      this.onTextureLimitsChanged
+    );
+    this.resize();
+  }
+
+  /**
+   * What the render paths get of the viewport: what they ask it, what they
+   * tell it, and the two canvases that they draw on.
+   */
+  private createRenderContext(
+    renderer: vtkRenderer
+  ): PlanarViewportRenderContext {
+    const { cpuCanvas, cpuContext } = this.canvasLayers;
+    const vtkCanvas = this.canvas;
+
+    return {
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      type: 'planar',
+      viewport: {
+        element: this.element,
+        getSourceDisplaySetId: () => this.mountedData.getSourceDisplaySetId(),
+        invalidateResolvedView: () => this.viewResolver.clear(),
+        notifyDefaultAppearanceOfNewImage: (displaySetId, previousDefaults) =>
+          this.notifyDefaultAppearanceOfNewImage(
+            displaySetId,
+            previousDefaults
+          ),
+        notifySourceImagePlaced: () => {
+          this.setNeedsRender();
+          this.applyViewStateToPlacedOverlays();
+        },
+        getAwaitedSourceImageId: () =>
+          this.getImageIds()[this.requestedImage.getAwaitedImageIdIndex()],
+        whenSourceImageShown: (displaySetId) =>
+          this.requestedImage.whenShown(displaySetId),
+        getViewState: () => this.getViewState(),
+        isCurrentDisplaySetId: (displaySetId) =>
+          this.getCurrentBinding()?.data.id === displaySetId,
+        getOverlayActors: () =>
+          this.mountedData.getProjectedActorEntries('overlay'),
+        canDrawAcquiredFrames: (displaySetId) =>
+          this.dataLoader.canDrawAcquiredFrames(displaySetId),
+        updateRenderingPipeline: () => this.updateRenderingPipeline(),
+        refreshRenderPlan: (displaySetId) =>
+          this.renderPlan.update(displaySetId),
+      },
+      renderPath: {
+        renderMode: PlanarRenderModeId.VTK_FRAME,
+      },
+      view: {},
+      display: {
+        requestRender: () => {
+          this.requestRenderingEngineRender();
+        },
+        scheduleBeforeRender: (task) =>
+          scheduleBeforeEngineFrame(this.renderingEngineId, task),
+        drawWithoutShowing: () =>
+          drawWithoutShowing(this.renderingEngineId, this.id),
+        renderNow: () => {
+          this.render();
+        },
+        setNeedsRender: () => {
+          this.setNeedsRender();
+        },
+        markRendered: () => {
+          this.drewOutsideEngine = true;
+        },
+        activateRenderMode: (renderMode: PlanarEffectiveRenderMode) => {
+          // A mount can end after the viewport gave its element back.
+          if (this.isDestroyed) {
+            return;
+          }
+
+          const { renderPath } = this.renderContext;
+          const surface = getRenderSurfaceForRenderMode(renderMode);
+
+          if (
+            surface !== getRenderSurfaceForRenderMode(renderPath.renderMode) &&
+            (!this.bindings.size || this.drawHolds.holdsEveryDraw)
+          ) {
+            this.canvasLayers.carryPictureTo(surface);
+          }
+
+          renderPath.renderMode = renderMode;
+          this.canvasLayers.show(surface);
+        },
+      },
+      cpu: {
+        canvas: cpuCanvas,
+        getSourceFrameData: () =>
+          isImageRenderMode(this.getCurrentPlanarRendering()?.renderMode)
+            ? (this.getImageData() as CPUIImageData)
+            : undefined,
+        composition: {
+          clearedRenderPassId: -1,
+          renderPassId: 0,
+        },
+        getBackground: () => this.defaultOptions?.background,
+        context: cpuContext,
+      },
+      vtk: {
+        renderer,
+        canvas: vtkCanvas,
+        // resize() sizes this canvas immediately on both backends. The VTK
+        // canvas can still show the preceding frame until the copy finishes.
+        // A detached element has no box. Keep the last usable VTK grid
+        // until the element has a measured size again.
+        get rasterSize() {
+          return cpuCanvas.width && cpuCanvas.height ? cpuCanvas : vtkCanvas;
+        },
+      },
+    };
+  }
+
+  // ====================================================================
+  // Public API -- data
+  // ====================================================================
+
+  /**
+   * Replaces all mounted planar display sets with the provided ones. The first
+   * entry is mounted as the source binding; subsequent entries default to the
+   * overlay role unless they specify one explicitly.
+   *
+   * @param entries - Display sets to mount, each with its own options for
+   * orientation and binding role resolution.
+   */
+  async setDisplaySets(
+    ...entries: Array<{ displaySetId: string; options?: PlanarMountOptions }>
+  ): Promise<void> {
+    for (const { options } of entries) {
+      validateTextureMode(options?.textureMode);
+      resolveSlabThickness(options?.appearance?.slabThickness);
+    }
+    this.startSetDisplaySets();
+    await this.sceneMounts.mount(entries, this.getSetDisplaySetsSignal());
+  }
+
+  /**
+   * Adds a single logical planar display set. Without a `role` it mounts
+   * with the role of the base rule (`resolveAddRole`): the source on a
+   * viewport that shows nothing, an overlay on any other. Calls that race
+   * mount in call order; a `setDisplaySets` that starts while it loads ends
+   * it, and it binds nothing (`queueAddDisplaySet`).
+   *
+   * @param displaySetId - Logical display set id to add.
+   * @param options - Semantic orientation and binding options. The render path
+   * is inferred from the registered dataset and viewport configuration.
+   */
+  async addDisplaySet(
+    displaySetId: string,
+    options: PlanarMountOptions = {}
+  ): Promise<void> {
+    validateTextureMode(options.textureMode);
+    return this.queueAddDisplaySet(displaySetId, async (isSuperseded) => {
+      const role = this.resolveAddRole(displaySetId, options.role);
+      const descriptor = overlayDescriptor(displaySetId, options, role);
+      if (descriptor && this.bindings.get(displaySetId)?.role === 'source') {
+        throw new Error(
+          'A segmentation overlay cannot replace the source display set'
+        );
+      }
+      const added = await this.addDisplaySetInternal(
+        displaySetId,
+        {
+          ...options,
+          role,
+        },
+        undefined,
+        isSuperseded,
+        false,
+        descriptor
+      );
+
+      this.viewResolver.clear();
+
+      if (added) {
+        this.triggerDisplaySetsChanged([displaySetId]);
+      }
+    });
+  }
+
+  /**
+   * Mounts a display set. With `loaded`, what `setDisplaySets` loaded for it,
+   * it takes the best stage of the image of a stack that the cache has, after
+   * its last wait and in the same task as the render path that listens for
+   * the later stages, so no stage comes between the two. Gives whether the
+   * display set was bound.
+   *
+   * What the mount read and chose (`PlanarMountedDisplaySet`) and the
+   * appearance of the mount option `appearance` are in place before the
+   * bind, so the first draw has them. An overlay of other images takes its
+   * own volume whatever the path of the source (`drawsFromOwnVolume`). The
+   * mount fires
+   * `DISPLAY_SET_APPEARANCE_CHANGED` once, with cause `'mount'`. A source
+   * that comes after its overlays in one `setDisplaySets` call gives them
+   * its slice once it is bound. A mount that `shouldIgnore` tells, after its
+   * load, is stale binds nothing and gives false.
+   */
+  private async addDisplaySetInternal(
+    displaySetId: string,
+    options: PlanarMountOptions = {},
+    loaded?: PlanarDataLoad,
+    shouldIgnore?: () => boolean,
+    deferRender = false,
+    descriptor?: PlanarDisplaySetDescriptor
+  ): Promise<boolean> {
+    warnOfMountMode(options);
+
+    const role = this.mountedData.resolveBindingRole(options);
+    const resolvedOptions: PlanarMountOptions = {
+      ...options,
+      role,
+    };
+    const planarLoad = await this.dataLoader.load(
+      displaySetId,
+      resolvedOptions,
+      { loaded, descriptor }
+    );
+    if (shouldIgnore?.() || this.isDestroyed) return false;
+    const { dataSet, data, resolvedOrientation, selectedPath } = loaded
+      ? withBestCachedImage(planarLoad)
+      : planarLoad;
+
+    if (role === 'source') {
+      this.mountedData.promoteSourceDisplaySetId(displaySetId);
+      this.stageViewState({
+        slice: getPlanarOpeningSlice({
+          orientation: resolvedOrientation,
+          data,
+          selectedPath,
+          getCanvasSize: () => this.viewResolver.getCanvasSize(),
+        }),
+        orientation: resolvedOrientation,
+      });
+    }
+
+    const onVolumePath = isVolumeRenderMode(selectedPath.renderMode);
+    if (!onVolumePath) {
+      indexStackDimensionGroups(
+        data.imageIds,
+        dataSet.imageIds,
+        getVolumeOrImageDisplaySet(displaySetId)?.imageIds
+      );
+    }
+    const restoreAppearance = this.stageMountedAppearance(
+      displaySetId,
+      { visible: true },
+      options.appearance
+    );
+    let added = false;
+
+    const restoreRecord = this.mountRecords.stage(displaySetId, {
+      descriptor: dataSet,
+      onVolumePath,
+      requestedVolumeId: resolvedOptions.volumeId,
+      options: getMountedOptions(resolvedOptions, onVolumePath, data.volumeId),
+    });
+    this.volumeMoves.forget(displaySetId);
+    this.pendingInitialViewReference =
+      role === 'source' && options.initialViewReference
+        ? { displaySetId, viewRef: options.initialViewReference }
+        : undefined;
+
+    try {
+      added = await this.addLoadedData(
+        displaySetId,
+        data,
+        {
+          renderMode: selectedPath.renderMode,
+          role,
+          deferRender,
+        },
+        shouldIgnore
+      );
+    } finally {
+      this.pendingInitialViewReference = undefined;
+
+      if (!added && !this.isDestroyed && restoreRecord()) {
+        restoreAppearance();
+      }
+    }
+
+    if (!added) {
+      return false;
+    }
+
+    this.viewResolver.clear();
+    this.renderPlan.update(displaySetId, selectedPath);
+    this.layerRouting.moveUnavailableLayers();
+
+    if (role === 'source' && this.bindings.size > 1) {
+      this.updateBindingsCameraState();
+    }
+
+    this.applyMountedAppearance(displaySetId);
+
+    if (role === 'source') {
+      // Emit an initial CAMERA_MODIFIED for the source binding only, mirroring
+      // legacy StackViewport's first-image triggerCameraEvent. Overlays and
+      // orientation markers paint their first frame off this event. Trigger the
+      // event directly rather than routing through modified() to avoid a
+      // redundant render (addLoadedData already rendered).
+      this.triggerCameraModifiedEvent(this.getCameraForEvent(), 'mount');
+    }
+
+    return true;
+  }
+
+  /**
+   * Moves the source that mounts now to its `initialViewReference`, once its
+   * binding is in place and before the binding gets the view state, so its
+   * first draw and its first NEW_IMAGE are of that view.
+   */
+  protected override beforeFirstViewState(displaySetId: string): void {
+    // An image added after a segmentation takes a position beneath it. Update
+    // the depth of existing masks before drawing the new combination.
+    if (
+      this.getDisplaySetRole(displaySetId) === 'overlay' &&
+      !this.mountRecords.isSegmentationOverlay(displaySetId)
+    ) {
+      for (const [id, binding] of this.bindings) {
+        if (this.mountRecords.isSegmentationOverlay(id)) {
+          binding.applyViewState(this.viewState);
+        }
+      }
+    }
+    const pending = this.pendingInitialViewReference;
+
+    if (pending?.displaySetId !== displaySetId) {
+      return;
+    }
+
+    this.pendingInitialViewReference = undefined;
+    this.applyInitialViewReference(pending.viewRef);
+  }
+
+  /**
+   * Applies a view reference as `setViewReference` does, writing the view
+   * state it gives without a draw or an event. A reference that the mount
+   * cannot show with navigation is ignored with a warning.
+   */
+  private applyInitialViewReference(viewRef: ViewReference): void {
+    if (!this.isReferenceViewable(viewRef, { withNavigation: true })) {
+      log.warn(
+        '[PlanarViewport] The initialViewReference of the mount is not viewable in this viewport, so the mount shows its default slice',
+        viewRef
+      );
+      return;
+    }
+
+    this.stagesInitialViewReference = true;
+
+    try {
+      this.viewReferences.setViewReference(viewRef);
+    } finally {
+      this.stagesInitialViewReference = false;
+    }
+  }
+
+  /** Writes a view state patch with no draw and no event. */
+  private stageViewState(viewStatePatch: Partial<PlanarViewState>): void {
+    this.viewResolver.clear();
+    this.viewState = this.normalizeViewState({
+      ...this.viewState,
+      ...viewStatePatch,
+    });
+  }
+
+  /** Writes the image of a stack into the view state, with no load. */
+  private stageImageIdIndex(imageIdIndex: number): Promise<string> {
+    this.stageViewState({ slice: { kind: 'stackIndex', imageIdIndex } });
+
+    return Promise.resolve(this.getImageIds()[imageIdIndex]);
+  }
+
+  /**
+   * The display sets that the viewport shows, in mount order, each with the
+   * options of its mount: the options that it was given, without
+   * `appearance` (applied once, at the mount), with the role that it has now
+   * and, on the volume path, the id of the volume that it shows. Mounting
+   * them on another planar viewport mounts the same data by the same rule,
+   * so a mount of another volume of a display set keeps that volume. The
+   * options do not say whether the library moved a display set from its
+   * images to the volume after its mount: `getRenderPlan()` says how each is
+   * drawn now. A copy shows the same picture either way.
+   */
+  override getDisplaySets(options?: { includeSegmentations?: boolean }): Array<{
+    displaySetId: string;
+    options: PlanarMountOptions;
+  }> {
+    return this.displaySetBindings(options).map(([displaySetId, binding]) => {
+      const mounted = this.mountRecords.get(displaySetId);
+      const snapshot: OverlayOptions = {
+        ...mounted?.options,
+        role: binding.role,
+      };
+      const descriptor = mounted?.descriptor;
+      if (binding.role === 'overlay' && descriptor) {
+        if (descriptor.image) {
+          // A scroll changes the current image, not the identity or public
+          // options of its display set. Keep live data out of comparisons.
+          Object.defineProperty(snapshot, localImage, {
+            value: { id: displaySetId, descriptor },
+          });
+        } else if (
+          descriptor.reference?.kind === 'segmentation' &&
+          snapshot.volumeId
+        ) {
+          snapshot.segmentationOverlay = { ...descriptor.reference };
+        }
+      }
+      return { displaySetId, options: snapshot };
+    });
+  }
+
+  /**
+   * The render plan of this viewport: for each mounted layer (display set),
+   * source first, how one plane of it is read (`reslice`), the thickness of
+   * its slab (`slab`), what draws it (`draw`), the render backend that draws
+   * it (`backend`) and the reason of the decision, when there is one. It is
+   * the one public way to ask how a layer is drawn: the entry of an actor is
+   * the layer whose `displaySetId` is the `displaySetId` of its `ActorEntry`.
+   * It reads what the last decision stored, the appearance that the layer
+   * draws and the plane of the view, so it costs next to nothing.
+   * `Events.RENDER_PLAN_CHANGED` fires when an entry changes, also when only
+   * its `reslice` or its `slab` does (a turn to another plane, a new slab
+   * thickness).
+   */
+  getRenderPlan(): RenderPlanLayer[] {
+    return this.renderPlan.getLayers();
+  }
+
+  /**
+   * Removes a dataset binding and clears the active data id when the
+   * removed dataset was active.
+   */
+  protected override removeDisplaySetBinding(displaySetId: string): void {
+    this.viewResolver.clear();
+    this.mountRecords.delete(displaySetId);
+    this.volumeMoves.forget(displaySetId);
+    this.renderPathErrors.clear(displaySetId);
+    this.renderPlan.forget(displaySetId);
+    this.gpuSlabHolds.end(displaySetId);
+
+    const wasSource = this.getSourceDisplaySetId() === displaySetId;
+    const plane = this.renderContext.view.activeSourceICamera;
+
+    super.removeDisplaySetBinding(displaySetId);
+    this.mountedData.handleRemovedData(displaySetId);
+
+    const nextSource = this.getCurrentBinding();
+
+    // While `setDisplaySets` removes the old scene, a display set that is left
+    // goes too, or waits for the new source: it is no source to show or to
+    // announce, and the mount of the new source brings the view.
+    if (this.isDestroyed || !nextSource || this.sceneMounts.isRemoving()) {
+      return;
+    }
+
+    if (wasSource) {
+      const rendering = nextSource.rendering as PlanarRendering;
+
+      dropAwaitedLayerImage(rendering as PlanarVtkFrameRendering);
+      this.stageViewState(
+        getViewStateOfNextSource(
+          rendering,
+          isVolumeRenderMode(rendering.renderMode),
+          plane,
+          this.viewState
+        )
+      );
+
+      // A mask that is left alone is no image of its own.
+      if (!this.mountRecords.isSegmentation(nextSource.data.id)) {
+        announcePlanarImageOfNextSource(rendering);
+      }
+    }
+
+    this.updateBindingsCameraState();
+  }
+
+  // ====================================================================
+  // Public API -- actors (legacy interop)
+  // ====================================================================
+
+  /**
+   * Returns all actor entries, with the source actor first and overlays after.
+   */
+  getActors(): ActorEntry[] {
+    return this.mountedData.getActors();
+  }
+
+  /**
+   * Returns the primary actor entry for the viewport.
+   */
+  getDefaultActor(): ActorEntry | undefined {
+    return this.getDefaultActorEntry();
+  }
+
+  /**
+   * The default actor entry of `getDefaultActor`, `getImageActor()` and
+   * `getDefaultImageData`. It is the volume slice entry, also while the
+   * acquired frame shows (`showsAcquiredFrame` of the source rendering): the
+   * volume data is at full resolution, and only its GPU texture is reduced.
+   */
+  private getDefaultActorEntry(): ActorEntry | undefined {
+    return this.mountedData.getDefaultActor();
+  }
+
+  /**
+   * Retrieves an image actor from the viewport actors. Mirrors the legacy
+   * Viewport.getImageActor so VOI/colorbar tooling that depends on it keeps
+   * working on native PLANAR viewports. CPU render paths (e.g. CPU stack
+   * slice rendering) have no VTK image actor, so this returns null there and
+   * callers fall back to a default range instead of throwing.
+   *
+   * @param volumeId - Optional id of the volume whose image actor is wanted.
+   * @returns The image actor if present, otherwise null.
+   */
+  getImageActor(volumeId?: string): ImageActor | null {
+    const actorEntries = this.getActors();
+
+    let actorEntry = this.getDefaultActorEntry();
+    if (volumeId) {
+      // Match by actor referencedId first (e.g. the prefixed volume id
+      // "cornerstoneStreamingImageVolume:<uid>"). VOI/colorbar tooling, however,
+      // identifies a layer by its display-set id (the appearance displaySetId, a bare
+      // uid), which is not the referencedId. Fall back to resolving that displaySetId
+      // through the binding so a fused viewport's per-layer colorbar reads the
+      // correct actor (e.g. the PT layer) instead of defaulting to the source.
+      actorEntry =
+        actorEntries.find((a) => a.referencedId === volumeId) ??
+        this.mountedData.getActorForDisplaySetId(volumeId);
+    }
+
+    if (!actorEntry || !isImageActor(actorEntry)) {
+      return null;
+    }
+
+    return actorEntry.actor as ImageActor;
+  }
+
+  /**
+   * Returns the vtk image data backing the default image actor, mirroring the
+   * legacy `Viewport.getDefaultImageData`. Tools (e.g. the ONNX auto-pilot
+   * segmentation controller) call this directly on the viewport; native
+   * PLANAR viewports previously threw
+   * `getDefaultImageData is not a function`.
+   *
+   * A volume sampled for the slice (`vtkCpuSlice`, or on the CPU) gives
+   * the image data of the volume. A stack drawn on the CPU has no vtk image
+   * data: it gives the image data of the image on display
+   * (`getImageData().imageData`), which has `worldToIndex` and
+   * `indexToWorld` as well. Undefined while nothing is shown.
+   */
+  getDefaultImageData() {
+    const rendering = this.getCurrentPlanarRendering();
+
+    if (
+      rendering?.renderMode === PlanarRenderModeId.VTK_CPU_SLICE ||
+      rendering?.renderMode === PlanarRenderModeId.CANVAS_CPU_SLICE
+    ) {
+      return rendering.imageVolume.imageData;
+    }
+
+    if (rendering?.renderMode === PlanarRenderModeId.CANVAS_FRAME) {
+      return this.getImageData()?.imageData;
+    }
+
+    return this.getImageActor()?.getMapper().getInputData();
+  }
+
+  /**
+   * Renders a single image object by setting it as a one-image stack.
+   */
+  renderImageObject(image: IImage): Promise<void> {
+    this.temporaryImage?.release();
+    const registration = registerTemporaryDisplaySet(
+      `image-object:${this.id}:${imageIdToURI(image.imageId)}`,
+      { image, imageIds: [image.imageId] }
+    );
+    this.temporaryImage = registration;
+    return this.setDisplaySets({
+      displaySetId: registration.id,
+      options: { orientation: this.orientations.resolveRequested() },
+    }).catch((error) => {
+      registration.release();
+      if (this.temporaryImage === registration) this.temporaryImage = undefined;
+      throw error;
+    });
+  }
+
+  /**
+   * The render passes of the sharpening and the smoothing of the source
+   * display set, as the legacy viewport gives them for the same numbers. The
+   * rendering engine draws the frame through them while the source draws on
+   * the GPU. Null when both are 0, or while the source draws on the CPU,
+   * where `render` applies them to the canvas instead.
+   *
+   * @returns The render passes, or null.
+   */
+  getRenderPasses(): ReturnType<typeof createSharpeningSmoothingRenderPasses> {
+    const binding = this.getCurrentBinding();
+
+    if (
+      !binding ||
+      getRenderSurfaceForRenderMode(
+        this.getCurrentPlanarRendering()?.renderMode
+      ) === 'cpu'
+    ) {
+      return null;
+    }
+
+    try {
+      return createSharpeningSmoothingRenderPasses(
+        this.getDisplaySetAppearance(binding.data.id) || {}
+      );
+    } catch (error) {
+      log.warn('Failed to create custom render passes:', error);
+
+      return null;
+    }
+  }
+
+  /**
+   * Returns the active canvas element (CPU or VTK) based on render mode.
+   */
+  getCanvas(): HTMLCanvasElement {
+    const rendering = this.getCurrentPlanarRendering();
+
+    if (getRenderSurfaceForRenderMode(rendering?.renderMode) === 'cpu') {
+      return this.renderContext.cpu.canvas;
+    }
+
+    return this.renderContext.vtk.canvas;
+  }
+
+  /**
+   * Returns the vtk.js renderer of the viewport, in stack mode and in volume
+   * mode. A prop of the application goes in with
+   * `getRenderer().addActor(actor)` and out with
+   * `getRenderer().removeActor(actor)`, each followed by `render()`. The
+   * application keeps the prop: `getActors()` does not list it. Where the
+   * slice is drawn on the GPU, the prop is drawn with it, in world
+   * coordinates, behind the slice where it stands behind it. Where the slice
+   * is drawn on the CPU, only a prop made of lines (an actor of poly data
+   * with lines and no faces) is drawn, on the canvas of the viewport: in the
+   * colour, the opacity and the line width of its property, and not behind
+   * the slice. Any other prop does not show there.
+   *
+   * @returns The vtk.js renderer of the viewport.
+   */
+  getRenderer(): vtkRenderer {
+    return this.renderContext.vtk.renderer;
+  }
+
+  /**
+   * Keeps a widget of a tool under an id, as the 3D viewport does: the
+   * OrientationMarkerTool keeps its vtk.js orientation marker widget here.
+   * The rendering engine draws the renderer of each widget with the
+   * viewport. A widget that follows the camera of `getRenderer()`, as the
+   * orientation marker does, turns with the orientation of the view. The CPU
+   * path does not draw it.
+   *
+   * @param widgetId - The id of the widget, the tool name for a tool.
+   * @param widget - The widget.
+   */
+  addWidget(widgetId: string, widget: ViewportWidget): void {
+    this.widgets.set(widgetId, widget);
+    noteMarkerLayout(widget);
+  }
+
+  /** Every widget that the viewport keeps. The rendering engine reads it. */
+  getWidgets(): ViewportWidget[] {
+    return Array.from(this.widgets.values());
+  }
+
+  /**
+   * Disables every widget and takes the actor of a widget out of its
+   * renderer. The rendering engine calls it when it disables the viewport.
+   */
+  override removeWidgets(): void {
+    disableViewportWidgets(this.widgets.values());
+  }
+
+  /**
+   * Adds overlay images on top of the primary render path output, each as an
+   * overlay display set. The id of an image is its `displaySetId`, else its
+   * `representationUID`, else its image id. An image whose id is a display
+   * set that the viewport shows replaces the image of that display set: the
+   * display set stays, so `DISPLAY_SETS_CHANGED` does not fire. The labelmap
+   * of a stack is drawn this way, one display set for each labelmap layer
+   * whose image follows the slice; a new id fires the event once.
+   *
+   * An image that replaces one is at hand, so with no other mount before it in
+   * the queue it is in place before the next frame, and the draws that are
+   * asked for meanwhile become one draw with it. A tool that changes a layer
+   * at the NEW_IMAGE of the source so never shows the layer of the slice
+   * before over the new image.
+   */
+  addImages(stackInputs: IStackInput[]): Promise<void> {
+    return this.toolImages.add(stackInputs);
+  }
+
+  /**
+   * Returns image metadata for a given image object.
+   */
+  getImageDataMetadata(image: IImage) {
+    return getImageDataMetadata(image);
+  }
+
+  // ====================================================================
+  // Public API -- queries
+  // ====================================================================
+
+  /**
+   * Returns the current image ids for the active planar dataset.
+   *
+   * @returns The image ids exposed by the active image or volume dataset.
+   */
+  getImageIds(): string[] {
+    const planarData = this.getPlanarData();
+
+    if (!planarData) {
+      return [];
+    }
+
+    return planarData.imageVolume
+      ? getShownVolume(planarData.imageVolume, this.viewState).imageIds
+      : planarData.imageIds;
+  }
+
+  /**
+   * The image of each slice, in the order of `getImageIds`. A dimension group
+   * without an image of every slice has `undefined` there.
+   */
+  private getSliceImageIds(): (string | undefined)[] {
+    const planarData = this.getPlanarData();
+
+    return planarData?.imageVolume
+      ? getShownSliceImageIds(planarData.imageVolume, this.viewState)
+      : this.getImageIds();
+  }
+
+  /**
+   * The id of the volume of the source, by the rule of `hasVolumeId`: the
+   * volume that its slices are cut from, or, while its images are drawn as
+   * they are, the volume of those images that the cache holds. Undefined
+   * when the cache holds no volume of the images; nothing is made or loaded
+   * to answer. With a `volumeId` in the specifier it is that id when a
+   * mounted display set is that volume (`hasVolumeId`), and undefined
+   * otherwise, as the legacy volume viewport.
+   *
+   * @returns The volume id of the source, if the cache holds one.
+   */
+  getVolumeId(
+    viewRefSpecifier: ViewReferenceSpecifier = {}
+  ): string | undefined {
+    return this.viewReferences.getVolumeId(viewRefSpecifier);
+  }
+
+  /**
+   * The ids of the volumes of the mounted display sets, each once, by the
+   * rule of `hasVolumeId`: the volume of the source first, then those of the
+   * overlays in mount order. A display set cut from its volume has that
+   * volume; a display set whose images are drawn as they are has the volume
+   * of its images once the cache holds it, so a CT drawn from its images
+   * lists the CT volume that another viewport loaded. Nothing is made or
+   * loaded to answer.
+   *
+   * The labelmap of a segmentation, an overlay whose descriptor has a
+   * `reference` of kind `'segmentation'`, is left out: the list holds the
+   * image volumes, such as the CT and the PT of a fusion. Pass
+   * `{ includeSegmentations: true }` to have the labelmaps too. A labelmap
+   * that the tools draw as images (`addImages`), as beside a slice cut on
+   * the CPU, is a display set of one image with no volume in the cache, and
+   * is in neither list.
+   *
+   * @param options - `includeSegmentations`: list the labelmap volumes too.
+   * @returns The volume ids, the source first.
+   */
+  getVolumeIds(options: { includeSegmentations?: boolean } = {}): string[] {
+    return this.mountedData.getVolumeIds(Boolean(options.includeSegmentations));
+  }
+
+  /**
+   * The range of the values of the data of a display set, `[min, max]`: of
+   * the source when no display set is given. It is read from the data, so it
+   * is the same on every render path (GPU or CPU, frame, CPU slice or GPU
+   * volume slice).
+   *
+   * - A display set drawn as a volume: the range of the whole volume, as its
+   *   voxel manager knows it (`voxelManager.getRange()`). While the volume
+   *   loads it is the range of the images that have arrived, so it can
+   *   grow: read it again at `IMAGE_VOLUME_MODIFIED`. A dynamic volume gives
+   *   the range of the dimension group of the volume.
+   * - A display set drawn as images (stack mode): the range of the image on
+   *   display, its `minPixelValue` and `maxPixelValue`; read it again at
+   *   `NEW_IMAGE`.
+   *
+   * The values are those that the image loader gave for each image. Undefined
+   * when the display set is not mounted, before the image on display or the
+   * first image of the volume has arrived, and when the data gives no range.
+   *
+   * @param displaySetId - The display set; the source when not given.
+   * @returns The range, or undefined.
+   */
+  getScalarRange(displaySetId?: string): [number, number] | undefined {
+    return this.mountedData.getScalarRange(displaySetId);
+  }
+
+  /**
+   * Whether the view shows the data in the plane it was acquired in. A
+   * stack shows its images: true. A volume: true when the view plane normal
+   * shows the acquisition plane of the source volume, by
+   * `utilities.isAcquisitionPlaneNormal`, the rule by which the viewport draws
+   * the acquired frames; so an axial view of an axial series is in its
+   * acquisition plane, a sagittal reformat or an oblique plane of it is not.
+   * False with nothing mounted.
+   *
+   * @returns Whether the view is in the acquisition plane.
+   */
+  isInAcquisitionPlane(): boolean {
+    const mode = readContentMode(this);
+
+    if (mode !== 'volume') {
+      return mode === 'stack';
+    }
+
+    const imageVolume = this.mountedData.getImageVolume();
+    const { viewPlaneNormal } = this.getViewReference();
+
+    return Boolean(
+      imageVolume &&
+        viewPlaneNormal &&
+        isAcquisitionPlaneNormal(imageVolume, viewPlaneNormal)
+    );
+  }
+
+  getSourceDisplaySetId(): string | undefined {
+    return this.mountedData.getSourceDisplaySetId();
+  }
+
+  /**
+   * The planar family can show a lossy stack image or reduced volume data
+   * (GENVIEW-FIDELITY-8), so it reports fidelity before it mounts data.
+   */
+  override canReportFidelity(): boolean {
+    return true;
+  }
+
+  /**
+   * How the viewport draws a display set, for the library itself
+   * (`readContentMode` of `internal/viewportContentMode`; `getCurrentMode` at
+   * run time, in no declaration): `stack` while it is drawn from its images,
+   * `volume` while it is cut from its volume, by the render mode of its
+   * binding, and `empty` when the viewport does not show it. The source
+   * when no display set is given. The render plan does not say this: a
+   * volume in the plane of its images reads `reslice: 'none'` as its images
+   * do. The tools read it to cut a labelmap the way the source is drawn, and
+   * for the timing of a cine.
+   *
+   * @param displaySetId - The display set; the source when not given.
+   */
+  [CONTENT_MODE_MEMBER](displaySetId?: string): ViewportContentMode {
+    const binding =
+      displaySetId === undefined
+        ? this.getSourceBinding()
+        : this.getBinding(displaySetId);
+
+    if (!binding) {
+      return 'empty';
+    }
+
+    const renderMode = binding.rendering.renderMode;
+
+    if (isVolumeRenderMode(renderMode)) {
+      return 'volume';
+    }
+
+    if (isImageRenderMode(renderMode)) {
+      return 'stack';
+    }
+
+    // Render mode not yet resolved; fall back to bound-data inspection.
+    return this.viewReferences.getDrawnVolumeId() ? 'volume' : 'stack';
+  }
+
+  /**
+   * Whether a change of the appearance of a display set fires
+   * `DISPLAY_SET_APPEARANCE_CHANGED`: not for the labelmap of a
+   * segmentation, whose look the segmentation style owns. The legacy
+   * viewports fired no VOI event for a labelmap either.
+   */
+  protected override firesAppearanceEvents(displaySetId: string): boolean {
+    const binding = this.getBinding(displaySetId);
+
+    return (
+      !this.suppressEvents &&
+      !!binding &&
+      !isSegmentationOverlayData(binding.data as LoadedData<PlanarPayload>, {
+        renderMode: binding.rendering.renderMode,
+        role: binding.role,
+      })
+    );
+  }
+
+  /**
+   * Fires `DISPLAY_SET_APPEARANCE_CHANGED` once with cause `'default'` when
+   * a new image of a stack, or the canonical middle image of a volume that
+   * arrived after the mount, changed the window, the invert or the VOI LUT
+   * function on display: the key is not set for the display set, and the
+   * default now is another than in `previousDefaults`, those before. A key
+   * that is set stays on display, so nothing fires for it, and nothing fires
+   * for the window of an image without one (no range, or a range whose upper
+   * end is below its lower end).
+   */
+  private notifyDefaultAppearanceOfNewImage(
+    displaySetId: string,
+    previousDefaults: Pick<
+      PlanarDisplaySetAppearance,
+      'voiRange' | 'invert' | 'voiLUTFunction'
+    >
+  ): void {
+    const changedKeys = getChangedDefaultAppearanceKeys(
+      previousDefaults,
+      this.getDefaultDisplaySetAppearance(displaySetId),
+      this.getAppearanceState(displaySetId) ?? {}
+    );
+
+    if (changedKeys.length) {
+      this.notifyAppearanceChanged(displaySetId, 'default', changedKeys);
+    }
+  }
+
+  /**
+   * The volume that the appearance event of a display set names: the
+   * volume that its binding draws, and none when the binding draws images.
+   * The binding keeps what the mount drew, so a registration that names
+   * another volume after the load does not count.
+   */
+  protected override getAppearanceEventVolumeId(
+    displaySetId: string
+  ): string | undefined {
+    const binding = this.getBinding(displaySetId);
+
+    if (!binding || isImageRenderMode(binding.rendering.renderMode)) {
+      return undefined;
+    }
+
+    return (binding.data as LoadedData<PlanarPayload>).volumeId;
+  }
+
+  /**
+   * The defaults that the effective appearance shows under the overrides:
+   * visible, an opacity of 1, and the window, the invert (true for
+   * MONOCHROME1) and the VOI LUT function of the data on display. A display
+   * set drawn from its images takes them from the image on display; one
+   * drawn from its volume takes them from the canonical middle image of the
+   * volume, for every slice, plane and dimension group. The VOI LUT function
+   * is undefined where the metadata has none.
+   */
+  protected override getDefaultDisplaySetAppearance(
+    displaySetId: string
+  ): Partial<PlanarDisplaySetAppearance> {
+    return {
+      opacity: 1,
+      ...super.getDefaultDisplaySetAppearance(displaySetId),
+      voiRange: this.getDefaultVOIRange(displaySetId),
+      invert: this.getDefaultInvert(displaySetId) ?? false,
+      voiLUTFunction: this.mountedData.getDefaultVOILUTFunction(displaySetId),
+    };
+  }
+
+  /**
+   * Returns the VOI function and whether a sequence is applied to the source
+   * or a specific mounted display set. A volume ID is also accepted for 5.x callers.
+   * Pass an appearance to evaluate it against the source defaults, independent
+   * of the current appearance and any custom transfer function on the actor.
+   */
+  getVOILUTState(
+    id?: string,
+    appearance?: Partial<PlanarDisplaySetAppearance>
+  ): VOILUTState | undefined {
+    const displaySetId =
+      id === undefined
+        ? this.getSourceDisplaySetId()
+        : this.getBinding(id)
+          ? id
+          : this.getDisplaySetIdForVolumeId(id);
+    if (!displaySetId) {
+      return;
+    }
+    const rendering = this.getBinding(displaySetId)?.rendering as
+      | VOILUTDefaults
+      | undefined;
+    if (!rendering) return;
+    if (appearance) {
+      const { defaultVOILUT, defaultVOILUTFunction } = rendering;
+      return readVOILUTState(
+        { defaultVOILUT, defaultVOILUTFunction },
+        appearance
+      );
+    }
+    return readVOILUTState(
+      rendering,
+      this.getDisplaySetAppearance(displaySetId)
+    );
+  }
+
+  getDefaultVOIRange(displaySetId?: string): VOIRange | undefined {
+    return this.mountedData.getDefaultVOIRange(displaySetId);
+  }
+
+  /**
+   * Whether a display set is drawn inverted when its appearance does not set
+   * `invert`: true for MONOCHROME1 data. A display set drawn from its images
+   * reads the image on display; one drawn from its volume reads the canonical
+   * middle image of the volume. It is undefined for data that has no such
+   * default, as the labelmap of a segmentation.
+   *
+   * @param displaySetId - Optional display set id; defaults to the active source.
+   */
+  getDefaultInvert(displaySetId?: string): boolean | undefined {
+    return this.mountedData.getDefaultInvert(displaySetId);
+  }
+
+  /**
+   * Returns the current slice index for stack-like and slice-like workflows.
+   * On a stack it is the index that was asked for last, whose image can still
+   * load or have failed; `getCurrentImageId` names the image on display.
+   *
+   * @returns The current zero-based image index.
+   */
+  getCurrentImageIdIndex(): number {
+    return this.getActiveImageIdIndex();
+  }
+
+  /**
+   * Returns the id of the image on display. While a stack loads the image of
+   * a scroll, and after that load failed, it is the image shown before. In a
+   * volume it is the image whose plane the view cuts along.
+   *
+   * @param viewRefSpecifier - Names another image: that of a `sliceIndex`, or
+   * of the volume `volumeId`.
+   * @returns The image id, or undefined when the view shows no single image.
+   */
+  getCurrentImageId(
+    viewRefSpecifier: ViewReferenceSpecifier = {}
+  ): string | undefined {
+    return this.viewReferences.getCurrentImageId(viewRefSpecifier);
+  }
+
+  /**
+   * Alias for `getCurrentImageIdIndex` used by legacy stack-style callers.
+   *
+   * @returns The current zero-based image index.
+   */
+  getSliceIndex(): number {
+    return this.getActiveImageIdIndex();
+  }
+
+  /**
+   * Returns the number of navigable slices for the current source data.
+   *
+   * For image/stack content this is the number of image ids; for volume-slice
+   * content it is the slice count along the current view direction. This is the
+   * native equivalent of the legacy stack/volume `getNumberOfSlices()` and is
+   * what `csUtils.jumpToSlice`, scroll, and image-slice synchronizers rely on
+   * for a `PLANAR` viewport.
+   *
+   * @returns The total slice count for the active source data.
+   */
+  getNumberOfSlices(): number {
+    const imageCount = this.getImageIds().length;
+
+    // No source data mounted: report zero navigable slices. Without this guard
+    // getMaxImageIdIndex() falls back to 0 and the Math.max below would report a
+    // phantom single slice for an empty viewport.
+    if (!imageCount) {
+      return 0;
+    }
+
+    // getMaxImageIdIndex() returns the view-direction slice count - 1 when the
+    // volume-slice render path provides it (so a reformatted/oblique plane
+    // reports its own slice count), and falls back to imageCount - 1 otherwise.
+    // Use it directly: maxing against the acquisition imageCount over-reported
+    // reformatted directions whose slice count is smaller than the acquisition
+    // image count, pushing scroll/cine/jump past the real slice range. The
+    // fallback keeps the stack / pre-binding count equal to imageCount.
+    return this.getMaxImageIdIndex() + 1;
+  }
+
+  /**
+   * Re-applies the calibrated pixel spacing for an image (CS-12). The
+   * counterpart of `calibrateSpacing` of the 5.x stack viewport.
+   *
+   * The caller (the tools `calibrateImageSpacing` utility) first adds the calibration
+   * to the `calibratedPixelSpacingMetadataProvider`; this method then re-renders and
+   * emits `IMAGE_SPACING_CALIBRATED` so annotation tools invalidate their cached stats
+   * and recompute lengths against the new calibration. The native data path reads
+   * `calibration` fresh from `getImageData()` on every access (see
+   * `buildPlanarImageData` -> `getImageDataMetadata` -> `buildMetadata`), so there is
+   * no cached spacing to rebuild — the event + render are the whole job.
+   *
+   * Defining this method is also what makes `viewportSupportsStackCalibration` return
+   * true for a native viewport, so `calibrateImageSpacing` routes here instead of
+   * skipping the viewport (it has no legacy `setStack` to fall back to).
+   *
+   * @param imageId - the imageId whose calibration changed
+   */
+  public calibrateSpacing(imageId: string): void {
+    this.render();
+
+    const cpuImageData = this.getImageData() as CPUIImageData | undefined;
+    const userCalibration = metaData.get('calibratedPixelSpacing', imageId) as
+      | { scale?: number }
+      | undefined;
+
+    triggerEvent(this.element, Events.IMAGE_SPACING_CALIBRATED, {
+      element: this.element,
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      imageId,
+      calibration: cpuImageData?.calibration,
+      imageData: cpuImageData?.imageData,
+      worldToIndex: cpuImageData
+        ? getPlanarWorldToIndexMatrix(cpuImageData)
+        : undefined,
+      scale: userCalibration?.scale,
+    });
+  }
+
+  // ====================================================================
+  // Public API -- camera & navigation
+  // ====================================================================
+
+  protected normalizeViewState(viewState: PlanarViewState): PlanarViewState {
+    return normalizePlanarViewState(viewState);
+  }
+
+  /**
+   * Merges partial Planar view-state updates into the viewport state.
+   *
+   * The flips apply first and the rotation after, about the normal of the
+   * flipped view, as on the 5.x viewports. A patch that changes a flip and
+   * has no `rotation` mirrors the picture on the screen, as the 5.x flip and
+   * `setCamera` did: the rotation becomes 360 minus the rotation for each
+   * flip that changes.
+   *
+   * A patch with a defined `displayArea` and none of `scale`, `scaleMode`,
+   * `anchorWorld` and `anchorCanvas` shows the area as it is: scale `[1, 1]`,
+   * the scale mode of the area (`fit` without one), centred. An explicit
+   * field of the patch wins. `{ displayArea: undefined }` clears the area. A
+   * display area with `storeAsInitialCamera: true` becomes the one that
+   * `resetViewState` goes back to.
+   *
+   * An `orientation` that is not the plane of the images, on a source that
+   * is drawn from its images, moves the source to the volume of its images
+   * in place. The call is synchronous and the volume is not: the view state
+   * holds the orientation when the call returns, the pane keeps the picture
+   * that it shows, and it draws the new plane once
+   * the volume is mounted (`RENDER_PLAN_CHANGED` tells). When the images
+   * form no regular grid the orientation of the view state stays as it is,
+   * with one warning.
+   */
+  public override setViewState(viewStatePatch: Partial<PlanarViewState>): void {
+    this.announceViewState(() => viewStatePatch);
+
+    if (this.isDestroyed) {
+      return;
+    }
+
+    const announceDimensionGroup = this.dimensionGroup.watchChange();
+    const shownDimensionGroup =
+      viewStatePatch.dimensionGroupNumber !== undefined
+        ? this.dimensionGroup.getShown()
+        : undefined;
+    if (shownDimensionGroup) {
+      validateDimensionGroup(
+        viewStatePatch.dimensionGroupNumber,
+        shownDimensionGroup.volume.numDimensionGroups
+      );
+    }
+    const previousCamera = this.getResolvedCameraForEvent();
+
+    if (viewStatePatch.displayArea?.storeAsInitialCamera) {
+      this.initialDisplayArea = cloneDisplayArea(viewStatePatch.displayArea);
+    }
+
+    const next = {
+      ...this.viewState,
+      ...withDisplayAreaFraming(viewStatePatch),
+    };
+
+    if (!Object.prototype.hasOwnProperty.call(viewStatePatch, 'rotation')) {
+      next.rotation = getPlanarRotationAfterFlips(this.viewState, next);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(viewStatePatch, 'orientation')) {
+      next.orientation = this.orientations.resolveNext(
+        viewStatePatch.orientation
+      );
+    }
+
+    const startsVolumeMove = this.volumeMoves.needsPass();
+
+    const releaseDraws = startsVolumeMove ? this.drawHolds.hold() : undefined;
+
+    const normalized = this.normalizeViewState(next);
+    const planeChanged = !deepEqual(
+      this.viewState.orientation,
+      normalized.orientation
+    );
+
+    if (
+      planeChanged &&
+      !Object.prototype.hasOwnProperty.call(viewStatePatch, 'slice')
+    ) {
+      const rendering = this.getCurrentPlanarRendering();
+
+      normalized.slice = getPlanarSliceOfTurnedView(
+        normalized,
+        isVolumeRenderMode(rendering?.renderMode)
+          ? (rendering as PlanarVtkGpuVolumeSliceRendering).imageVolume
+          : undefined
+      );
+    }
+
+    // A restore may reapply identical coordinates. Still update the bindings
+    // and draw, but avoid a second navigation event or a synchronizer loop.
+    const changedKeys = Object.keys(viewStatePatch).filter(
+      (key) => !deepEqual(this.viewState[key], normalized[key])
+    );
+    const changed = startsVolumeMove || changedKeys.length > 0;
+    this.viewResolver.clear();
+    this.viewState = normalized;
+    this.modified(
+      changed ? previousCamera : undefined,
+      'slice' in viewStatePatch && changedKeys.every((key) => key === 'slice')
+    );
+
+    if (changedKeys.includes('dimensionGroupNumber')) {
+      this.layerRouting.textureRoomChanged();
+    }
+
+    if (startsVolumeMove) {
+      this.startRequestedVolumeMoves();
+      releaseDraws();
+    } else if (planeChanged) {
+      this.layerRouting.planeChanged();
+    }
+
+    announceDimensionGroup();
+  }
+
+  setDisplaySetAppearance(props: Partial<PlanarDisplaySetAppearance>): void;
+  setDisplaySetAppearance(
+    displaySetId: string,
+    props: Partial<PlanarDisplaySetAppearance>
+  ): void;
+  setDisplaySetAppearance(
+    displaySetIdOrProps: string | Partial<PlanarDisplaySetAppearance>,
+    maybeProps?: Partial<PlanarDisplaySetAppearance>
+  ): void {
+    resolveSlabThickness(
+      (typeof displaySetIdOrProps === 'string'
+        ? maybeProps
+        : displaySetIdOrProps
+      )?.slabThickness
+    );
+    this.viewResolver.clear();
+
+    if (typeof displaySetIdOrProps === 'string') {
+      super.setDisplaySetAppearance(displaySetIdOrProps, maybeProps ?? {});
+      return;
+    }
+
+    super.setDisplaySetAppearance(displaySetIdOrProps);
+  }
+
+  /**
+   * Stores the appearance of a display set and gives it to the mounted
+   * binding. When the new slab needs another render mode than the mounted one
+   * (`PlanarLayerRouting.decide`), the mounted binding keeps the slab
+   * thickness and the blend mode that it draws, so it does no work for a slab
+   * that is about to move, and gets every other field at once. The stored
+   * appearance is the new one, and the remounted binding gets it. When the
+   * change starts a remount, the render that it asks for is held with the
+   * renders of the remount (`PlanarRemounts`).
+   *
+   * A slab on a display set that is drawn from its images moves it to the
+   * volume of its images in place, by the same remount (`ensureVolume`).
+   * When the images form no regular grid the slab is stored and not drawn,
+   * with one warning.
+   */
+  protected override setAppearanceState(
+    displaySetId: string,
+    props: PlanarDisplaySetAppearance
+  ): void {
+    const previousProps = this.getAppearanceState(displaySetId);
+    const binding = this.bindings.get(displaySetId);
+
+    const slabChanged =
+      previousProps?.slabThickness !== props?.slabThickness ||
+      previousProps?.blendMode !== props?.blendMode;
+
+    if (slabChanged) {
+      this.layerRouting.holdGpuSlab(displaySetId, props);
+    }
+
+    // Only a new slab can need another render mode, so a change of the window
+    // level costs no decision.
+    const decision = slabChanged
+      ? this.layerRouting.decide(displaySetId, props)
+      : undefined;
+    const renderMode = decision?.renderMode;
+    const movesAway =
+      !!binding &&
+      (renderMode === undefined
+        ? this.withheldSlabByBinding.has(binding)
+        : renderMode !== binding.rendering.renderMode);
+    const remounts =
+      renderMode !== undefined &&
+      (renderMode !== binding?.rendering.renderMode ||
+        !!this.remounts.getPendingModes());
+
+    this.viewResolver.clear();
+
+    const releaseDraws = remounts ? this.drawHolds.hold() : undefined;
+
+    if (!movesAway || this.isDestroyed) {
+      if (binding) {
+        this.withheldSlabByBinding.release(binding);
+      }
+
+      super.setAppearanceState(displaySetId, props);
+    } else {
+      const mountedSlab = this.withheldSlabByBinding.withhold(
+        binding,
+        previousProps
+      );
+
+      this.displaySetAppearances.set(displaySetId, props);
+      binding.updateAppearance({
+        ...this.getAppliedAppearance(displaySetId),
+        ...mountedSlab,
+      });
+      this.render();
+    }
+
+    if (remounts) {
+      this.volumeMoves.clearDuePass();
+      this.remounts.start();
+      releaseDraws();
+    } else if (binding) {
+      this.renderPlan.update(displaySetId, decision);
+    }
+  }
+
+  private readonly onVolumeDimensionGroupChanged = (evt: Event): void => {
+    const { volumeId } =
+      (evt as CustomEvent<{ volumeId?: string }>).detail ?? {};
+
+    if (this.viewState.dimensionGroupNumber !== undefined) {
+      // A layer can draw the texture of the volume while both show the same
+      // group. The render paths hear of the change after this.
+      queueMicrotask(this.onTextureLimitsChanged);
+    }
+
+    if (!this.isDestroyed) {
+      this.dimensionGroup.followVolume(volumeId);
+    }
+  };
+
+  private readonly onVolumeLoaded = (event: Event): void => {
+    const volumeId = (event as CustomEvent<{ volumeId?: string }>).detail
+      ?.volumeId;
+    if (volumeId && !this.isDestroyed) this.layerRouting.volumeLoaded(volumeId);
+  };
+
+  private readonly onTextureLimitsChanged = (): void => {
+    this.layerRouting.textureRoomChanged();
+  };
+
+  /**
+   * Returns the current rotation angle in degrees.
+   */
+  getRotation(): number {
+    return (
+      this.getResolvedView()?.rotation ??
+      normalizePlanarRotation(this.viewState.rotation)
+    );
+  }
+
+  /**
+   * Returns the current world-space anchor point when one is set.
+   */
+  getAnchorWorld(): Point3 | undefined {
+    const anchorWorld = this.viewState.anchorWorld;
+
+    return anchorWorld ? ([...anchorWorld] as Point3) : undefined;
+  }
+
+  /**
+   * Sets or clears the world-space anchor point.
+   */
+  setAnchorWorld(point?: Point3): void {
+    this.setViewState({
+      anchorWorld: point ? ([...point] as Point3) : undefined,
+    });
+  }
+
+  /**
+   * The zoom of the view against the fit, the `zoom` that `getViewFraming()`
+   * gives: 1 for the fit, 2 when the picture is twice as large. For a
+   * stretched picture `getScale()` gives the scale of each axis.
+   */
+  getZoom(): number {
+    return getPlanarProjectionZoom(this.getProjectionSnapshot());
+  }
+
+  /**
+   * Returns the current native two-axis Planar scale.
+   */
+  getScale(): Point2 {
+    return getPlanarProjectionScale(this.getProjectionSnapshot());
+  }
+
+  /**
+   * The stretch of the axes: the scale pair of the view divided by its
+   * smaller value, `[2, 1]` for a picture twice as wide as the fit, as the
+   * legacy `getAspectRatio()` gave after `setAspectRatio([2, 1])`.
+   */
+  override getAspectRatio(): Point2 {
+    return getNormalizedAspectRatio(this.getScale());
+  }
+
+  /**
+   * Sets the zoom against the fit, the same for both axes, about a canvas
+   * point when one is given: the world point under it stays there. It is
+   * `setScale(zoom, canvasPoint)`.
+   */
+  setZoom(zoom: number, canvasPoint?: Point2): void {
+    this.setScale(zoom, canvasPoint);
+  }
+
+  /**
+   * Sets the native two-axis Planar scale. A scalar keeps legacy uniform zoom
+   * behavior; a tuple intentionally changes the displayed aspect ratio.
+   */
+  setScale(scale: PlanarScaleInput, canvasPoint?: Point2): void {
+    const nextScale = normalizePlanarScale(scale);
+
+    if (this.getResolvedView()) {
+      this.applyResolvedViewState(
+        () =>
+          this.getResolvedView().withScale(nextScale, canvasPoint).state
+            .viewState
+      );
+      return;
+    }
+
+    if (canvasPoint) {
+      this.setScaleAtCanvasPoint(nextScale, canvasPoint);
+      return;
+    }
+
+    this.setViewState({
+      displayArea: undefined,
+      scale: nextScale,
+      scaleMode: 'fit',
+    });
+  }
+
+  /**
+   * The pan of the view in canvas pixels on the screen: `[0, 0]` for the fit,
+   * and the move of the picture on the screen after that, at any zoom.
+   */
+  getPan(): Point2 {
+    return getPlanarProjectionPan(this.getProjectionSnapshot());
+  }
+
+  /**
+   * Moves the picture so that `getPan` gives this pan. A canvas delta added
+   * to `getPan` moves the picture by that delta on the screen.
+   */
+  setPan(nextPan: Point2): void {
+    this.applyResolvedViewState(() => {
+      const resolvedView = this.getResolvedView();
+
+      if (resolvedView) {
+        return resolvedView.withPan(nextPan).state.viewState;
+      }
+
+      const { width, height } = this.viewResolver.getCanvasSize();
+
+      return this.normalizeViewState(
+        getPlanarProjectionFallbackViewStateWithPan(
+          this.viewState,
+          nextPan,
+          width,
+          height
+        )
+      );
+    });
+  }
+
+  /**
+   * Sets the zoom scale anchored to a specific canvas point.
+   */
+  setScaleAtCanvasPoint(scale: PlanarScaleInput, canvasPoint: Point2): void {
+    const nextScale = normalizePlanarScale(scale);
+
+    if (this.getResolvedView()) {
+      this.applyResolvedViewState(
+        () =>
+          this.getResolvedView().withScale(nextScale, canvasPoint).state
+            .viewState
+      );
+      return;
+    }
+
+    const { height: canvasHeight, width: canvasWidth } =
+      this.viewResolver.getCanvasSize();
+    const worldPoint = getPlanarProjectionFallbackCanvasToWorld(
+      this.viewState,
+      canvasPoint,
+      canvasWidth,
+      canvasHeight
+    );
+
+    this.setViewState({
+      anchorWorld: worldPoint,
+      anchorCanvas: [
+        canvasPoint[0] / Math.max(canvasWidth, 1),
+        canvasPoint[1] / Math.max(canvasHeight, 1),
+      ],
+      displayArea: undefined,
+      scale: nextScale,
+      scaleMode: 'fit',
+    });
+  }
+
+  /**
+   * Returns the raw planar view state.
+   */
+  getViewState(): PlanarViewState {
+    return normalizePlanarViewState(this.viewState);
+  }
+
+  /**
+   * Returns the resolved view snapshot that resolves the raw camera
+   * state against the current render context and data geometry.
+   */
+  getResolvedView(
+    args: {
+      frameOfReferenceUID?: string;
+      sliceIndex?: number;
+    } = {}
+  ) {
+    return this.viewResolver.resolve(this.viewState, args);
+  }
+
+  // ====================================================================
+  // Public API -- view reference & synchronization
+  // ====================================================================
+
+  /**
+   * Builds a spatial reference object for cross-viewport synchronization.
+   *
+   * @param viewRefSpecifier - Optional fields that refine the produced
+   * reference object.
+   * @returns A spatial view reference for the current planar state.
+   */
+  getViewReference(
+    viewRefSpecifier: ViewReferenceSpecifier = {}
+  ): ViewReference {
+    return this.viewReferences.getViewReference(viewRefSpecifier);
+  }
+
+  /**
+   * Builds a stable id for the current view reference.
+   *
+   * @param viewRefSpecifier - Optional fields that refine the produced
+   * reference id.
+   * @returns A stable identifier for the current planar reference state.
+   */
+  getViewReferenceId(viewRefSpecifier: ViewReferenceSpecifier = {}): string {
+    return this.viewReferences.getViewReferenceId(viewRefSpecifier);
+  }
+
+  /**
+   * Moves the view to the slice, the plane and the dimension group of a view
+   * reference. The source stays the source: a reference of an overlay moves
+   * the source to the plane and the point of the reference, and no reference
+   * makes another display set the source.
+   */
+  setViewReference(viewRef: ViewReference): void {
+    this.viewReferences.setViewReference(viewRef);
+  }
+
+  /**
+   * Returns the active image-data object when the current render path exposes
+   * one.
+   *
+   * @param volumeId - Optional: when the viewport displays several volumes
+   * (eg a fusion viewport), return the image data of the binding showing
+   * this volume rather than of the active/default binding.  Mirrors the
+   * `getImageData(volumeId?)` signature of the 5.x volume viewport, which
+   * per-target consumers (eg annotation statistics) call.
+   * @returns The image-data object, if exposed by the render path.
+   */
+  getImageData(volumeId?: string): IImageData | CPUIImageData | undefined {
+    if (volumeId) {
+      const displaySetId = this.getDisplaySetIdForVolumeId(volumeId);
+      const binding = displaySetId ? this.getBinding(displaySetId) : undefined;
+      return binding?.getImageData?.();
+    }
+    return this.getCurrentBinding()?.getImageData?.();
+  }
+
+  // ====================================================================
+  // Public API -- coordinate transforms
+  // ====================================================================
+
+  /**
+   * Converts canvas-space to world-space through the resolved semantic view.
+   */
+  canvasToWorld(canvasPos: Point2): Point3 {
+    const resolvedView = this.getResolvedView();
+
+    if (!resolvedView) {
+      const { width, height } = this.viewResolver.getCanvasSize();
+
+      return getPlanarProjectionFallbackCanvasToWorld(
+        this.viewState,
+        canvasPos,
+        width,
+        height
+      );
+    }
+
+    return resolvedView.canvasToWorld(canvasPos);
+  }
+
+  /**
+   * Converts world-space to canvas-space through the resolved semantic view.
+   */
+  worldToCanvas(worldPos: Point3): Point2 {
+    const resolvedView = this.getResolvedView();
+
+    if (!resolvedView) {
+      const { width, height } = this.viewResolver.getCanvasSize();
+
+      return getPlanarProjectionFallbackWorldToCanvas(
+        this.viewState,
+        worldPos,
+        width,
+        height
+      );
+    }
+
+    return resolvedView.worldToCanvas(worldPos);
+  }
+
+  /**
+   * Returns the frame of reference UID from the resolved view,
+   * resolving against the active binding's spatial metadata. Images without
+   * one get one made from the set of the images, the same on every viewport
+   * of those images; a viewport without data gets
+   * `planarNext-viewport-<id>`.
+   */
+  override getFrameOfReferenceUID(): string {
+    return this.viewReferences.getFrameOfReferenceUID();
+  }
+
+  /**
+   * Returns whether the active dataset contains the given image id.
+   *
+   * @param imageId - Image id to look up in the active dataset.
+   * @returns `true` when the image id is present in the active dataset.
+   */
+  hasImageId(imageId: string): boolean {
+    return this.getImageIds().includes(imageId);
+  }
+
+  /**
+   * Returns whether the active dataset contains an image with the given URI.
+   *
+   * @param imageURI - URI form of the image id to look up.
+   * @returns `true` when a matching image URI exists in the active dataset.
+   */
+  hasImageURI(imageURI: string): boolean {
+    return this.getImageIds().some(
+      (imageId) => imageIdToURI(imageId) === imageURI
+    );
+  }
+
+  /**
+   * Returns whether a mounted display set, the source or an overlay, is the
+   * volume of this id (`PlanarMountRecords.getVolumeId`), whether the viewport draws its
+   * images as they are or cuts its slices from the volume. A volume that the
+   * cache does not hold, which the images would only get, does not count,
+   * and neither does a volume of the same images under another id or of the
+   * same frame of reference.
+   *
+   * @param volumeId - Volume id to compare against the mounted display sets.
+   * @returns `true` when a mounted display set is that volume.
+   */
+  hasVolumeId(volumeId: string): boolean {
+    return this.mountRecords.hasVolume(
+      (mountedVolumeId) => mountedVolumeId === volumeId
+    );
+  }
+
+  /**
+   * Returns whether the volume of a mounted display set
+   * (`PlanarMountRecords.getVolumeId`) has an id that contains the given URI fragment:
+   * the volume of the source or of any overlay, as the legacy volume viewport
+   * looked through all its volumes, however the viewport draws it. A viewport
+   * with no data has none.
+   *
+   * @param volumeURI - Volume URI substring to compare against the volume ids.
+   * @returns `true` when the volume of a mounted display set has the URI.
+   */
+  hasVolumeURI(volumeURI: string): boolean {
+    return this.mountRecords.hasVolume((volumeId) =>
+      Boolean(volumeId?.includes(volumeURI))
+    );
+  }
+
+  /**
+   * Returns whether a spatial plane is viewable in the current planar state.
+   *
+   * @param planeRestriction - Plane description to test against the current
+   * viewport state.
+   * @param options - Optional compatibility flags for the spatial check.
+   * @returns `true` when the plane can be viewed in this viewport state.
+   */
+  isPlaneViewable(
+    planeRestriction: PlaneRestriction,
+    options?: ReferenceCompatibleOptions
+  ): boolean {
+    return this.viewReferences.isPlaneViewable(planeRestriction, options);
+  }
+
+  /**
+   * A check that answers `isReferenceViewable` for many references against
+   * the view as it is now, as on every viewport. It reads the reference
+   * contexts of the view and the image on display once, so that a filter of
+   * the annotations of a draw does not resolve the view and read the
+   * metadata of the image on display for each annotation. Make a new one
+   * after the view changes.
+   *
+   * One rule answers, whether the viewport draws the images of a display set
+   * as they are or cuts its slices from their volume, and after a change of
+   * render backend or texture: the same content on the same slice gives the
+   * same answer. A reference is viewable when it names what the viewport
+   * has mounted, and lies in the plane, on the slice and in the dimension
+   * group on display. `withNavigation` also takes another slice or
+   * dimension group of that plane. `withOrientation` takes another plane,
+   * through the focal point of the view, as a turn about it shows it; with
+   * both, any slice of another plane.
+   *
+   * - What the reference names: its frame of reference, display set and
+   *   volume must be those of a mounted display set; the volume of a display
+   *   set counts however it is drawn (`hasVolumeId`). A reference of other
+   *   data is taken by the image that it names, which a mounted display set
+   *   must have, or else by its plane and point. An image needs no frame of
+   *   reference: it names its data itself.
+   * - The image on display, named by its image id, is viewable with any
+   *   options and whatever plane the reference names, unless the reference
+   *   names a dimension group, which must hold. `asOverlay` also takes
+   *   an image that lies on it. Another image of a mounted display set is
+   *   viewable with navigation in the plane of the images, where each image
+   *   shows in its own plane, as in a series of several orientations, and
+   *   with orientation and navigation in another plane.
+   * - A reference that places itself by its focal point alone
+   *   (`locatesOnlyByPoint`: no image, slice index, range or plane
+   *   restriction) is viewable when the point lies within the slice on
+   *   display (`SliceBand`), with or without `asNearbyProjection`: from half
+   *   the distance to the slice before it to half the distance to the slice
+   *   after it, half open, so a point halfway between two slices is on one.
+   *   In the plane of the images that is half the distance to the
+   *   neighbouring image on each side (`getStackImageHalfSlices`), else half
+   *   the scroll step of the volume along the view. With navigation it is
+   *   viewable on every slice of its plane. One with no focal point is
+   *   placed by the points of its annotation (`points`), each of which must
+   *   lie there; one with neither, as `{ displaySetId }`, is viewable on
+   *   every slice.
+   * - A plane restriction holds its point as a focal point does. A reference
+   *   over a range of slices (`multiSliceReference`) is viewable on every
+   *   slice of the range; its plane restriction, which pins its first slice,
+   *   is not asked then.
+   * - A slice index counts in the slices of the view, as `getSliceIndex`
+   *   gives them, when the reference counts the same way: one with a volume
+   *   id along the view of a volume, one without in the order of the image
+   *   ids. Across the two, the image and the plane restriction of the
+   *   reference decide.
+   * - `withOrientation` turns only what can show another plane: a volume, or
+   *   images that form a regular grid, as `setViewReference` turns them. A
+   *   slice index of another plane is no slice of the view: only a point
+   *   places such a reference, with orientation and navigation.
+   *   `asVolume` asks whether the data would show the reference as a volume
+   *   of any plane, regular or not: it turns and moves, and a reference that
+   *   names no image is viewable when it names a volume or a frame of
+   *   reference of the viewport.
+   * - A reference with a point, a direction or a slice index that is not a
+   *   finite number is not viewable with any option, and `setViewReference`
+   *   moves nothing for it.
+   *
+   * @returns The check: for a view reference and options, `true` when the
+   * reference can be viewed in the view of the moment the check was made.
+   */
+  getReferenceViewableCheck(): ReferenceViewableCheck {
+    const currentImageId = this.getCurrentImageId();
+
+    return createPlanarReferenceViewableCheck({
+      currentImageId,
+      viewContexts: this.getReferenceViewContexts(),
+      canSourceTurn: () =>
+        this.volumeMoves.canMove(this.getSourceDisplaySetId()),
+      createSliceBand: () => this.createSliceBand(currentImageId),
+      getFocalPoint: () =>
+        this.getResolvedView()?.toICamera()?.focalPoint as Point3 | undefined,
+    });
+  }
+
+  /**
+   * The slice on display as a part of the world (`SliceBand`), for the
+   * library itself (`getSliceBand` at run time, in no declaration): the
+   * tools decide by it whether an annotation is on the slice, the same way
+   * whether the viewport draws the images or cuts the slice from their
+   * volume. Undefined while the viewport shows nothing.
+   */
+  [SLICE_BAND_MEMBER](): SliceBand | undefined {
+    return this.createSliceBand(this.getCurrentImageId());
+  }
+
+  private createSliceBand(
+    currentImageId: string | undefined
+  ): SliceBand | undefined {
+    return createPlanarSliceBand({
+      view: this.getResolvedView()?.toICamera(),
+      currentImageId,
+      drawsImages: isImageRenderMode(
+        this.getCurrentBinding()?.rendering.renderMode
+      ),
+      getFrameOfReferenceUID: () => this.getFrameOfReferenceUID(),
+      getImageIds: () => this.getSliceImageIds(),
+      getImageData: () => this.getImageData() as CPUIImageData | undefined,
+      getImageVolume: () => this.mountedData.getImageVolume(),
+    });
+  }
+
+  /**
+   * Goes to a slice by its index, and resolves the id of its image.
+   *
+   * On a stack `getCurrentImageIdIndex` gives the new index at once, and the
+   * promise resolves once the image is shown or its load failed. Asking for
+   * the index that is shown resolves at once. Asking again for an index whose
+   * image failed to load loads it again.
+   *
+   * While two images are on their way, the next one waits, 40 ms at most. When
+   * another one is asked for by then, as in a fast scroll, the image is not
+   * loaded, and its promise resolves with its id all the same:
+   * `getCurrentImageId` names the image on display.
+   *
+   * In a volume the index counts the slices along the view, which can run
+   * against the order of `getImageIds`. To go to an image by its id use
+   * `setViewReference({ referencedImageId })`.
+   *
+   * @param imageIdIndex - Requested zero-based index, kept between the first
+   * and the last slice of the view.
+   * @returns The id of the image of that slice. It is undefined, as
+   * `getCurrentImageId`, for a slice of a volume that shows no single image.
+   */
+  setImageIdIndex(imageIdIndex: number): Promise<string | undefined> {
+    const imageIds = this.getImageIds();
+
+    if (!imageIds.length) {
+      return Promise.reject(
+        new Error('[PlanarViewport] Cannot set image index on empty stack')
+      );
+    }
+
+    const clampedImageIdIndex = Math.min(
+      Math.max(0, imageIdIndex),
+      this.getMaxImageIdIndex()
+    );
+    const rendering = this.getCurrentPlanarRendering();
+
+    if (isVolumeRenderMode(rendering?.renderMode)) {
+      const sliceWorldPoint =
+        this.getVolumeSliceWorldPointForImageIdIndex(clampedImageIdIndex);
+
+      if (sliceWorldPoint) {
+        this.setViewState({
+          slice: {
+            kind: 'volumePoint',
+            sliceWorldPoint,
+          },
+        });
+      }
+
+      return Promise.resolve(this.getCurrentImageId());
+    }
+
+    const resolvedImageId =
+      imageIds[clampedImageIdIndex] || imageIds[imageIds.length - 1];
+
+    if (readContentMode(this) === 'stack') {
+      this.requestedImage.retry(clampedImageIdIndex);
+    }
+
+    this.setViewState({
+      slice: {
+        kind: 'stackIndex',
+        imageIdIndex: clampedImageIdIndex,
+      },
+    });
+
+    // A second request for the same frame shares its pending load.
+    const imageLoad = getRequestedImageLoad(rendering, clampedImageIdIndex);
+
+    return imageLoad
+      ? imageLoad.then(() => resolvedImageId)
+      : Promise.resolve(resolvedImageId);
+  }
+
+  /**
+   * Scrolls by a signed number of steps, with the scroll of
+   * `utilities.scroll`: the same request gives the same position and the
+   * same event by either. A step is one image of a stack or one slice of the
+   * source volume along the view, in any orientation. Without `loop` the
+   * scroll stops at the first and at the last one, and when it stops there
+   * short of the step it asked for it fires SCROLL_OUT_OF_BOUNDS on the
+   * element and on the eventTarget.
+   *
+   * @param delta - Signed number of steps to move by.
+   * @param options - `loop` wraps at both ends; `scrollSlabs` makes a step
+   * the slab thickness of the source in volume mode; `volumeId` names
+   * another volume of the viewport whose spacing along the view gives the
+   * step in volume mode.
+   * @returns The id of the image that it goes to, as `setImageIdIndex` gives
+   * it, undefined for a slice of a volume that shows no single image, out of
+   * the acquisition plane.
+   */
+  scroll(
+    delta: number,
+    options: Omit<ScrollOptions, 'delta'> = {}
+  ): Promise<string | undefined> {
+    return scrollViewport(this, { ...options, delta });
+  }
+
+  /**
+   * Sets the orientation of the view. It is `setViewState({ orientation })`:
+   * the same input gives the same view by either call.
+   *
+   * A source that is drawn from its images moves to the volume of its
+   * images in place for an orientation that is not their plane (see
+   * `setViewState` for how the call and the volume meet). When the images
+   * form no regular grid the call changes nothing,
+   * with one warning, and does not throw. `canRenderOrientation` says
+   * beforehand whether the view can take an orientation.
+   *
+   * @param orientation - The orientation of the view (see `PlanarOrientation`).
+   */
+  setOrientation(orientation: PlanarOrientation): void {
+    this.setViewState({ orientation });
+  }
+
+  /**
+   * Makes sure that a display set is drawn from the volume of its images
+   * (the volume path), and moves it there in place when it is drawn from its
+   * images (the frame path).
+   *
+   * Internal: an application has nothing to call. The library moves a
+   * display set by itself where only a volume draws what is asked: a turn to
+   * another plane (`setOrientation`, `setViewState({ orientation })`,
+   * `setViewReference` of another plane), a slab (`setDisplaySetAppearance`
+   * with a `slabThickness` above 0), and the tools that need the volume
+   * (Crosshairs, the magnify loupe). A layer and a segmentation of another
+   * series are cut out of their own volume at the plane of the source
+   * without a move. The tools of this repository call it across packages,
+   * so it is not private.
+   *
+   * The move is one pass of the in-place remount: the volume is created (the
+   * load of every image of the series starts; the volume reads the images of
+   * the cache, so there is no second copy) and the display set is mounted on
+   * it while the renders are held, so no empty pane is drawn. The view keeps
+   * the image on display by its position (the volume sorts its slices by
+   * position, so the index can change), the zoom, the pan, the rotation and
+   * the flips, the window, the invert and the VOI LUT function that the
+   * image on display was drawn with, and the overlays, the annotations and
+   * the tool group of the pane. An overlay that can takes the volume path
+   * with its source. `RENDER_PLAN_CHANGED` fires once for each display set
+   * that moves and `RENDERING_PIPELINE_CHANGED` once for the pass. The move
+   * goes one way: the display set stays on the volume until the next
+   * `setDisplaySets`.
+   *
+   * It does not move images that form no regular grid: a series that is no
+   * valid volume, that has uneven slice spacing or a missing slice, or two
+   * images at one position (`isRegularVolumeGrid`), unless the display set
+   * names a volume of the cache. It then resolves false and warns once.
+   *
+   * @internal
+   * @param displaySetId - The display set; the source when not given.
+   * @returns Whether the display set is on the volume path after the call.
+   */
+  async ensureVolume(displaySetId?: string): Promise<boolean> {
+    const targetDisplaySetId = displaySetId ?? this.getSourceDisplaySetId();
+
+    if (!targetDisplaySetId || !this.volumeMoves.request(targetDisplaySetId)) {
+      return false;
+    }
+
+    this.startRequestedVolumeMoves();
+
+    // A pass that ends can leave a newer one behind.
+    while (this.remounts.getPendingModes()) {
+      await this.remounts.getPendingPass();
+    }
+
+    return this.mountRecords.get(targetDisplaySetId)?.onVolumePath === true;
+  }
+
+  /** Starts the pass that makes the moves that `PlanarVolumeMoves.request` took. */
+  private startRequestedVolumeMoves(): void {
+    if (!this.volumeMoves.needsPass()) {
+      return;
+    }
+
+    this.volumeMoves.clearDuePass();
+    this.remounts.start();
+  }
+
+  /**
+   * Turns a source that is drawn from its images to the plane of a view
+   * reference, for `setViewReference`: asks for its move to the volume, gives
+   * the view state the plane of the reference at once, and keeps the
+   * reference, which the view goes to once the volume is mounted. Gives
+   * false when the images cannot move.
+   */
+  private turnToViewReference(viewRef: ViewReference): boolean {
+    const sourceDisplaySetId = this.getSourceDisplaySetId();
+
+    if (
+      !sourceDisplaySetId ||
+      !viewRef.viewPlaneNormal ||
+      !this.volumeMoves.request(sourceDisplaySetId, {
+        orientationBefore: this.viewState.orientation,
+        viewReference: viewRef,
+      })
+    ) {
+      return false;
+    }
+
+    this.setViewState({ orientation: getOrientationOfReference(viewRef) });
+
+    return true;
+  }
+
+  /**
+   * Reports whether the viewport could render the given orientation for the
+   * current (or a specified) source data, without throwing.
+   *
+   * Acquisition-aligned orientations are always renderable; reformatted
+   * orientations (AXIAL/SAGITTAL/CORONAL) require volume-backed data. Use this
+   * to pre-check before `setOrientation()` / `setViewState({ orientation })`
+   * (for example to enable/disable an MPR control) instead of relying on the
+   * render-path decision service throwing on an unsupported request.
+   *
+   * For a display set that is drawn from its images the answer is true for
+   * the plane of its images, and for any other orientation when its images
+   * can move to the volume: they form a regular grid. For a
+   * display set that is not mounted it says whether a mount with that
+   * orientation would render.
+   *
+   * @param orientation - The orientation to test.
+   * @param displaySetId - Optional display set id; defaults to the active source.
+   * @returns `true` when the orientation can be rendered for the data.
+   */
+  canRenderOrientation(
+    orientation: PlanarOrientation,
+    displaySetId?: string
+  ): boolean {
+    return this.orientations.canRender(
+      displaySetId ?? this.getSourceDisplaySetId(),
+      orientation
+    );
+  }
+
+  /**
+   * Resets the view state back to the viewport defaults.
+   *
+   * Navigation state such as the current slice remains unchanged. A reset of
+   * the pan and the zoom shows the display area that was last given with
+   * `storeAsInitialCamera: true` (in `defaultOptions.displayArea` or in a
+   * view state patch), and clears any other display area, as the legacy
+   * `resetCamera` applied the display area of the options.
+   *
+   * A reset of the orientation goes back to the orientation of the viewport
+   * options. It never moves a source that draws its images to the volume:
+   * such a source goes back to the plane of its images
+   * (`PlanarOrientations.getReset`).
+   *
+   * With `resetRotation: false` the rotation stays. A reset of the pan and the
+   * zoom then shows the display area `{ imageArea: [1, 1] }` when none was
+   * stored: it fits the slice as it is turned, also after a resize, where the
+   * plain fit is always that of the slice at rotation 0.
+   *
+   * @param options - Flags controlling which view-state fields are reset.
+   * @returns Always `true` for compatibility with legacy viewport contracts.
+   */
+  resetViewState(options?: PlanarResetViewStateOptions): boolean {
+    const {
+      resetPan = true,
+      resetZoom = true,
+      resetOrientation = true,
+      resetFlip = true,
+      resetRotation = true,
+      resetDimensionGroup = true,
+    } = options || {};
+    const nextCamera: Partial<PlanarViewState> = {
+      rotation: resetRotation ? 0 : (this.viewState.rotation ?? 0),
+    };
+
+    if (resetPan) {
+      nextCamera.anchorWorld = undefined;
+      nextCamera.anchorCanvas = [0.5, 0.5];
+    }
+
+    if (resetZoom) {
+      nextCamera.scale = [1, 1];
+      nextCamera.scaleMode = 'fit';
+    }
+
+    if (resetOrientation) {
+      nextCamera.orientation = this.orientations.getReset();
+    }
+
+    if (resetFlip) {
+      nextCamera.flipHorizontal = false;
+      nextCamera.flipVertical = false;
+    }
+
+    if (resetPan && resetZoom) {
+      nextCamera.displayArea =
+        cloneDisplayArea(this.initialDisplayArea) ??
+        (nextCamera.rotation ? { imageArea: [1, 1] } : undefined);
+    }
+
+    if (resetDimensionGroup) {
+      nextCamera.dimensionGroupNumber = undefined;
+    }
+
+    this.setViewState(nextCamera);
+    this.triggerCameraResetEvent();
+
+    return true;
+  }
+
+  /**
+   * Resets view state after a resize using the same behavior as
+   * `resetViewState`.
+   *
+   * @returns Always `true` for compatibility with legacy viewport contracts.
+   */
+  resetViewStateForResize(): boolean {
+    return this.resetViewState({ resetDimensionGroup: false });
+  }
+
+  // ====================================================================
+  // Public API -- lifecycle
+  // ====================================================================
+
+  /**
+   * Returns whether this viewport bypasses the shared rendering pipeline:
+   * only on a device without WebGL, where it draws itself on the CPU.
+   */
+  getUseCustomRenderingPipeline(): boolean {
+    return isWebGLUnavailable();
+  }
+
+  /**
+   * @internal Whether the display sets are drawn on the CPU canvas, so that
+   * `render` draws them at once. The rendering engine then calls `render` in its
+   * frame: the vtk.js canvas is hidden and has nothing to show.
+   */
+  drawsOnOwnCanvas(): boolean {
+    return (
+      getRenderSurfaceForRenderMode(
+        this.renderContext.renderPath.renderMode
+      ) === 'cpu'
+    );
+  }
+
+  /**
+   * Marks the viewport as waiting for a draw. While the source loads the
+   * image of a scroll the status is LOADING, and LOAD_FAILED after that load
+   * failed: every draw then shows the image before, and the status tells the
+   * tools that no drawing can start on it. Without a display set the status
+   * stays NO_DATA, also when the rendering engine draws the empty pane.
+   */
+  override setNeedsRender(): void {
+    if (!this.bindings.size) {
+      this.viewportStatus = ViewportStatus.NO_DATA;
+      return;
+    }
+
+    const loadStatus = this.requestedImage.followLoad();
+
+    if (loadStatus) {
+      this.viewportStatus = loadStatus;
+    } else {
+      super.setNeedsRender();
+    }
+  }
+
+  /** Remembers what the drawn frame shows. */
+  override setRendered(): void {
+    this.requestedImage.noteDrawn();
+    this.canvasLayers.notePicture(this.bindings.size > 0);
+    super.setRendered();
+  }
+
+  /**
+   * Whether the source loads an image and has drawn nothing since its mount:
+   * a draw then waits for that image (`PlanarRequestedImage.hasDrawnSource`).
+   */
+  private awaitsFirstImage(): boolean {
+    return (
+      this.viewportStatus === ViewportStatus.LOADING &&
+      !this.requestedImage.hasDrawnSource()
+    );
+  }
+
+  /**
+   * Resizes the internal CPU canvas and notifies active render bindings.
+   * The CPU canvas takes the size that the rendering engine gives the canvas
+   * of the pane (`getDevicePixelSize` of the box that holds that canvas), so
+   * a pane has one canvas size on the CPU and on the GPU.
+   * The display sets drawn on the CPU are drawn again at once on the
+   * resized canvas (`drawClearedCpuCanvas`). The view keeps its camera
+   * through the new size, as the legacy viewports did
+   * (`getPlanarViewStateKeptThroughResize`). A resize while the element has no size
+   * keeps the size that the view is framed at, so the view stays. A framing
+   * written while the element had no size is set again at the new size, see
+   * `setViewFraming`.
+   */
+  resize(): void {
+    if (this.isDestroyed) {
+      return;
+    }
+
+    const pending = this.takePendingViewFraming();
+    const previousView = this.getResolvedView();
+
+    this.viewResolver.clear();
+    this.viewResolver.clearCanvasSize();
+    const { width: targetWidth, height: targetHeight } = getDevicePixelSize(
+      this.renderContext.vtk.canvas?.parentElement ?? this.element
+    );
+
+    const { composition } = this.renderContext.cpu;
+    const renderPassOfClear = composition.renderPassId;
+    const cpuCanvasCleared = this.canvasLayers.sizeCpuCanvas(
+      targetWidth,
+      targetHeight
+    );
+
+    const keptViewState = getPlanarViewStateKeptThroughResize(
+      this.viewState,
+      previousView,
+      () => this.getResolvedView()
+    );
+
+    // The camera before the resize when the view state changed, as the legacy
+    // `setCamera` fired the event too.
+    const previousCamera = keptViewState && previousView.toICamera();
+
+    if (keptViewState) {
+      this.viewState = this.normalizeViewState(keptViewState);
+      this.viewResolver.clear();
+    }
+
+    this.resizeBindingsWithActiveFirst();
+
+    if (cpuCanvasCleared && targetWidth > 0 && targetHeight > 0) {
+      this.layerRouting.canvasResized();
+    }
+
+    if (previousCamera) {
+      this.triggerCameraModifiedEvent(
+        previousCamera as unknown as ICamera,
+        'resize'
+      );
+    }
+
+    this.applyPendingViewFraming(pending);
+
+    if (
+      cpuCanvasCleared &&
+      targetWidth > 0 &&
+      targetHeight > 0 &&
+      composition.renderPassId === renderPassOfClear
+    ) {
+      this.drawClearedCpuCanvas();
+    }
+  }
+
+  /**
+   * Draws the display sets on the CPU canvas that a resize cleared (a new
+   * size of a canvas clears it), in the task of the resize, so that no frame
+   * shows the cleared canvas: a resize can come after the frame of the
+   * rendering engine and before the browser paints. The engine leaves the
+   * viewport out of the draw that ends the resize. On a device without WebGL
+   * the engine draws the viewport in its next frame, so it does not draw
+   * here. The resize calls it only when nothing drew the view since
+   * the clear (a listener of the CAMERA_MODIFIED of the resize, as the sync
+   * of a stack labelmap, or a framing written while the element had no
+   * size), so a resize draws once.
+   */
+  private drawClearedCpuCanvas(): void {
+    if (this.getUseCustomRenderingPipeline() || !this.drawsOnOwnCanvas()) {
+      return;
+    }
+
+    this.render();
+  }
+
+  /**
+   * Renders the active planar bindings or queues an engine-driven render. A
+   * path that draws on the CPU canvas draws here, except while `setDisplaySets`
+   * mounts: the draws asked for meanwhile wait, and the viewport draws once
+   * when the mount ends, so a mount gives one draw and one IMAGE_RENDERED, as
+   * the legacy CPU stack viewport drew once in the frame of the rendering
+   * engine. While a stack loads the image of a scroll it draws the image
+   * before, so a pan, a zoom, a window or a resize shows at once. The scroll
+   * itself asks for no draw until its image is there (`modified`), so it
+   * gives one draw with the new image. A GPU path renders through the
+   * rendering engine, which draws once in a frame.
+   *
+   * @param options.interactive - A tool is moving the view. A GPU maximum
+   * intensity projection can preview a run of rotations, then redraw at the
+   * full sample density when the tool stops.
+   */
+  render(options?: { interactive?: boolean }): void {
+    if (this.isDestroyed) {
+      return;
+    }
+
+    if (!this.bindings.size) {
+      this.viewportStatus = ViewportStatus.NO_DATA;
+      this.clearLastPicture();
+      return;
+    }
+
+    if (this.drawHolds.defersDraw() || this.drawHolds.defersCpuDraw()) {
+      return;
+    }
+
+    if (options?.interactive) {
+      const rendering = this.getCurrentPlanarRendering();
+      if (rendering?.renderMode === PlanarRenderModeId.VTK_GPU_VOLUME_SLICE) {
+        rendering.onInteraction?.();
+      }
+    }
+    this.setNeedsRender();
+    if (this.awaitsFirstImage()) {
+      return;
+    }
+    if (this.drawsOnOwnCanvas()) {
+      this.runBeforeDrawTasks();
+    }
+    this.renderContext.cpu.composition.renderPassId += 1;
+    this.drewOutsideEngine = false;
+
+    const drawnByBindings = this.renderBindings();
+
+    // A render path can disable this viewport in a synchronous listener.
+    if (this.isDestroyed) {
+      return;
+    }
+
+    this.rendererContent.prepareDraw();
+
+    if (!drawnByBindings) {
+      this.requestRenderingEngineRender();
+    }
+
+    // The CPU draws synchronously. IMAGE_RENDERED listeners must see the
+    // finished frame, including overlays and postprocessing, once per draw.
+    if (
+      this.drewOutsideEngine &&
+      canvasFrameReady(this.renderContext.cpu.context)
+    ) {
+      this.drewOutsideEngine = false;
+      this.rendererContent.drawLinesOnCpuCanvas();
+      this.sharpenAndSmoothCpuCanvas();
+      this.setRendered();
+      triggerEvent(this.element, Events.IMAGE_RENDERED, {
+        element: this.element,
+        viewportId: this.id,
+        renderingEngineId: this.renderingEngineId,
+        viewportStatus: this.viewportStatus,
+      });
+      if (!this.isDestroyed) {
+        this.notifyFidelityStateChanged();
+      }
+    }
+  }
+
+  /**
+   * Registers a task that runs right before every draw of this viewport, on
+   * the GPU in the frame of the rendering engine and on the CPU in `render`.
+   * A tool that makes a layer for the view, as the cut of a labelmap at the
+   * plane of the view, brings it up to date there. The view can change after
+   * a draw was asked for, and an event of that change can come after the draw,
+   * so a layer that follows an event can show the view before for a frame. A
+   * task that throws is logged and the draw goes on.
+   *
+   * @internal
+   * @param task - What to run. It asks for no draw.
+   * @returns A function that removes the task
+   */
+  registerBeforeDrawTask(task: () => void): () => void {
+    this.beforeDrawTasks.add(task);
+
+    return () => {
+      this.beforeDrawTasks.delete(task);
+    };
+  }
+
+  /**
+   * Holds the draws of this viewport while a tool mounts a layer that belongs to
+   * a change of the picture, as the labelmap volume of a new slab. The picture
+   * before stays until then, and one draw shows both.
+   *
+   * @internal
+   * @returns A function that ends the hold, and draws when a draw was asked for
+   */
+  holdDraws(): () => void {
+    return this.drawHolds.hold();
+  }
+
+  /**
+   * @internal The rendering engine calls it when the WebGL draw of this
+   * viewport threw. With the 'auto' render backend the viewport then draws on
+   * the CPU (`recordFailedDraw`).
+   */
+  onDrawFailed(): void {
+    recordFailedDraw(this);
+  }
+
+  /** @internal Runs the tasks of `registerBeforeDrawTask`. */
+  runBeforeDrawTasks(): void {
+    this.beforeDrawTasks.forEach((task) => {
+      try {
+        task();
+      } catch (error) {
+        log.error('A task before a draw of the viewport failed', error);
+      }
+    });
+  }
+
+  // ====================================================================
+  // Protected & private
+  // ====================================================================
+
+  /** The sharpening and the smoothing of the source, on the CPU canvas. */
+  private sharpenAndSmoothCpuCanvas(): void {
+    const binding = this.getCurrentBinding();
+
+    if (binding) {
+      this.canvasLayers.sharpenAndSmooth(
+        this.getDisplaySetAppearance(binding.data.id)
+      );
+    }
+  }
+
+  /**
+   * Takes the last picture off the screen once no display set is left. The
+   * canvases keep their pixels until the next draw, and nothing asks for one.
+   * The CPU canvas is cleared at once. On the GPU the rendering engine draws
+   * the pane without a display set, so the props that an application added to
+   * the renderer and the widgets stay. While `setDisplaySets` replaces the
+   * display sets, the picture stays until the first draw of the new ones.
+   */
+  private clearLastPicture(): void {
+    if (
+      this.bindings.size ||
+      this.sceneMounts.isReplacing() ||
+      this.isDestroyed
+    ) {
+      return;
+    }
+
+    if (this.canvasLayers.clearPicture() && !this.drawsOnOwnCanvas()) {
+      this.requestRenderingEngineRender();
+    }
+  }
+
+  /**
+   * Adds a line for each reduced labelmap while the acquired frame shows
+   * (FIDELITY-STATE-9), see `getReducedLabelmapLines`.
+   */
+  protected override collectFidelityLines(
+    display?: FidelityDisplay
+  ): FidelityLine[] {
+    const lines = super.collectFidelityLines(display);
+    const renderings: MountedRendering[] = [];
+
+    this.forEachBinding((binding) => {
+      renderings.push(...(binding.getRenderings?.() ?? [binding.rendering]));
+    });
+
+    return lines.concat(getReducedLabelmapLines(display, renderings));
+  }
+
+  protected override onDestroy(): void {
+    eventTarget.removeEventListener(
+      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      this.onVolumeDimensionGroupChanged
+    );
+    eventTarget.removeEventListener(
+      Events.IMAGE_VOLUME_LOADING_COMPLETED,
+      this.onVolumeLoaded
+    );
+    eventTarget.removeEventListener(
+      Events.VOLUME_TEXTURE_LIMITS_CHANGED,
+      this.onTextureLimitsChanged
+    );
+    this.gpuSlabHolds.endAll();
+    this.viewResolver.clear();
+    this.toolImages.clear();
+    this.beforeDrawTasks.clear();
+    this.temporaryImage?.release();
+    this.temporaryImage = undefined;
+    this.canvasLayers.destroy();
+    this.mountedData.clearSourceDisplaySetId();
+    this.renderContext.view.activeSourceICamera = undefined;
+  }
+
+  /**
+   * Gives the view state to the bindings and draws. A change of the slice
+   * alone (`onlyScrolls`) of a stack that still loads the new image changes
+   * nothing on the picture, so its draw waits for that image, and
+   * CAMERA_MODIFIED names the request as its cause.
+   */
+  protected override modified(
+    previousCamera?: ICamera,
+    onlyScrolls = false
+  ): void {
+    if (this.isDestroyed) {
+      return;
+    }
+
+    this.updateBindingsCameraState();
+
+    const waitsForImage = onlyScrolls && this.requestedImage.isBehind();
+
+    if (waitsForImage) {
+      this.setNeedsRender();
+    }
+
+    if (!waitsForImage || this.viewportStatus !== ViewportStatus.LOADING) {
+      this.render();
+    }
+
+    if (previousCamera) {
+      this.triggerCameraModifiedEvent(
+        previousCamera,
+        waitsForImage ? 'imageRequest' : 'view'
+      );
+    }
+  }
+
+  /** @internal Show the source inside a world box and labelmaps outside it. */
+  setDisjointCrop(planes?: readonly CropPlane[]): void {
+    if (planes && planes.length !== 6)
+      throw new RangeError('A crop box needs six planes');
+    this.disjointCrop = planes;
+    if (!planes)
+      updatePlanarCrop(
+        this,
+        this.renderContext.cpu.canvas,
+        this.viewResolver.getCanvasSize()
+      );
+    this.render();
+  }
+
+  protected override renderBindings(): boolean {
+    if (this.isDestroyed) {
+      return false;
+    }
+
+    if (this.disjointCrop) {
+      updatePlanarCrop(
+        this,
+        this.renderContext.cpu.canvas,
+        this.viewResolver.getCanvasSize(),
+        this.disjointCrop
+      );
+    }
+    let renderedByAdapter = false;
+    const sourceBinding = this.getCurrentBinding();
+    const renderBinding = (
+      binding: ViewportDataBinding<PlanarDisplaySetAppearance>,
+      displaySetId: string
+    ) => {
+      if (!binding.render) {
+        return;
+      }
+
+      renderedByAdapter = true;
+
+      try {
+        binding.render();
+        this.renderPathErrors.clear(displaySetId);
+      } catch (error) {
+        this.renderPathErrors.report(error, displaySetId);
+      }
+    };
+
+    if (sourceBinding) {
+      renderBinding(sourceBinding, sourceBinding.data.id);
+    }
+
+    // Canvas draws immediately. Match the WebGL depth order without changing
+    // mount order or the relative order of layers within either group.
+    for (const masks of [false, true]) {
+      for (const [displaySetId, binding] of this.bindings) {
+        if (
+          binding !== sourceBinding &&
+          this.mountRecords.isSegmentationOverlay(displaySetId) === masks
+        ) {
+          renderBinding(binding, displaySetId);
+        }
+      }
+    }
+
+    return renderedByAdapter;
+  }
+
+  /**
+   * Live render-backend switch: re-runs the render-path decision for every
+   * mounted display set and remounts, in place, the ones whose effective
+   * render mode changed. The viewport instance, its id, mounted data, view
+   * state (slice/zoom/pan), per-display-set appearance, and tool
+   * annotations all survive -- addLoadedData re-applies appearance and view
+   * state to the rebuilt binding. Display sets pinned via a per-mount
+   * renderBackend re-resolve to the same path and are effectively skipped.
+   *
+   * Called by the global setRenderBackend() fan-out; the
+   * rebuild is async but the hook itself is fire-and-forget by contract.
+   */
+  override updateRenderingPipeline(): void {
+    this.remounts.start();
+  }
+
+  /**
+   * Gives the view state the slice and the orientation that the source keeps as
+   * it moves from its images to their volume
+   * (`getPlanarViewStateOnVolumePath`). A layer that moves leaves them alone.
+   *
+   * @returns A function that puts the slice and the orientation back, for a
+   * move that failed.
+   */
+  private stageViewOnVolume(
+    displaySetId: string,
+    binding: PlanarDataBinding,
+    data: LoadedData<PlanarPayload>
+  ): () => void {
+    const { slice, orientation } = this.viewState;
+    const { imageIds } = binding.data as LoadedData<PlanarPayload>;
+    const descriptor = this.mountRecords.get(displaySetId)?.descriptor;
+
+    if (binding === this.getCurrentBinding()) {
+      this.stageViewState(
+        getPlanarViewStateOnVolumePath({
+          viewState: this.viewState,
+          imageVolume: data.imageVolume,
+          imageId: imageIds[this.getCurrentImageIdIndex()],
+          showsPlaneOfImages: (name) =>
+            !!descriptor &&
+            defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+              descriptor,
+              name
+            ),
+          getFocalPoint: () =>
+            this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined,
+        })
+      );
+    }
+
+    return () => {
+      this.viewResolver.clear();
+      this.viewState = { ...this.viewState, slice, orientation };
+    };
+  }
+
+  /**
+   * Ends the request that moves a display set to the volume path, once a
+   * pass has moved it or failed. A source that moved goes to the view
+   * reference that asked for the move. A move that failed puts back the
+   * orientation that the request replaced, when the view state still has no
+   * volume to show it.
+   */
+  private endVolumeMove(displaySetId: string, moved: boolean): void {
+    const move = this.volumeMoves.take(displaySetId);
+
+    if (!move || displaySetId !== this.getSourceDisplaySetId()) {
+      return;
+    }
+
+    if (moved && move.viewReference) {
+      this.viewReferences.setViewReference(move.viewReference);
+      return;
+    }
+
+    if (
+      !moved &&
+      Object.prototype.hasOwnProperty.call(move, 'orientationBefore')
+    ) {
+      this.stageViewState({ orientation: move.orientationBefore });
+    }
+  }
+
+  /**
+   * Brings the viewport up to date after a pass changed its bindings. The
+   * render that it asks for is held until the pass releases its hold. A layer
+   * that found no room for its texture asks for another pass.
+   */
+  private finishRemount(): void {
+    // Re-assert the source binding's render mode: every remounted path
+    // activated its own mode while mounting, so with mixed CPU/GPU bindings
+    // the last mount, not the source, may have won the canvas-visibility
+    // toggle.
+    const sourceRenderMode = this.getCurrentPlanarRendering()?.renderMode;
+
+    if (sourceRenderMode) {
+      this.renderContext.display.activateRenderMode(sourceRenderMode);
+    }
+
+    this.viewResolver.clear();
+    this.updateBindingsCameraState();
+    this.render();
+    this.layerRouting.moveUnavailableLayers();
+  }
+
+  /**
+   * @internal Whether a remount pass, or the load of the first image of a
+   * mount, holds the renders of this viewport. A rendering engine asks this
+   * before it draws a frame, because a frame it draws on its own
+   * (`renderViewports`, a resize) does not pass through `render`. A held
+   * viewport is left out of that frame and renders once by itself when the
+   * hold ends.
+   */
+  deferRenderWhileHeld(): boolean {
+    return this.drawHolds.defersFrame() || this.awaitsFirstImage();
+  }
+
+  private requestRenderingEngineRender(): void {
+    if (this.drawHolds.defersDraw()) {
+      return;
+    }
+
+    const renderingEngine = renderingEngineCache.get(this.renderingEngineId);
+
+    if (renderingEngine) {
+      renderingEngine.renderViewport(this.id);
+    }
+  }
+
+  /**
+   * Gives the view state to every binding, the source first, and updates the
+   * render plan of each layer, whose `reslice` follows the plane of the view.
+   */
+  protected updateBindingsCameraState(): void {
+    const currentBinding = this.getCurrentBinding();
+
+    if (currentBinding) {
+      currentBinding.applyViewState(this.viewState);
+    } else {
+      this.renderContext.view.activeSourceICamera = undefined;
+    }
+
+    this.forEachBinding((binding) => {
+      if (binding !== currentBinding) {
+        binding.applyViewState(this.viewState);
+      }
+    });
+
+    for (const displaySetId of this.bindings.keys()) {
+      this.renderPlan.update(displaySetId);
+    }
+  }
+
+  /**
+   * Gives the view state again to the overlays that follow the place of the
+   * source, after the source drawn from its images placed a new image: such an
+   * overlay is cut out of its volume at the plane of the camera of the source
+   * (`drawsFromOwnVolume`), or shows its image that lies there
+   * (`ImagesByPlace`). The camera reaches that image when the image is
+   * shown, after `updateBindingsCameraState` asked for it.
+   */
+  private applyViewStateToPlacedOverlays(): void {
+    const currentBinding = this.getCurrentBinding();
+
+    this.forEachBinding((binding) => {
+      if (
+        binding !== currentBinding &&
+        (isVolumeRenderMode(binding.rendering.renderMode) ||
+          (binding.rendering as PlanarVtkFrameRendering).layerImages)
+      ) {
+        binding.applyViewState(this.viewState);
+      }
+    });
+  }
+
+  private resizeBindingsWithActiveFirst(): void {
+    const currentBinding = this.getCurrentBinding();
+
+    currentBinding?.resize?.();
+
+    this.forEachBinding((binding) => {
+      if (binding !== currentBinding) {
+        binding.resize?.();
+      }
+    });
+  }
+
+  private getActiveImageIdIndex(): number {
+    const binding = this.getCurrentBinding();
+
+    // For volume-slice content, derive the index from the resolved view (the
+    // current camera/projection) rather than the stored scalar — mirroring
+    // legacy VolumeViewport.getSliceIndex, which reads the camera focal point as
+    // the single source of truth. rendering.currentImageIdIndex tracks the
+    // camera on each render but can lag a post-mount camera carry (e.g. the
+    // layout-selector MPR restoring the prior stack slice via setViewReference),
+    // which would decouple the scrollbar/scroll index from the rendered slice.
+    // Falls back to the stored scalar when no resolved view is available.
+    if (readContentMode(this) === 'volume') {
+      const resolvedImageIdIndex =
+        this.getResolvedView()?.state?.currentImageIdIndex;
+      if (typeof resolvedImageIdIndex === 'number') {
+        return resolvedImageIdIndex;
+      }
+    }
+
+    if (
+      readContentMode(this) === 'stack' &&
+      this.viewState.slice?.kind === 'stackIndex'
+    ) {
+      return this.viewState.slice.imageIdIndex;
+    }
+
+    const currentImageIdIndex = (
+      binding?.rendering as { currentImageIdIndex?: number } | undefined
+    )?.currentImageIdIndex;
+
+    if (typeof currentImageIdIndex === 'number') {
+      return currentImageIdIndex;
+    }
+
+    return this.viewState.slice?.kind === 'stackIndex'
+      ? this.viewState.slice.imageIdIndex
+      : 0;
+  }
+
+  protected getMaxImageIdIndex(): number {
+    const binding = this.getCurrentBinding();
+    const maxImageIdIndex = (
+      binding?.rendering as { maxImageIdIndex?: number } | undefined
+    )?.maxImageIdIndex;
+
+    if (typeof maxImageIdIndex === 'number') {
+      return maxImageIdIndex;
+    }
+
+    return Math.max(0, this.getImageIds().length - 1);
+  }
+
+  private getVolumeSliceWorldPointForImageIdIndex(
+    imageIdIndex: number
+  ): Point3 | undefined {
+    const sliceBasis = this.getResolvedView({
+      sliceIndex: imageIdIndex,
+    })?.getSliceBasis();
+    const sliceWorldPoint = sliceBasis?.sliceCenterWorld;
+
+    return sliceWorldPoint ? ([...sliceWorldPoint] as Point3) : undefined;
+  }
+
+  private getPlanarData(): LoadedData<PlanarPayload> | undefined {
+    return this.getCurrentBinding()?.data as
+      | LoadedData<PlanarPayload>
+      | undefined;
+  }
+
+  protected getCurrentBinding() {
+    return this.mountedData.getCurrentBinding();
+  }
+
+  protected findBindingDisplaySetIdByActorEntryUID(
+    actorEntryUID: string
+  ): string | undefined {
+    return this.mountedData.findBindingDisplaySetIdByActorEntryUID(
+      actorEntryUID
+    );
+  }
+
+  /**
+   * The id of the mounted display set whose data is the volume of this id,
+   * as an event names it. A display set drawn from its images is found by
+   * the id that its images have as a volume (of its registration, else the
+   * default id of its images), whether the cache holds that volume or not,
+   * and by the volume that `getVolumeIds()` names for it: the `volumeId` of
+   * its mount while the cache holds that volume. So `getImageData(volumeId)`
+   * and `getVOILUTState(volumeId)` answer for every id of `getVolumeIds()`.
+   * When two mounted display sets share the volume: the source when it is
+   * one of them, else the first in mount order, the order in which
+   * `getVolumeIds()` meets them. Undefined for a volume that no display set
+   * has.
+   *
+   * @param volumeId - The volume id.
+   * @returns The display set id, or undefined.
+   */
+  public getDisplaySetIdForVolumeId(volumeId: string): string | undefined {
+    return this.mountedData.findDisplaySetIdByVolumeId(volumeId);
+  }
+
+  protected getCurrentPlanarRendering(): PlanarRendering | undefined {
+    return this.getCurrentBinding()?.rendering as PlanarRendering | undefined;
+  }
+
+  /**
+   * Resolves the current viewport state through the Planar projection adapter
+   * without exposing projection construction as part of the viewport API.
+   */
+  private getProjectionSnapshot(): PlanarProjectionSnapshot {
+    const { height: canvasHeight, width: canvasWidth } =
+      this.viewResolver.getCanvasSize();
+    const snapshot = getPlanarProjectionSnapshot({
+      viewport: this,
+      canvasHeight,
+      canvasWidth,
+      frameOfReferenceUID: this.resolveFrameOfReferenceUID(),
+      resolvedView: this.getResolvedView(),
+      resolveViewState: (viewState) =>
+        this.viewResolver.resolveUncached(viewState),
+      viewState: this.viewState,
+    });
+
+    if (!snapshot) {
+      throw new Error('[PlanarViewport] Unable to resolve projection snapshot');
+    }
+
+    return snapshot;
+  }
+
+  /**
+   * The CSS size of the canvas that shows the view: the CPU canvas while the
+   * CPU draws, else the canvas of vtk.js. 0 by 0 while the element has no
+   * size.
+   */
+  protected override measureCanvasSize(): { width: number; height: number } {
+    const rendering = this.getCurrentPlanarRendering();
+    const { clientWidth, clientHeight } = this.element;
+
+    if (!clientWidth || !clientHeight || !rendering) {
+      return { width: clientWidth, height: clientHeight };
+    }
+
+    const { canvasWidth, canvasHeight } = getPlanarViewStateCanvasDimensions({
+      renderContext: this.renderContext,
+      rendering,
+    });
+
+    return { width: canvasWidth, height: canvasHeight };
+  }
+
+  private resolveFrameOfReferenceUID(): string {
+    return this.viewReferences.resolveFrameOfReferenceUID();
+  }
+
+  /** @param resolve - gives the next view state, from the one of now. */
+  private applyResolvedViewState(resolve: () => PlanarViewState): void {
+    this.announceViewState(resolve);
+
+    if (this.isDestroyed) {
+      return;
+    }
+
+    const nextCamera = resolve();
+    const previousCamera = this.getResolvedCameraForEvent();
+    const previousOrientation = this.viewState.orientation;
+
+    this.viewResolver.clear();
+    this.viewState = this.normalizeViewState(nextCamera);
+    this.modified(previousCamera);
+    if (!deepEqual(previousOrientation, this.viewState.orientation)) {
+      this.layerRouting.planeChanged();
+    }
+  }
+
+  private getResolvedCameraForEvent(): ICamera | undefined {
+    return this.getResolvedView()?.toICamera() as unknown as
+      | ICamera
+      | undefined;
+  }
+
+  protected getReferenceViewContexts(): ViewReferenceContext[] {
+    return this.viewReferences.getReferenceViewContexts(
+      super.getReferenceViewContexts()
+    );
+  }
+}
+
+export default PlanarViewport;

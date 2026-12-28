@@ -1,0 +1,67 @@
+name: Report on the version commit
+
+# publish.yml puts a version commit on top of a commit that was pushed to beta.
+# That commit is the head of the pull request from beta, but GITHUB_TOKEN pushed
+# it, so GitHub starts no workflow for it. It changes version numbers only, so
+# the result of the pushed commit holds for it too. A workflow that tests the
+# pushed commit calls this one at its end, and the result shows on the version
+# commit as a commit status.
+on:
+  workflow_call:
+    inputs:
+      result:
+        description: The result of the job that stands for the workflow
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  report:
+    name: Set the commit status
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ inputs.result }}
+        run: |
+          set -euo pipefail
+
+          case "$RESULT" in
+            success) STATE=success ;;
+            failure) STATE=failure ;;
+            *) STATE=error ;;
+          esac
+
+          # The version commit is there two minutes after the push. A push that
+          # releases nothing gets none.
+          VERSION_SHA=''
+          for ATTEMPT in 1 2 3 4 5 6; do
+            VERSION_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits?sha=beta&per_page=30" \
+              --jq "[.[] | select(.parents[0].sha == \"${GITHUB_SHA}\" and (.commit.message | startswith(\"chore(version): \")))][0].sha // \"\"")"
+            [ -z "$VERSION_SHA" ] || break
+            sleep 20
+          done
+
+          if [ -z "$VERSION_SHA" ]; then
+            echo "::notice::No version commit on ${GITHUB_SHA}. Nothing to report."
+            exit 0
+          fi
+
+          # Any other file means that the tested code is not the released code.
+          OTHER="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${VERSION_SHA}" --jq '.files[].filename' \
+            | grep -vE '^(version\.(json|txt)|commit\.txt|pnpm-lock\.yaml|packages/[^/]+/(package\.json|src/version\.ts))$' || true)"
+          if [ -n "$OTHER" ]; then
+            echo "::error::${VERSION_SHA} changes more than versions:"
+            echo "$OTHER"
+            exit 1
+          fi
+
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${VERSION_SHA}" \
+            -f state="$STATE" \
+            -f context="$GITHUB_WORKFLOW" \
+            -f description="Tested as ${GITHUB_SHA:0:9}, the same code before its version numbers" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

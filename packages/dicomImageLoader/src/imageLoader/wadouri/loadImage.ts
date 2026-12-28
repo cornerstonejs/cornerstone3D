@@ -32,6 +32,21 @@ function getDecodeTransferSyntax(dataSet: DataSet): string {
     : transferSyntax;
 }
 
+/**
+ * The options to decode a frame of a file. The file stays for its other frames,
+ * so the bytes of a frame leave the page only when they are a copy.
+ */
+function getDecodeOptions(
+  options: DICOMLoaderImageOptions,
+  dataSet: DataSet,
+  pixelData: ByteArray
+) {
+  return {
+    ...options,
+    transferPixelData: pixelData?.buffer !== dataSet.byteArray.buffer,
+  };
+}
+
 // add a decache callback function to clear out our dataSetCacheManager
 function addDecache(imageLoadObject: Types.IImageLoadObject, imageId: string) {
   imageLoadObject.decache = function () {
@@ -83,7 +98,7 @@ function loadImageFromPromise(
           imageId,
           pixelData,
           transferSyntax,
-          options
+          getDecodeOptions(options, dataSet, pixelData)
         );
 
         addDecache(imageLoadObject, imageId);
@@ -145,7 +160,12 @@ function loadImageFromDataSet(
         const pixelData = getPixelData(dataSet, frame);
         const transferSyntax = getDecodeTransferSyntax(dataSet);
 
-        imagePromise = createImage(imageId, pixelData, transferSyntax, options);
+        imagePromise = createImage(
+          imageId,
+          pixelData,
+          transferSyntax,
+          getDecodeOptions(options, dataSet, pixelData)
+        );
       } catch (error) {
         // Reject the error, and the dataSet
         reject({
@@ -228,7 +248,8 @@ function loadImageFromNaturalizedMetadata(
   options: DICOMLoaderImageOptions = {}
 ): Types.IImageLoadObject {
   const parsedImageId = parseImageId(imageId);
-  options = Object.assign({}, options);
+  // The metadata keep the bytes for the next load of the frame.
+  options = Object.assign({}, options, { transferPixelData: false });
   delete (options as Record<string, unknown>).loader;
 
   const schemeLoader = getLoaderForScheme(parsedImageId.scheme);
@@ -261,15 +282,24 @@ function loadImageFromNaturalizedMetadata(
           `loadImageFromNaturalizedMetadata: no NATURALIZED cache and unknown scheme ${parsedImageId.scheme}`
         );
       }
-      const result = (await schemeLoader(parsedImageId.url, imageId)) as
-        | ArrayBuffer
-        | { arrayBuffer: ArrayBuffer };
-      const arrayBuffer =
-        result instanceof ArrayBuffer ? result : result.arrayBuffer;
-      // Store NATURALIZED under base imageId (no ?frame=) so registration happens once per URL
+      // Store NATURALIZED under base imageId (no ?frame=) so registration happens once per URL.
+      // The request is part of the registration, so that clearing the metadata
+      // of the file also drops a file that is still on its way.
       const baseImageId = `${parsedImageId.scheme}:${parsedImageId.url}`;
-      await addDicomPart10Instance(baseImageId, arrayBuffer);
+      await addDicomPart10Instance(baseImageId, async () => {
+        const result = (await schemeLoader(parsedImageId.url, imageId)) as
+          | ArrayBuffer
+          | { arrayBuffer: ArrayBuffer };
+
+        return result instanceof ArrayBuffer ? result : result.arrayBuffer;
+      });
       natural = metaData.get(NATURALIZED, imageId);
+
+      if (!natural) {
+        throw new Error(
+          `The metadata of ${imageId} were cleared while the file loaded.`
+        );
+      }
     }
 
     const loadEnd = Date.now();

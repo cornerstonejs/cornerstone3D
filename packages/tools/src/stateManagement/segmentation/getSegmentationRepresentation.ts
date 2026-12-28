@@ -1,6 +1,7 @@
+import type { Types } from '@cornerstonejs/core';
+import { mountOf, uniqueViewport } from '../../display/mounted';
 import type { SegmentationRepresentations } from '../../enums';
 import type { SegmentationRepresentation } from '../../types/SegmentationStateTypes';
-import { defaultSegmentationStateManager } from './SegmentationStateManager';
 
 /**
  * Retrieves segmentation representations for a specific segmentation in a given viewport.
@@ -18,18 +19,23 @@ import { defaultSegmentationStateManager } from './SegmentationStateManager';
  * which will be an array of length 1
  */
 export function getSegmentationRepresentations(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   specifier: {
     segmentationId?: string;
     type?: SegmentationRepresentations;
   } = {}
 ): SegmentationRepresentation[] | [] {
-  const segmentationStateManager = defaultSegmentationStateManager;
-
-  return segmentationStateManager.getSegmentationRepresentations(
-    viewportId,
-    specifier
-  );
+  const pane =
+    typeof viewportId === 'string' ? uniqueViewport(viewportId) : viewportId;
+  const mount = pane && mountOf(pane);
+  if (mount)
+    return mount.current.filter(
+      (rep) =>
+        (!specifier.segmentationId ||
+          specifier.segmentationId === rep.segmentationId) &&
+        (!specifier.type || specifier.type === rep.type)
+    );
+  return [];
 }
 
 /**
@@ -41,40 +47,19 @@ export function getSegmentationRepresentations(
  *
  */
 export function getSegmentationRepresentation(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   specifier: {
     segmentationId: string;
     type: SegmentationRepresentations;
   }
 ): SegmentationRepresentation | undefined {
-  const segmentationStateManager = defaultSegmentationStateManager;
-
   if (!specifier.segmentationId || !specifier.type) {
     throw new Error(
       'getSegmentationRepresentation: No segmentationId or type provided, you need to provide at least one of them'
     );
   }
 
-  const representations =
-    segmentationStateManager.getSegmentationRepresentations(
-      viewportId,
-      specifier
-    );
+  const representations = getSegmentationRepresentations(viewportId, specifier);
 
   return representations?.[0];
-}
-
-/**
- * Retrieves the segmentation representations associated with a given segmentation ID.
- *
- * @param segmentationId - The unique identifier for the segmentation.
- * @returns An array of `SegmentationRepresentation` objects associated with the specified segmentation ID.
- */
-export function getSegmentationRepresentationsBySegmentationId(
-  segmentationId: string
-): { viewportId: string; representations: SegmentationRepresentation[] }[] {
-  const segmentationStateManager = defaultSegmentationStateManager;
-  return segmentationStateManager.getSegmentationRepresentationsBySegmentationId(
-    segmentationId
-  );
 }

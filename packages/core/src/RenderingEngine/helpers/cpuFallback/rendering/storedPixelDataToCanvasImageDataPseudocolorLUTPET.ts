@@ -24,7 +24,6 @@ function storedPixelDataToCanvasImageDataPseudocolorLUTPET(
   image.stats.lastGetPixelDataTime = now() - start;
 
   const numPixels = pixelData.length;
-  const minPixelValue = image.minPixelValue;
   let canvasImageDataIndex = 0;
   let storedPixelDataIndex = 0;
   let grayscale;
@@ -39,27 +38,14 @@ function storedPixelDataToCanvasImageDataPseudocolorLUTPET(
     clut = colorLUT;
   }
 
-  if (minPixelValue < 0) {
-    while (storedPixelDataIndex < numPixels) {
-      grayscale = lutFunction(
-        pixelData[storedPixelDataIndex++] + -minPixelValue
-      );
-
-      rgba = clut[grayscale];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[0];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[1];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[2];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[3];
-    }
-  } else {
-    while (storedPixelDataIndex < numPixels) {
-      grayscale = lutFunction(pixelData[storedPixelDataIndex++]);
-      rgba = clut[grayscale];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[0];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[1];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[2];
-      canvasImageDataData[canvasImageDataIndex++] = rgba[3];
-    }
+  // The mapping function accepts physical values, including negatives.
+  while (storedPixelDataIndex < numPixels) {
+    grayscale = lutFunction(pixelData[storedPixelDataIndex++]);
+    rgba = clut[grayscale];
+    canvasImageDataData[canvasImageDataIndex++] = rgba[0];
+    canvasImageDataData[canvasImageDataIndex++] = rgba[1];
+    canvasImageDataData[canvasImageDataIndex++] = rgba[2];
+    canvasImageDataData[canvasImageDataIndex++] = rgba[3];
   }
 
   image.stats.lastStoredPixelDataToCanvasImageDataTime = now() - start;

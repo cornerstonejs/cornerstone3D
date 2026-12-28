@@ -24,14 +24,38 @@ export type NamedStatistics = {
   skewness?: Statistics & { name: 'skewness' };
   kurtosis?: Statistics & { name: 'kurtosis' };
   voxelCount?: Statistics & { name: 'count' };
+  /**
+   * The SUV peak of a segment: the mean in a sphere of 1 cm³. Only for a PET in
+   * SUV on every slice under the segment. See `getStatistics` for its place.
+   */
+  peakValue?: Statistics & { name: 'peakValue' };
+  /** The center of the sphere of `peakValue` in the patient, in mm. */
+  peakPoint?: Statistics & { name: 'peakLPS'; value: Types.Point3 };
+  /**
+   * Value times volume, summed over the segment, for example in mm³·SUV. Only
+   * for a PET in SUV, as `peakValue`.
+   */
   lesionGlycolysis?: Statistics & { name: 'lesionGlycolysis' };
-  maxLPS?: Statistics & { name: 'maxLPS' };
-  minLPS?: Statistics & { name: 'minLPS' };
+  /** Where the maximum and the minimum lie in the patient. Missing without
+   * voxels, as for an empty segment. */
+  maxLPS?: Statistics & { name: 'maxLPS'; value: Types.Point3 };
+  minLPS?: Statistics & { name: 'minLPS'; value: Types.Point3 };
   center?: Statistics & { name: 'center' };
   /**
    * A set of stats callback arguments containing maximum values.
    * This can be used to test peak intensities in the areas.
+   * In a labelmap measured image by image, `sliceIndex` is the image.
    */
-  maxIJKs?: Array<{ value: number; pointIJK: Types.Point3 }>;
+  maxIJKs?: Array<{
+    value: number;
+    pointIJK: Types.Point3;
+    pointLPS?: Types.Point3;
+    sliceIndex?: number;
+  }>;
+  /**
+   * The frame of a video whose pixels the statistics read: the statistics of
+   * a labelmap over a video are those of the frame on display.
+   */
+  frameNumber?: number;
   array: Statistics[];
 };

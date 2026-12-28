@@ -28,7 +28,12 @@ export default interface ImageLoadRequests {
   };
   priority: number;
   requestType: RequestType;
+  /**
+   * The details that belong with the request in the pool. The volume finds its
+   * queued requests by them.
+   */
   additionalDetails: {
     volumeId: string;
+    imageIdIndex: number;
   };
 }

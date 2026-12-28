@@ -1,5 +1,4 @@
 import type { vtkImageData } from '@kitware/vtk.js/Common/DataModel/ImageData';
-import { getOrCreateCanvas } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 const { Events } = cornerstoneTools.Enums;
@@ -22,7 +21,7 @@ function canvasPointsToPagePoints(DomCanvasElement, canvasPoint) {
  * @param {vtkImageData} imageData
  * @param {[number, number,number]} index - IJK index of the point to click
  * @param {HTMLDivElement} element - the canvas to be clicked on
- * @param {IStackViewport|IVolumeViewport} viewport
+ * @param {Types.IViewport} viewport
  * @returns pageX, pageY, clientX, clientY, worldCoordinate
  */
 function createNormalizedMouseEvent(
@@ -31,7 +30,7 @@ function createNormalizedMouseEvent(
   element,
   viewport
 ) {
-  const canvas = getOrCreateCanvas(element);
+  const canvas = viewport.getCanvas();
   const tempWorld1 = imageData.indexToWorld(index);
   const tempCanvasPoint1 = viewport.worldToCanvas(tempWorld1);
   const canvasPoint1 = tempCanvasPoint1.map((p) => Math.round(p));
@@ -110,4 +109,18 @@ function performMouseDownAndUp(
   });
 }
 
-export { createNormalizedMouseEvent, performMouseDownAndUp };
+/** WebKit and Chromium derive opposite legacy deltas from a synthetic wheel. */
+function createWheelEvent(
+  options: WheelEventInit & { deltaY: number }
+): WheelEvent {
+  const event = new WheelEvent('wheel', options);
+  // Include the legacy values that normalizeWheel reads on a physical wheel.
+  const wheelDelta = -options.deltaY * 3;
+  Object.defineProperties(event, {
+    wheelDeltaY: { value: wheelDelta },
+    wheelDelta: { value: wheelDelta },
+  });
+  return event;
+}
+
+export { createNormalizedMouseEvent, createWheelEvent, performMouseDownAndUp };

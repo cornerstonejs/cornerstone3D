@@ -1,11 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  setVolumesForViewports,
-  volumeLoader,
-  getEnabledElement,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -36,15 +30,14 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapEditWithContour:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Labelmap Edit With Contour',
-  'Here we demonstrate editing of a labelmap with contour tools.  Start inside the ' +
-    'labelmap area to extend it, and have the contour extend outside.  Then hit e to edit ' +
-    'the labelmap data'
+  'Draw a closed contour and press Enter to apply it. Start inside a segment and cross its border to extend it. Press Escape to cancel.'
 );
 
 const size = '32vw';
@@ -108,22 +101,30 @@ addButtonToToolbar({
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
-  cornerstoneTools.addTool(
-    cornerstoneTools.PlanarFreehandContourSegmentationTool
-  );
+  cornerstoneTools.addTool(cornerstoneTools.LabelMapEditWithContourTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
-  toolGroup.addTool(
-    cornerstoneTools.PlanarFreehandContourSegmentationTool.toolName
-  );
+  toolGroup.addTool(cornerstoneTools.LabelMapEditWithContourTool.toolName, {
+    autoFill: false,
+  });
 
   toolGroup.setToolActive(
-    cornerstoneTools.PlanarFreehandContourSegmentationTool.toolName,
+    cornerstoneTools.LabelMapEditWithContourTool.toolName,
     {
       bindings: [
         {
@@ -159,7 +160,7 @@ async function run() {
     cornerstone,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -175,12 +176,6 @@ async function run() {
     },
   ]);
 
-  segmentation.addRepresentationData({
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Contour,
-    data: {},
-  });
-
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
@@ -193,7 +188,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -202,7 +197,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -211,7 +206,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -230,52 +225,34 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    [viewportId1, viewportId2, viewportId3]
-  );
-
-  const segMap = (segmentationId: string) => ({
-    [viewportId1]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-      },
-    ],
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
   });
 
-  await segmentation.addLabelmapRepresentationToViewportMap(
-    segMap(segmentationId)
-  );
-  await segmentation.addContourRepresentationToViewportMap(
-    segMap(segmentationId)
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map((viewportId) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId })
+    )
   );
 
   // Render the image
   renderingEngine.render();
 
-  elements.forEach((element) =>
-    element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-      const { key, element } = evt.detail;
-      if (key === 'Escape') {
-        console.warn('Hello reject current bindings');
-        cornerstoneTools.cancelActiveManipulations(element);
-      } else if (key === 'Enter') {
-        const { viewport } = getEnabledElement(element);
-        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport);
-      }
-    })
-  );
+  cornerstoneTools.hotkeys.bind(content, {
+    ...cornerstoneTools.hotkeys.defaults,
+    Enter: ({ viewport }) =>
+      cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport, {
+        annotationFilter: (annotations) =>
+          annotations.filter(
+            (item) =>
+              item.metadata.toolName ===
+              cornerstoneTools.LabelMapEditWithContourTool.toolName
+          ),
+      }),
+  });
 }
 
 run();

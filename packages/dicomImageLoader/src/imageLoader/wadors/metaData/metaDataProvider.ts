@@ -19,7 +19,7 @@ import {
   extractOrientationFromMetadata,
   extractPositionFromMetadata,
 } from './extractPositioningFromMetadata';
-import { getImageTypeSubItemFromMetadata } from './NMHelpers';
+import { getImageTypeSubItemFromMetadata, isNMModality } from './NMHelpers';
 import isNMReconstructable from '../../isNMReconstructable';
 import { instanceModuleNames } from '../../getInstanceModule';
 import { getUSEnhancedRegions } from './USHelpers';
@@ -134,7 +134,7 @@ function metaDataProvider(type, imageId) {
       pixelSpacing: getNumberValues(metaData['00280030'], 2),
       numberOfFrames: getNumberValue(metaData['00280008']),
       isNMReconstructable:
-        isNMReconstructable(imageSubType) && modality.includes('NM'),
+        isNMReconstructable(imageSubType) && isNMModality(metaData),
     };
   }
 
@@ -143,6 +143,7 @@ function metaDataProvider(type, imageId) {
     let imageOrientationPatient = extractOrientationFromMetadata(metaData);
     let imagePositionPatient = extractPositionFromMetadata(metaData);
     const pixelSpacing = getNumberValues(metaData['00280030'], 2);
+    const spacingBetweenSlices = getNumberValue(metaData['00180088']);
 
     let columnPixelSpacing = null;
     let rowPixelSpacing = null;
@@ -150,7 +151,9 @@ function metaDataProvider(type, imageId) {
     let columnCosines = null;
 
     let usingDefaultValues = false;
-    if (pixelSpacing) {
+    // An empty or a zero value states no spacing.
+    const hasPixelSpacing = pixelSpacing?.[0] > 0 && pixelSpacing[1] > 0;
+    if (hasPixelSpacing) {
       rowPixelSpacing = pixelSpacing[0];
       columnPixelSpacing = pixelSpacing[1];
     } else {
@@ -197,10 +200,15 @@ function metaDataProvider(type, imageId) {
       columnCosines,
       imagePositionPatient,
       sliceThickness: getNumberValue(metaData['00180050']),
+      // NM can state a negative value for slices in reverse order. That is no
+      // distance.
+      spacingBetweenSlices:
+        spacingBetweenSlices > 0 ? spacingBetweenSlices : undefined,
       sliceLocation: getNumberValue(metaData['00201041']),
       pixelSpacing,
       rowPixelSpacing,
       columnPixelSpacing,
+      hasPixelSpacing,
       usingDefaultValues,
     };
   }

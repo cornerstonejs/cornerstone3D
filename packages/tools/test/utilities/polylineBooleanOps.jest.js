@@ -4,14 +4,6 @@
  * editing): `intersectPolylines`, `subtractPolylines`, and `mergePolylines`
  * (aka the polyline union, exported from `combinePolyline.ts`).
  *
- * These modules import only `import type { Types } from '@cornerstonejs/core'`
- * directly, but `intersectPolylines`/`subtractPolylines` pull in
- * `robustSegmentIntersection.ts`, which *does* have a real runtime import
- * (`utilities.isEqual` from `@cornerstonejs/core`). That is a small, pure,
- * side-effect-free function, so we let the real `@cornerstonejs/core`
- * resolve here rather than mocking it (confirmed empirically to load fine
- * under jsdom with no canvas/WebGL involvement).
- *
  * We assert semantic properties (result area via `getArea`, point-in-polygon
  * spot checks, closedness) rather than exact vertex order/count, since the
  * boolean-op algorithms are free to introduce extra vertices at intersection
@@ -20,6 +12,7 @@
 import { describe, it, expect } from '@jest/globals';
 
 import getArea from '../../src/utilities/math/polyline/getArea';
+import getSignedArea from '../../src/utilities/math/polyline/getSignedArea';
 import containsPoint from '../../src/utilities/math/polyline/containsPoint';
 import isClosed from '../../src/utilities/math/polyline/isClosed';
 import intersectPolylines from '../../src/utilities/math/polyline/intersectPolylines';
@@ -31,13 +24,8 @@ import { mergePolylines } from '../../src/utilities/math/polyline/combinePolylin
 //   B: x in [5, 15],  y in [-1, 11]  (area 120)
 //   overlap: x in [5, 10], y in [0, 10] (area 50)
 //
-// B is deliberately made taller than A (y in [-1, 11] instead of [0, 10])
-// so that its top/bottom edges do NOT sit exactly on the same lines as A's
-// top/bottom edges. Using two same-height rectangles offset only in x (the
-// "textbook" example) makes every corner of the overlap region coincide
-// exactly with a pre-existing vertex of one of the two polygons, which
-// triggers a real bug in the intersection-pairing logic - see the
-// suspected-bug note below and in the final report.
+// B is taller than A, so that no corner of the overlap is a corner of both. The
+// cases with shared corners and edges are at the end of this file.
 const A = [
   [0, 0],
   [10, 0],
@@ -142,18 +130,8 @@ describe('subtractPolylines', () => {
     expect(result).toEqual([A]);
   });
 
-  it('KNOWN LIMITATION: does not carve a hole when the subtracted polygon is fully interior and never touches the target boundary', () => {
-    // A polygon-with-a-hole cannot be represented by a single simple ring
-    // (the return type here is a flat point array per result element), and
-    // this algorithm identifies the region to remove purely from boundary
-    // intersections between target and source. When the source never
-    // touches the target's boundary at all (fully enclosed, no shared
-    // points), there is nothing to trace a hole from, so the target comes
-    // back completely unmodified instead of "target with a hole" or an
-    // island result. Documented here as current behavior, not a hard
-    // correctness bug, since the data structure can't express the "true"
-    // answer anyway - callers needing hole support use a different
-    // representation (see contourSegmentation's hole-aware polyline ops).
+  it('returns the outline of the target when the subtracted polygon lies inside it', () => {
+    // A ring cannot hold a hole. `subtractPolylineSets` returns it.
     const inner = [
       [3, 3],
       [7, 3],
@@ -162,7 +140,7 @@ describe('subtractPolylines', () => {
     ];
     const result = subtractPolylines(A, inner);
     expect(result).toHaveLength(1);
-    expect(totalArea(result)).toBeCloseTo(100, 6); // unchanged, NOT 100-16=84
+    expect(totalArea(result)).toBeCloseTo(100, 6);
   });
 });
 
@@ -190,15 +168,8 @@ describe('mergePolylines (union)', () => {
     expect(getArea(result)).toBeCloseTo(100, 6);
   });
 
-  it('KNOWN LIMITATION: silently drops the second polygon for disjoint (non-touching, non-overlapping) inputs', () => {
-    // `mergePolylines` returns a single flat polyline (Types.Point2[]),
-    // which cannot represent a two-piece union. When the two input
-    // polygons never intersect and neither contains the other, the
-    // boundary-walk never has a reason to visit the second polygon at all,
-    // so the function quietly returns just the first (target) polygon
-    // instead of raising an error or returning both shapes. Worth knowing
-    // about for callers that might pass genuinely disjoint contours
-    // expecting some kind of "combined" representation.
+  it('returns the target when the polygons lie apart', () => {
+    // One ring cannot hold two pieces. `unifyPolylineSets` returns both.
     const far = [
       [100, 100],
       [110, 100],
@@ -206,49 +177,94 @@ describe('mergePolylines (union)', () => {
       [100, 110],
     ];
     const result = mergePolylines(A, far);
-    expect(getArea(result)).toBeCloseTo(100, 6); // just A; far is dropped
+    expect(result).toEqual(A);
   });
 });
 
-describe('suspected bug: intersectPolylines/subtractPolylines pairing breaks when overlap corners coincide exactly with existing vertices', () => {
-  // Two same-height 10x10 squares offset only in x (the "textbook" example
-  // of overlapping squares) put all four corners of the 5x10 overlap region
-  // exactly on top of pre-existing vertices/edges of the two input squares.
-  // When a single polygon edge produces two coincident "intersection"
-  // records at the same corner (e.g. edge A-bottom crosses both B's bottom
-  // edge and B's left edge at the exact same point (5,0), since that point
-  // is simultaneously a vertex of B), the `buildAugmentedList` consolidation
-  // pass can end up overwriting a *different* corner's `intersectionInfo`
-  // with the wrong (seg1Idx, seg2Idx) pair while merging the wraparound
-  // duplicate node. That corrupted pair then fails to find its partner node
-  // on the other polygon, gets demoted from "intersection" back to a plain
-  // vertex, and the boundary tracer walks straight through it instead of
-  // switching polygons - producing a garbled, self-overlapping result whose
-  // area is far from the geometrically-correct 50.
-  //
-  // This is captured as a documented, currently-failing-would-be-correctness
-  // expectation rather than an assertion on the (wrong) observed output, so
-  // it doesn't encode buggy behavior as "passing". See the final report for
-  // the full manual trace of the corrupted (seg1Idx, seg2Idx) pairing.
-  it('is worth knowing about when both inputs are exactly grid/vertex-aligned', () => {
-    const sameHeightA = [
-      [0, 0],
-      [10, 0],
-      [10, 10],
-      [0, 10],
-    ];
-    const sameHeightB = [
-      [5, 0],
-      [15, 0],
-      [15, 10],
-      [5, 10],
-    ];
-    const result = intersectPolylines(sameHeightA, sameHeightB);
-    // Documented current (incorrect) behavior: instead of a single 50-area
-    // rectangle, a single garbled, self-overlapping ring is produced. If
-    // this assertion ever starts failing because the area became ~50, the
-    // underlying bug has likely been fixed - update/remove this test then.
-    expect(result).toHaveLength(1);
-    expect(totalArea(result)).not.toBeCloseTo(50, 0);
+describe('polygons that share corners and edges', () => {
+  const box = (left, top, right, bottom) => [
+    [left, top],
+    [right, top],
+    [right, bottom],
+    [left, bottom],
+  ];
+  // Name, source, and the area and number of rings of each operation on A.
+  // Merge always returns one ring.
+  it.each([
+    ['the same height', box(5, 0, 15, 10), [50, 1], [50, 1], 150],
+    ['one corner', box(5, 0, 15, 12), [50, 1], [50, 1], 170],
+    ['every corner', box(0, 0, 10, 10), [100, 1], [0, 0], 100],
+    ['a full edge', box(10, 0, 20, 10), [0, 0], [100, 1], 200],
+    ['a part of an edge', box(10, 3, 20, 7), [0, 0], [100, 1], 140],
+    ['a longer edge', box(10, -5, 20, 15), [0, 0], [100, 1], 300],
+    ['a point of contact', box(10, 10, 20, 20), [0, 0], [100, 1], 200],
+    ['a corner, from the inside', box(0, 0, 4, 4), [16, 1], [84, 1], 100],
+    ['an edge, from the inside', box(3, 0, 7, 4), [16, 1], [84, 1], 100],
+    ['two edges, across', box(3, 0, 7, 10), [40, 1], [60, 2], 100],
+    ['two edges, from outside', box(-5, 0, 15, 10), [100, 1], [0, 0], 200],
+  ])(
+    'have the right area with %s in common',
+    (_name, source, [shared, sharedRings], [rest, restRings], merged) => {
+      // Any first point and any direction of either polygon
+      for (const target of [A, A.slice().reverse()])
+        for (const turned of [source, source.slice().reverse()])
+          for (let start = 0; start < 4; start++) {
+            const other = [...turned.slice(start), ...turned.slice(0, start)];
+            const both = intersectPolylines(target, other);
+            const left = subtractPolylines(target, other);
+            const all = mergePolylines(target, other);
+            expect(both).toHaveLength(sharedRings);
+            expect(totalArea(both)).toBeCloseTo(shared, 6);
+            expect(left).toHaveLength(restRings);
+            expect(totalArea(left)).toBeCloseTo(rest, 6);
+            expect(getArea(all)).toBeCloseTo(merged, 6);
+            expect(all.length).toBeLessThan(12);
+            for (const ring of [...both, ...left, all])
+              expect(Math.sign(getSignedArea(ring))).toBe(
+                Math.sign(getSignedArea(target))
+              );
+          }
+    }
+  );
+
+  it('do not change the polygons that go in', () => {
+    const target = Object.freeze(A.map((point) => Object.freeze([...point])));
+    const source = Object.freeze(B.map((point) => Object.freeze([...point])));
+    for (const operation of [
+      intersectPolylines,
+      subtractPolylines,
+      mergePolylines,
+    ])
+      expect(() => operation(target, source)).not.toThrow();
+  });
+
+  it('split the target in a shared part and the rest', () => {
+    const random = (seed) => () =>
+      (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const star = (next) => {
+      const center = [40 + next() * 20, 40 + next() * 20];
+      const count = 5 + Math.floor(next() * 12);
+      return Array.from({ length: count }, (_, i) => {
+        const angle = ((i + next() * 0.6) / count) * 2 * Math.PI;
+        const radius = 8 + next() * 22;
+        return [
+          center[0] + radius * Math.cos(angle),
+          center[1] + radius * Math.sin(angle),
+        ];
+      });
+    };
+    const wrong = [];
+    for (let seed = 0; seed < 300; seed++) {
+      const next = random(seed * 11 + 1);
+      const [target, source] = [star(next), star(next)];
+      // The rest would have a hole
+      if (source.every((point) => containsPoint(target, point))) continue;
+      const parts = [
+        ...intersectPolylines(target, source),
+        ...subtractPolylines(target, source),
+      ];
+      if (Math.abs(totalArea(parts) - getArea(target)) > 1e-3) wrong.push(seed);
+    }
+    expect(wrong).toEqual([]);
   });
 });

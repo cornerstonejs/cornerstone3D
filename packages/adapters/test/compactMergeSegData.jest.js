@@ -2,10 +2,6 @@ import { describe, it, expect } from '@jest/globals';
 import { compactMergeSegmentDataWithoutInformationLoss } from '../src/adapters/Cornerstone3D/Segmentation/compactMergeSegData';
 
 describe('compactMergeSegmentDataWithoutInformationLoss', () => {
-  it('should have defined compactMergeSegmentDataWithoutInformationLoss', () => {
-    expect(compactMergeSegmentDataWithoutInformationLoss).toBeDefined();
-  });
-
   it('should use new array as first item if there are no initial arrays', () => {
     const arrayOfSegmentData = [];
     const newSegmentData = [

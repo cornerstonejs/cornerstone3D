@@ -1,18 +1,18 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   addButtonToToolbar,
-  addToggleButtonToToolbar,
   addLabelToToolbar,
-  createInfoSection,
+  addToggleButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -24,9 +24,9 @@ const {
 } = cornerstoneTools;
 
 const { MouseBindings } = csToolsEnums;
-const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const toolGroupId = 'CT_VOLUME_TOOLS';
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_SAGITTAL_STACK';
+const viewportId = 'CT_SAGITTAL_VOLUME';
 
 // This is for debugging purposes
 console.warn(
@@ -34,96 +34,68 @@ console.warn(
 );
 
 const { ViewportType } = Enums;
+const displaySetId = 'volumeVoiSigmoid:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Sigmoid VOI Volume',
-  'This example shows how to set a Sigmoid VOI on a Volume viewport, and how it ' +
-    'differs from the linear VOI at the same window level.'
+  'Sigmoid VOI on a sagittal reformat',
+  'Compare the two curves at WW 1000 and WC -300. Look for differences in the lung and bone. Drag to change the window.'
 );
 
-// Both buttons apply this same window (WW 1000 / WC -300) so that only the shape
-// of the VOI LUT curve changes between them, which is the point of the example.
-// The window is deliberately placed to clip both ends of this CT: the linear LUT
-// maps everything below -800 to solid black and everything above 200 to solid
-// white, while the sigmoid LUT rolls off instead of clipping and keeps mapping
-// values out to about WC +/- 1.73 * WW. The lung and the bone are therefore
-// where the two functions differ - flat with the linear LUT, and still showing
-// gradation with the sigmoid one, up to about 30 of 255 grey levels of it right
-// at the window edges. In the middle of the window the two curves nearly
-// coincide, which is why an unconstrained window looks the same either way.
 const voiRange = { lower: -800, upper: 200 };
 
-let voiLabel: HTMLLabelElement;
-
 function getViewport() {
-  // Get the rendering engine
-  const renderingEngine = getRenderingEngine(renderingEngineId);
-
-  // Get the volume viewport
-  return renderingEngine.getViewport(viewportId) as Types.IVolumeViewport;
+  return getRenderingEngine(renderingEngineId)?.getViewport<PlanarViewport>(
+    viewportId
+  );
 }
 
-function setVOILUTFunction(VOILUTFunction: Enums.VOILUTFunctionType) {
-  // The same voiRange is set with both functions, so the only thing that
-  // changes is how the values inside (and outside) that range are mapped.
-  const viewport = getViewport();
+function updateVoiLabel() {
+  const appearance = getViewport()?.getDisplaySetAppearance(displaySetId);
+  if (!appearance?.voiRange) {
+    return;
+  }
+  const {
+    voiLUTFunction,
+    invert,
+    voiRange: { lower, upper },
+  } = appearance;
+  voiLabel.textContent = `${voiLUTFunction} · WW ${Math.round(upper - lower)} / WC ${Math.round((upper + lower) / 2)}${invert ? ' · inverted' : ''}`;
+}
 
-  viewport.setProperties({ VOILUTFunction, voiRange });
+function setCurve(voiLUTFunction: Enums.VOILUTFunctionType) {
+  const viewport = getViewport();
+  if (!viewport) {
+    return;
+  }
+  viewport.setDisplaySetAppearance(displaySetId, { voiLUTFunction, voiRange });
   viewport.render();
   updateVoiLabel();
 }
 
-// Shows which function is active, on which window, and whether the viewport is
-// inverted, since the window level tool can change the window afterwards and the
-// inversion has to survive that change.
-function updateVoiLabel() {
-  const {
-    voiRange: range,
-    VOILUTFunction,
-    invert,
-  } = getViewport().getProperties();
-  const windowWidth = Math.round(range.upper - range.lower);
-  const windowCenter = Math.round((range.lower + range.upper) / 2);
-
-  voiLabel.innerText = `${VOILUTFunction} - WW ${windowWidth} / WC ${windowCenter} - ${
-    invert ? 'inverted' : 'not inverted'
-  }`;
-}
-
 addButtonToToolbar({
   title: 'Set Linear VOI',
-  onClick: () => setVOILUTFunction(Enums.VOILUTFunctionType.LINEAR),
+  onClick: () => setCurve(Enums.VOILUTFunctionType.LINEAR),
 });
-
 addButtonToToolbar({
   title: 'Set Sigmoid VOI',
-  onClick: () => setVOILUTFunction(Enums.VOILUTFunctionType.SAMPLED_SIGMOID),
+  onClick: () => setCurve(Enums.VOILUTFunctionType.SAMPLED_SIGMOID),
 });
-
-// A sigmoid VOI puts a curve on the actor, and a window level drag makes that
-// curve again from the new window. The inversion is a property of the viewport
-// and not of the window, so it has to survive each rebuild of the curve. Use
-// this toggle with a window level drag to see that the inversion stays.
 addToggleButtonToToolbar({
   id: 'invert',
   title: 'Invert',
   defaultToggle: false,
-  onClick: (toggle) => {
+  onClick: (invert) => {
     const viewport = getViewport();
-
-    viewport.setProperties({ invert: toggle });
-    viewport.render();
+    viewport?.setDisplaySetAppearance(displaySetId, { invert });
+    viewport?.render();
     updateVoiLabel();
   },
 });
-
-voiLabel = addLabelToToolbar({
+const voiLabel = addLabelToToolbar({
   id: 'voiState',
-  title: 'VOI:',
-  style: {
-    paddingLeft: '10px',
-  },
+  title: 'Loading…',
+  style: { paddingLeft: '10px' },
 });
 
 const content = document.getElementById('content');
@@ -133,23 +105,6 @@ element.style.width = '512px';
 element.style.height = '512px';
 
 content.appendChild(element);
-
-createInfoSection(content)
-  .addInstruction(
-    'Both buttons apply the same window (WW 1000 / WC -300), so only the VOI LUT function changes'
-  )
-  .addInstruction(
-    'Linear clips at the window: lung and air below -800 go solid black, bone above 200 goes solid white'
-  )
-  .addInstruction(
-    'Sigmoid rolls off instead of clipping, so the lung and the bone keep some gradation - that is where to look for the difference'
-  )
-  .addInstruction(
-    'Left click drag window levels the volume, and both functions follow the new window'
-  )
-  .addInstruction(
-    'Invert works with either function, and the image stays inverted through a window level drag on the sigmoid curve'
-  );
 // ============================= //
 
 /**
@@ -188,12 +143,11 @@ async function run() {
 
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
-  toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Create a stack viewport
+  // Create a sagittal viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -204,10 +158,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a unique id for the volume
   const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
@@ -223,14 +174,18 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  await viewport.setVolumes([{ volumeId }]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  // Keeps the label honest while the window level tool is used.
-  element.addEventListener(Enums.Events.VOI_MODIFIED, updateVoiLabel);
+  await viewport.setDisplaySets({ displaySetId });
 
-  // Start off in the linear state that the buttons switch between, so that the
-  // first click on either button is a pure change of the VOI LUT function.
-  setVOILUTFunction(Enums.VOILUTFunctionType.LINEAR);
+  element.addEventListener(
+    Enums.Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    updateVoiLabel
+  );
+  setCurve(Enums.VOILUTFunctionType.LINEAR);
 }
 
 run();

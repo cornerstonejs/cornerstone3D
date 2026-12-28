@@ -20,6 +20,7 @@ jest.mock('../../../src/utilities/stackPrefetch/state', () => {
   return {
     addToolState: (element, data) => mockState.set(element, data),
     getToolState: (element) => mockState.get(element),
+    removeToolState: (element) => mockState.delete(element),
   };
 });
 
@@ -69,7 +70,6 @@ describe('stackPrefetch with a progressive volume of the same images', () => {
       .spyOn(imageLoadPoolManager, 'addRequest')
       .mockImplementation(() => undefined);
     const volume = makeVolume();
-    volume.autoRenderOnLoad = false;
     cache.putVolumeSync(volume.volumeId, volume);
     const element = document.createElement('div');
     const queued = () =>

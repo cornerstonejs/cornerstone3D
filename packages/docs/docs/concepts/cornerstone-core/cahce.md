@@ -6,14 +6,62 @@ summary: Core component for managing memory usage of images and volumes, handlin
 
 # Cache
 
-The Cache API’s role is to keep track of created volumes, manage memory usage, and alert the host application when trying to allocate data that would exceed application defined limits.
+The cache keeps the decoded images and the volumes. By default it holds 3 GB. Change that
+with `cache.setMaxCacheSize(bytes)`, and read the size of its images with
+`cache.getCacheSize()`.
 
-This module deals with Caching of images and volumes
+A volume holds no pixels of its own. It is a list of images in the cache.
 
-The cache has two main components: a volatile portion for images and a non-volatile portion for volumes. We will have a shared block of memory allocated for the entire cache, e.g. 1GB which will be shared for images and volumes.
+## Which images a full cache keeps
 
-- Individual 2D images are volatile and will be replaced by new images hitting the cache.
-- When you allocate volumes, it tags the images used by the volume as non-volatile unless you release the volume.
+When the cache needs room, it evicts images, starting with those that nobody
+used for the longest time. It never evicts an image that one of these holds:
+
+1. **A volume in the cache that contains it,** also when the image arrives after
+   the volume was made. If two volumes share an image, it stays until the last
+   of them is removed.
+2. **The cache itself, for a derived image.** No loader can bring back an image
+   that your application made with `createAndCacheDerivedImage`. It stays until
+   you release or remove it.
+3. **A retainer.** An owner outside the cache names the images that it needs. The
+   tools package keeps the mask images of every segmentation in this way, until
+   the segmentation is removed.
+
+A local image without a `referencedImageId` has no such protection, and can be
+evicted.
+
+```js
+import { cache } from '@cornerstonejs/core';
+
+// Derived images that you no longer need
+cache.releaseImages(derivedImageIds); // evicted when the cache needs room
+cache.removeImageLoadObject(imageId); // removed now
+
+// Keep some images while a report is open
+const release = cache.addImageRetainer(() => reportImageIds);
+release();
+```
+
+`createLocalVolume({ preventCache: true })` keeps its slices until
+`cache.releaseImages(volume.imageIds)`.
+
+**When nothing can be evicted,** a new image is not cached and
+`CACHE_SIZE_EXCEEDED` fires. A stack still shows the image. A volume counts it
+as failed, and asks for it again at the next `load()` once there is room.
+
+`removeVolumeLoadObject`, `removeImageLoadObject` and `purgeCache` are orders,
+not evictions: they remove what you name, masks too. A volume that is removed
+while a loader still makes it rejects its promise with an `AbortError`.
+
+### The id of a volume
+
+The part of a volume id before the first colon names the volume loader. A viewport that makes the
+volume of a display set adds this part if it is missing: a display set with the `volumeId`
+`ct` has its volume in the cache under `cornerstoneStreamingImageVolume:ct`, and
+`cache.getVolume('ct')` gives `undefined`. Write the whole id in the registration, and the ids are
+the same everywhere.
+
+`volumeLoader.createAndCacheVolume` keeps the id as you give it.
 
 ## Utilities for the cache
 
@@ -36,7 +84,7 @@ Here are other benefits of the new approach:
 1. Single Source of Truth
    - Previously: Data existed in both image cache and volume cache, leading to synchronization issues.
    - Now: Only one source of truth - the image cache.
-   - Benefits: Improved syncing between stack and volume segmentations.
+   - Benefits: Improved syncing between a labelmap given as images and one given as a volume.
 
 2. New Volume Creation Approach
    - Everything now loads as images.

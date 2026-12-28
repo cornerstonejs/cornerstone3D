@@ -44,7 +44,7 @@ function setUpEngine(viewportSizes) {
   const engine = Object.create(ContextPoolRenderingEngine.prototype);
   engine.contextPool = pool;
   engine.getViewport = (id) =>
-    viewportSizes[id] ? { id, type: ViewportType.STACK } : undefined;
+    viewportSizes[id] ? { id, type: ViewportType.PLANAR } : undefined;
 
   return { engine, pool, context, container };
 }

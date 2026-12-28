@@ -1,4 +1,19 @@
-import { getEnabledElement, eventTarget, Enums } from '@cornerstonejs/core';
+import { check } from '../../display/evaluation';
+import { clearHover, hasDraft, openStroke } from '../../display/draft';
+import type { LabelmapDraft } from '../../display/draft';
+import { trackInteraction } from '../../display/interactions';
+import { inputHeld } from '../../eventListeners/pointerState';
+import { withPolicy } from '../../internal/strokePolicy';
+import {
+  editEntry,
+  onAccessChange,
+  rejectChange,
+} from '../../stateManagement/records';
+import {
+  resolveOverwritePolicy,
+  type OverwritePolicy,
+} from '../../utilities/segmentation/overwritePolicy';
+import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3, vec2 } from 'gl-matrix';
 import { Events, ToolModes, StrategyCallbacks } from '../../enums';
@@ -8,8 +23,6 @@ import type {
   ToolProps,
   EventTypes,
   SVGDrawingHelper,
-  LabelmapToolOperationDataVolume,
-  LabelmapToolOperationDataStack,
 } from '../../types';
 import {
   fillInsideSphere,
@@ -27,18 +40,16 @@ import {
   hideElementCursor,
 } from '../../cursors/elementCursor';
 
-import triggerAnnotationRenderForViewportUIDs from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import LabelmapBaseTool from './LabelmapBaseTool';
-import { getStrategyData } from './strategies/utils/getStrategyData';
-import LazyBrushEditController from './utils/LazyBrushEditController';
-import { shouldUseLazyLabelmapEditing } from './utils/shouldUseLazyLabelmapEditing';
-import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 
 /**
  * @public
  */
 class BrushTool extends LabelmapBaseTool {
-  static toolName;
+  /** Ends the watch on whatever can take the stroke away before release. */
+  private endWatch?: () => void;
+  static toolName: string;
   // Remember the last drag position in both canvas and world space so we can
   // pass a full stroke segment to the strategies instead of a single point.
   private _lastDragInfo: {
@@ -48,7 +59,9 @@ class BrushTool extends LabelmapBaseTool {
   // Native-event timestamp of the interaction that activated the current draw
   // loop, used to discard delayed TOUCH_TAP events from a previous gesture.
   private _drawStartTimeStamp = 0;
-  private _lazyEdit = new LazyBrushEditController();
+  private _addingToDraft = false;
+  private strokeViewport?: Types.IViewport;
+  private strokePolicy?: OverwritePolicy;
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -105,66 +118,6 @@ class BrushTool extends LabelmapBaseTool {
           // The time to consider a mouse click a drag when moved less than dragMoveDistance
           dragTimeMs: 500,
         },
-        actions: {
-          [StrategyCallbacks.AcceptPreview]: {
-            method: StrategyCallbacks.AcceptPreview,
-            bindings: [
-              {
-                key: 'Enter',
-              },
-            ],
-          },
-          [StrategyCallbacks.RejectPreview]: {
-            method: StrategyCallbacks.RejectPreview,
-            bindings: [
-              {
-                key: 'Escape',
-              },
-            ],
-          },
-          /**
-           * Pressing the i key will interpolate between labelmap slices,
-           * without distance or extent extrapolation.  This has to be used
-           * on overlapping segments.  That is, for two slices (axial, sagittal or coronal),
-           * with intervening slices, where the segments occupy the same area
-           * of the image, an interpolation between the two segments will
-           * created on intervening slices.
-           */
-          [StrategyCallbacks.Interpolate]: {
-            method: StrategyCallbacks.Interpolate,
-            bindings: [
-              {
-                key: 'i',
-              },
-            ],
-            configuration: {
-              useBallStructuringElement: true,
-              // noHeuristicAlignment: true,
-              noUseDistanceTransform: true,
-              noUseExtrapolation: true,
-            },
-          },
-          /**
-           * Pressing the e key will interpolate with the full set of defaults,
-           * that includes some distance/extent extrapolation, so can interpolate
-           * between SLIGHTLY non-overlapping labelmaps.  That is, if you have
-           * segments on two slices, and the slices occupy almost the same
-           * are on the two different slices, then the slices in between will
-           * be interpolated.  If the position is quite different, it may create
-           * an interpolation, but it won't be a very useful one as it will be
-           * two separate interpolations going to an empty space.
-           */
-          interpolateExtrapolation: {
-            method: StrategyCallbacks.Interpolate,
-            bindings: [
-              {
-                key: 'e',
-              },
-            ],
-            // Morphological interpolation config
-            configuration: {},
-          },
-        },
       },
     }
   ) {
@@ -184,22 +137,20 @@ class BrushTool extends LabelmapBaseTool {
   };
 
   private disableCursor() {
-    this._clearPendingLazyPreviewCleanup();
     this._hoverData = undefined;
-    this._resetLazyEditState();
-    this.rejectPreview();
+    this.clearHoverTimer();
+    const element = this._previewData.element;
+    if (element) {
+      const viewport = getEnabledElement(element)?.viewport;
+      if (viewport) clearHover(viewport);
+    }
   }
 
-  private _isLazyLabelmapEditingEnabled(viewport?: Types.IViewport): boolean {
-    return shouldUseLazyLabelmapEditing(viewport ?? this._hoverData?.viewport);
-  }
-
-  private _resetLazyEditState(): void {
-    this._lazyEdit.reset();
-  }
-
-  private _clearPendingLazyPreviewCleanup(): void {
-    this._lazyEdit.clearPendingCleanup();
+  private clearHoverTimer() {
+    if (this._previewData.timer) {
+      window.clearTimeout(this._previewData.timer);
+      this._previewData.timer = null;
+    }
   }
 
   private _refreshCursor(
@@ -214,33 +165,7 @@ class BrushTool extends LabelmapBaseTool {
     this._calculateCursor(element, centerCanvas);
 
     BrushTool.activeCursorTool = this;
-    triggerAnnotationRenderForViewportUIDs(this._hoverData.viewportIdsToRender);
-  }
-
-  private _scheduleLazyPreviewCleanup(
-    element: HTMLDivElement,
-    centerCanvas: Types.Point2,
-    viewportId: string,
-    segmentationId: string,
-    isTouch = false
-  ): void {
-    this._lazyEdit.scheduleCleanup({
-      element,
-      centerCanvas,
-      viewportId,
-      segmentationId,
-      refreshCursor: isTouch
-        ? (cleanupElement: HTMLDivElement) => this._clearCursor(cleanupElement)
-        : this._refreshCursor.bind(this),
-    });
-  }
-
-  private _captureLazyPreviewCircle(): void {
-    if (!this._isLazyLabelmapEditingEnabled() || !this._hoverData) {
-      return;
-    }
-
-    this._lazyEdit.capturePreviewCircle(this._hoverData);
+    triggerAnnotationRender(this._hoverData.viewportsToRender);
   }
 
   preMouseDownCallback = (
@@ -251,22 +176,21 @@ class BrushTool extends LabelmapBaseTool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
-    const activeSegmentation = getActiveSegmentation(viewport.id);
-    if (!activeSegmentation) {
-      const event = new CustomEvent(Enums.Events.ERROR_EVENT, {
-        detail: {
-          type: 'Segmentation',
-          message:
-            'No active segmentation detected, create a segmentation representation before using the brush tool',
-        },
-        cancelable: true,
-      });
-      eventTarget.dispatchEvent(event);
-      return false;
-    }
+    const target = this.getPaintTarget(viewport);
+    if (!target) return false;
 
-    // @ts-expect-error
+    // A release can get lost. The user saw that stroke, so keep it.
+    if (this.strokeTarget) this.finishStroke(!this._previewData.isDrag);
+    const policy = resolveOverwritePolicy(editEntry(target).parent, viewport);
+    this.clearHoverTimer();
+    this._previewData.preview = null;
+    this._previewData.element = element;
+    this._addingToDraft =
+      !!this.configuration.preview?.enabled && hasDraft(viewport);
+    clearHover(viewport);
     this._editData = this.createEditData(element);
+    if (!this._editData)
+      return rejectChange('representation', target, viewport);
 
     // This might be a mouse down
     this._previewData.isDrag = false;
@@ -281,6 +205,7 @@ class BrushTool extends LabelmapBaseTool {
       canvas: canvasPoint,
       world: vec3.clone(worldPoint) as Types.Point3,
     };
+    this._previewData.startPoint = canvasPoint;
 
     this._hoverData = this.createHoverData(element, canvasPoint);
     if (!this._hoverData) {
@@ -292,14 +217,8 @@ class BrushTool extends LabelmapBaseTool {
     }
     this._calculateCursor(element, canvasPoint);
     BrushTool.activeCursorTool = this;
-    this._resetLazyEditState();
 
-    if (this._isLazyLabelmapEditingEnabled(this._hoverData.viewport)) {
-      this._lazyEdit.appendStrokePoint(worldPoint);
-      this._captureLazyPreviewCircle();
-    }
-
-    triggerAnnotationRenderForViewportUIDs(this._hoverData.viewportIdsToRender);
+    triggerAnnotationRender(this._hoverData.viewportsToRender);
 
     const operationData = this.getOperationData(element);
     if (!operationData) {
@@ -310,6 +229,24 @@ class BrushTool extends LabelmapBaseTool {
     // has passed — a `return false` after these would leave the cursor hidden
     // and the drag listeners attached with no draw in progress.
     this._activateDraw(element);
+    this.strokeTarget = target;
+    this.strokeViewport = viewport;
+    this.strokePolicy = policy;
+    // Revoke this gesture immediately. Restoring access before pointer-up
+    // must not let the remaining events resume an interrupted stroke.
+    const unsubscribe = onAccessChange(() => {
+      if (!check(viewport, 'paint', target).allowed) this.cancel(element);
+    });
+    const finish = trackInteraction({
+      gesture: true,
+      viewport,
+      entry: editEntry(target),
+      cancel: () => this.cancel(element),
+    });
+    this.endWatch = () => {
+      unsubscribe();
+      finish();
+    };
     hideElementCursor(element);
     evt.preventDefault();
 
@@ -371,12 +308,15 @@ class BrushTool extends LabelmapBaseTool {
           window.clearTimeout(timer);
           this._previewData.timer = null;
         }
-        if (!isDrag) {
-          this.rejectPreview(element);
-        }
+        const prior = this._previewData.element;
+        const viewport = prior && getEnabledElement(prior)?.viewport;
+        if (viewport) clearHover(viewport);
       }
       if (!this._previewData.timer) {
-        const timer = window.setTimeout(this.previewCallback, 250);
+        const timer = window.setTimeout(
+          this.previewCallback,
+          previewTimeMs ?? 250
+        );
         Object.assign(this._previewData, {
           timerStart: Date.now(),
           timer,
@@ -388,53 +328,24 @@ class BrushTool extends LabelmapBaseTool {
   };
 
   previewCallback = () => {
-    // Don't run the preview callback if we're currently dragging
-    if (this._previewData.isDrag) {
-      this._previewData.timer = null;
-      return;
-    }
-
     this._previewData.timer = null;
-
-    // get strategy data
-    const operationData = this.getOperationData(this._previewData.element) as
-      | LabelmapToolOperationDataStack
-      | LabelmapToolOperationDataVolume;
-    if (!operationData) {
+    const { element } = this._previewData;
+    const enabledElement = element && getEnabledElement(element);
+    if (
+      !enabledElement ||
+      inputHeld() ||
+      this._previewData.isDrag ||
+      this.mode !== ToolModes.Active
+    )
       return;
-    }
-
-    const enabledElement = getEnabledElement(this._previewData.element);
-    if (!enabledElement) {
-      return;
-    }
-
     const { viewport } = enabledElement;
-    // active strategy
-    const activeStrategy = this.configuration.activeStrategy;
-    const strategyData = getStrategyData({
-      operationData,
-      viewport,
-      strategy: activeStrategy,
-    });
-
-    if (!operationData || !strategyData) {
-      return;
-    }
-
-    const memo = this.createMemo(
-      operationData.segmentationId,
-      strategyData.segmentationVoxelManager
-    );
-
+    if (hasDraft(viewport)) return;
+    const operationData = this.getOperationData(element, true);
+    if (!operationData) return;
     this._setPreview(
       this.applyActiveStrategyCallback(
-        getEnabledElement(this._previewData.element),
-        {
-          ...operationData,
-          ...strategyData,
-          memo,
-        },
+        enabledElement,
+        { ...operationData, previewOnHover: true },
         StrategyCallbacks.Preview
       )
     );
@@ -455,17 +366,17 @@ class BrushTool extends LabelmapBaseTool {
   private _clearCursor(element: HTMLDivElement): void {
     // The cursor may have been rendered on linked viewports too; rerender
     // all of them, not just the source viewport, so no stale circle remains.
-    const viewportIdsToRender = this._hoverData?.viewportIdsToRender;
+    const viewportsToRender = this._hoverData?.viewportsToRender;
     this._hoverData = undefined;
 
-    if (viewportIdsToRender?.length) {
-      triggerAnnotationRenderForViewportUIDs(viewportIdsToRender);
+    if (viewportsToRender?.length) {
+      triggerAnnotationRender(viewportsToRender);
       return;
     }
 
     const enabledElement = getEnabledElement(element);
     if (enabledElement) {
-      triggerAnnotationRenderForViewportUIDs([enabledElement.viewport.id]);
+      triggerAnnotationRender(enabledElement.viewport);
     }
   }
 
@@ -478,7 +389,7 @@ class BrushTool extends LabelmapBaseTool {
       // A second finger reclassifies the gesture (pinch zoom, multi-finger
       // scroll); stop painting and roll the stroke back rather than keep
       // drawing at the mean touch point.
-      this._cancelTouchDraw(element);
+      this.cancel(element);
       return;
     }
 
@@ -491,9 +402,9 @@ class BrushTool extends LabelmapBaseTool {
       return;
     }
 
-    const { viewportIdsToRender } = this._hoverData;
+    const { viewportsToRender } = this._hoverData;
 
-    triggerAnnotationRenderForViewportUIDs(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     const delta = vec2.distance(
       currentPoints.canvas,
@@ -540,28 +451,22 @@ class BrushTool extends LabelmapBaseTool {
 
     this._calculateCursor(element, currentCanvas);
 
-    if (this._isLazyLabelmapEditingEnabled(this._hoverData.viewport)) {
-      this._lazyEdit.appendStrokePoint(currentWorld);
-      // `capturePreviewCircle` only accumulates the cursor points, so the drag
-      // writes no voxels. The lazy stroke paints the whole path once, in
-      // `_endCallback`, and that call stores the preview.
-      this._captureLazyPreviewCircle();
-      this._previewData.preview = null;
-    } else {
-      const operationData = this.getOperationData(element);
-      if (!operationData) {
-        return;
-      }
-      // Hand the strategy the exact stroke segment we just traversed so it can
-      // paint a continuous capsule in one pass instead of trying to infer the
-      // path from scattered samples.
-      operationData.strokePointsWorld = [
-        vec3.clone(this._lastDragInfo.world) as Types.Point3,
-        vec3.clone(currentWorld) as Types.Point3,
-      ];
-
-      this._setPreview(this.applyActiveStrategy(enabledElement, operationData));
+    const operationData = this.getStrokeData(element);
+    if (!operationData) {
+      return;
     }
+    // Hand the strategy the exact stroke segment we just traversed so it can
+    // paint a continuous capsule in one pass instead of trying to infer the
+    // path from scattered samples.
+    operationData.strokePointsWorld = [
+      vec3.clone(this._lastDragInfo.world) as Types.Point3,
+      vec3.clone(currentWorld) as Types.Point3,
+    ];
+
+    const drawn = this._previewData.preview?.draft;
+    this._setPreview(this.applyActiveStrategy(enabledElement, operationData));
+    if (this.isLost(drawn)) return;
+    this._previewData.preview?.draft?.showNeighbor();
 
     const currentCanvasClone = vec2.clone(currentCanvas) as Types.Point2;
     this._lastDragInfo = {
@@ -576,42 +481,58 @@ class BrushTool extends LabelmapBaseTool {
     this._previewData.startPoint = currentCanvasClone;
   };
 
+  /** Each part of the stroke follows the overwrite rule of the press. */
+  private getStrokeData(element: HTMLDivElement) {
+    const data = this.getOperationData(element);
+    return data && withPolicy(data, this.strokePolicy);
+  }
+
+  /** An application replaced the voxels under the stroke. The rest of the
+   * gesture must not be stored as if it were all of it. */
+  private isLost(drawn?: LabelmapDraft) {
+    if (!drawn?.removed) return false;
+    const { strokeTarget, strokeViewport } = this;
+    this.cancel();
+    rejectChange('changedWhileRunning', strokeTarget, strokeViewport);
+    return true;
+  }
+
   /**
-   * Cancels an in-progress touch stroke: rolls back the voxel writes recorded
-   * so far and tears the draw loop down, so a gesture that turns out to be
-   * multi-finger does not leave paint behind. The memo is committed only to
-   * materialize its undo state and is discarded without reaching the history
-   * stack.
-   *
-   * Overrides the base teardown rather than extending it: a brush stroke has
-   * already written to the labelmap, and the preview/lazy-edit state has no
-   * counterpart on the scissors tools.
+   * Drops the stroke in progress and tears the draw loop down, for example when
+   * a gesture turns out to be multi-finger. Nothing of the stroke was stored,
+   * so there is nothing to roll back and no step in history.
    */
-  protected override _cancelTouchDraw(element: HTMLDivElement): void {
-    const { memo } = this;
-    if (memo?.commitMemo?.()) {
-      memo.restoreMemo(true);
-    }
-    this.memo = null;
-
-    this._deactivateDraw(element);
-    resetElementCursor(element);
-
-    this._editData = null;
-    this._lastDragInfo = null;
+  cancel(element?: HTMLDivElement) {
+    const { strokeTarget, strokeViewport: viewport } = this;
+    if (!strokeTarget || (element && element !== viewport.element)) return;
+    this.endStroke();
+    openStroke(viewport)?.cancelGesture();
     this._previewData.preview = null;
     this._previewData.isDrag = false;
-    if (this._previewData.timer) {
-      window.clearTimeout(this._previewData.timer);
-      this._previewData.timer = null;
-    }
-    this._resetLazyEditState();
-    this._clearCursor(element);
+    this.clearHoverTimer();
+    this._clearCursor(viewport.element);
+    return strokeTarget.segmentationId;
+  }
+
+  /** The pointer no longer draws. What it drew is stored or dropped next. */
+  private endStroke() {
+    const { element } = this.strokeViewport;
+    this._deactivateDraw(element);
+    resetElementCursor(element);
+    this.strokeTarget = undefined;
+    this.strokeViewport = undefined;
+    this.strokePolicy = undefined;
+    this._editData = null;
+    this._lastDragInfo = null;
+    // Last, because a listener can already start something else.
+    const { endWatch } = this;
+    this.endWatch = undefined;
+    endWatch?.();
   }
 
   private _calculateCursor(element, _centerCanvas) {
     const enabledElement = getEnabledElement(element);
-    const operationData = this.getOperationData(element);
+    const operationData = this.getOperationData(element, true);
 
     if (!enabledElement || !operationData) {
       return;
@@ -645,51 +566,38 @@ class BrushTool extends LabelmapBaseTool {
 
     const enabledElement = getEnabledElement(element);
 
-    const operationData = this.getOperationData(element);
+    const operationData = this.getStrokeData(element);
     if (!operationData) {
+      this.cancel(element);
       return;
     }
-    const isLazyLabelmapEditing = this._isLazyLabelmapEditingEnabled(
-      this._hoverData?.viewport
-    );
+    const click = !this._previewData.isDrag;
+    const drawn = this._previewData.preview?.draft;
+    this._previewData.isDrag = false;
+    // A click can tremble by a few pixels. Paint all of the way.
+    const { canvas } = eventData.currentPoints;
+    if (click && !vec2.exactEquals(this._lastDragInfo.canvas, canvas))
+      operationData.strokePointsWorld = [
+        vec3.clone(this._lastDragInfo.world) as Types.Point3,
+        enabledElement.viewport.canvasToWorld([canvas[0], canvas[1]]),
+      ];
 
-    if (isLazyLabelmapEditing && this._previewData.isDrag) {
-      operationData.strokePointsWorld = this._lazyEdit
-        .getStrokePointsWorld()
-        .map((point) => vec3.clone(point) as Types.Point3);
-      // The lazy stroke paints the whole path here, so this is the call that
-      // creates the preview. Store the result, or a later reject finds no preview
-      // and leaves the stroke on the labelmap.
-      this._setPreview(this.applyActiveStrategy(enabledElement, operationData));
-    } else if (!this._previewData.preview && !this._previewData.isDrag) {
-      // Don't re-fill when the preview is showing and the user clicks again
-      // otherwise the new area of hover may get filled, which is unexpected
-      this._setPreview(this.applyActiveStrategy(enabledElement, operationData));
+    try {
+      if (click) this.applyActiveStrategy(enabledElement, operationData);
+      // The strategy can still change the stroke, such as removing islands. So
+      // this comes before the stroke is stored.
+      this.applyActiveStrategyCallback(
+        enabledElement,
+        operationData,
+        StrategyCallbacks.OnInteractionEnd
+      );
+    } catch (error) {
+      this.cancel(element);
+      throw error;
     }
+    if (this.isLost(drawn)) return;
 
-    this.doneEditMemo();
-
-    this._deactivateDraw(element);
-
-    resetElementCursor(element);
-
-    this._editData = null;
-
-    this._lastDragInfo = null;
-
-    if (isLazyLabelmapEditing && this._previewData.isDrag) {
-      this._scheduleLazyPreviewCleanup(
-        element,
-        evt.detail.currentPoints.canvas as Types.Point2,
-        enabledElement.viewport.id,
-        operationData.segmentationId,
-        this._isTouchInteraction(evt)
-      );
-      triggerAnnotationRenderForViewportUIDs(
-        this._hoverData.viewportIdsToRender
-      );
-    } else {
-      this._resetLazyEditState();
+    this.finishStroke(click, () => {
       if (this._isTouchInteraction(evt)) {
         // On touch there is no pointer hovering after release, so clear the
         // cursor instead of re-showing it at the lift point.
@@ -697,18 +605,23 @@ class BrushTool extends LabelmapBaseTool {
       } else {
         this.updateCursor(evt);
       }
-    }
-
-    this.applyActiveStrategyCallback(
-      enabledElement,
-      operationData,
-      StrategyCallbacks.OnInteractionEnd
-    );
-
-    if (!this._previewData.isDrag) {
-      this.acceptPreview(element);
-    }
+    });
   };
+
+  /** One gesture is one step: stored, or a proposal for the user to decide. */
+  private finishStroke(click: boolean, onEnd?: () => void) {
+    const { strokeViewport: viewport } = this;
+    this._previewData.preview = null;
+    this.endStroke();
+    onEnd?.();
+    const stroke = openStroke(viewport);
+    if (!stroke) return;
+    // The first click of a preview brush confirms its own fill. A drag, and any
+    // correction of an open proposal, waits for the decision of the user.
+    if (stroke.options.direct || (click && !this._addingToDraft))
+      stroke.accept();
+    else stroke.finishStroke();
+  }
 
   public getStatistics(element, segmentIndices?) {
     if (!element) {
@@ -732,63 +645,7 @@ class BrushTool extends LabelmapBaseTool {
   }
 
   /**
-   * Cancels any preview view being shown, resetting any segments being shown.
-   */
-  public rejectPreview(element = this._previewData.element) {
-    if (!element) {
-      return;
-    }
-
-    this.doneEditMemo();
-
-    const enabledElement = getEnabledElement(element);
-    if (!enabledElement) {
-      return;
-    }
-    const operationData = this.getOperationData(element);
-    if (!operationData) {
-      return;
-    }
-
-    // `previewData` is a static shared by every labelmap tool, so an element being set
-    // says only that some tool has painted — not that a preview is on the labelmap.
-    // `preview` answers that second question, because every paint path stores its result
-    // through `_setPreview`, which keeps a result only when the strategy set a preview up.
-    //
-    // Running the strategy without a preview asks for a full strategy initialization to
-    // do nothing: the reject handler itself undoes only a memo that carries preview
-    // voxels. The 3D variants pay for it with a throw —
-    // `ensureSegmentationVolumeFor3DManipulation` raises `Volume is not reconstructable
-    // for sphere manipulation` on a viewport that cannot form a volume — and deactivating
-    // a sphere brush is enough to reach it, since `onSetToolPassive` rejects the preview.
-    // That throw escapes `ToolGroup.setToolPassive` and leaves the tool group with no
-    // active tool.
-    if (this._previewData.preview) {
-      this.applyActiveStrategyCallback(
-        enabledElement,
-        operationData,
-        StrategyCallbacks.RejectPreview
-      );
-    }
-
-    this._previewData.preview = null;
-    this._previewData.isDrag = false;
-  }
-
-  /**
-   * Accepts a preview, marking it as the active segment.
-   */
-  public acceptPreview(element = this._previewData.element) {
-    if (!element) {
-      return;
-    }
-
-    // Call parent method to handle memo tracking
-    super.acceptPreview(element);
-  }
-
-  /**
-   * Performs interpolation on the active segment index
+   * Run the active brush strategy's interpolation and show its preview.
    */
   public interpolate(element, config) {
     if (!element) {
@@ -899,9 +756,9 @@ class BrushTool extends LabelmapBaseTool {
 
     const { viewport } = enabledElement;
 
-    const viewportIdsToRender = this._hoverData.viewportIdsToRender;
+    const viewportsToRender = this._hoverData.viewportsToRender;
 
-    if (!viewportIdsToRender.includes(viewport.id)) {
+    if (!viewportsToRender.includes(viewport)) {
       return;
     }
 
@@ -918,7 +775,7 @@ class BrushTool extends LabelmapBaseTool {
 
     this.applyActiveStrategyCallback(
       enabledElement,
-      this.getOperationData(viewport.element),
+      this.getOperationData(viewport.element, true),
       StrategyCallbacks.RenderCursor,
       svgDrawingHelper
     );

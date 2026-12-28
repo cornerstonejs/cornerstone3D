@@ -1,7 +1,9 @@
-import { StackViewport, utilities as csUtils } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import { utilities as csUtils } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import getViewportICamera from '../../getViewportICamera';
+import getWorldGrid from '../../getWorldGrid';
+import { getViewportDrawing } from '../../../internal/viewportDrawing';
 
 const { getEffectiveSpacingAlongDirection } = csUtils;
 
@@ -12,7 +14,7 @@ const EPSILON = 1e-3;
  * `PlanarFreehandROITool` in the x and y canvas directions, as well as
  * returning these canvas directions in world space.
  *
- * @param viewport - The Cornerstone3D `StackViewport` or `VolumeViewport`.
+ * @param viewport - The Cornerstone3D planar viewport, in stack mode or in volume mode.
  * @param subPixelResolution - The number to divide the image pixel spacing by
  * to get the sub pixel spacing. E.g. `10` will return spacings 10x smaller than
  * the native image spacing.
@@ -20,23 +22,18 @@ const EPSILON = 1e-3;
  * x and y directions.
  */
 const getSubPixelSpacingAndXYDirections = (
-  viewport: Types.IStackViewport | Types.IVolumeViewport,
+  viewport: PlanarViewport,
   subPixelResolution: number
 ): { spacing: Types.Point2; xDir: Types.Point3; yDir: Types.Point3 } => {
   let spacing;
   let xDir;
   let yDir;
 
-  // Native ("next") generic viewports are not StackViewport/VolumeViewport
-  // instances. A stack-mode generic viewport exposes the slice plane directly
-  // through getImageData (like a legacy stack), so it uses the image-direction
-  // path; a volume-mode generic viewport keeps the camera-relative path but
-  // reads the camera through the getViewportICamera bridge (it has no native
-  // getCamera, which previously threw and aborted the draw loop).
-  const isGeneric = csUtils.isGenericViewport(viewport);
-  const isImageSlice =
-    viewport instanceof StackViewport ||
-    (isGeneric && csUtils.getViewportContentMode(viewport) === 'stack');
+  // A stack-mode viewport exposes the slice plane directly through
+  // getImageData, so it uses the image-direction path; a volume-mode viewport
+  // keeps the camera-relative path and reads the camera through the
+  // getViewportICamera bridge (it has no getCamera).
+  const isImageSlice = getViewportDrawing(viewport) === 'stack';
 
   if (isImageSlice) {
     // Check XY directions
@@ -52,10 +49,10 @@ const getSubPixelSpacingAndXYDirections = (
     spacing = imageData.spacing;
   } else {
     // Check volume directions
-    const imageData = viewport.getImageData();
-    const { direction, spacing: volumeSpacing } = imageData;
-    const { viewPlaneNormal, viewUp } = (
-      isGeneric ? getViewportICamera(viewport) : viewport.getCamera()
+    const grid = getWorldGrid(viewport.getImageData());
+    const { direction, spacing: volumeSpacing } = grid;
+    const { viewPlaneNormal, viewUp } = getViewportICamera(
+      viewport
     ) as Types.ICamera;
 
     // Calculate size of spacing vector in normal direction
@@ -90,7 +87,7 @@ const getSubPixelSpacingAndXYDirections = (
       // Compute effective spacing by projecting the view direction onto
       // the volume's voxel grid.
       xSpacing = getEffectiveSpacingAlongDirection(
-        imageData,
+        grid,
         viewRight as unknown as Types.Point3
       );
       xDir = Array.from(viewRight) as Types.Point3;
@@ -114,7 +111,7 @@ const getSubPixelSpacingAndXYDirections = (
     } else {
       // Oblique plane: compute effective spacing along viewUp
       ySpacing = getEffectiveSpacingAlongDirection(
-        imageData,
+        grid,
         normalizedViewUp as unknown as Types.Point3
       );
       yDir = Array.from(normalizedViewUp) as Types.Point3;

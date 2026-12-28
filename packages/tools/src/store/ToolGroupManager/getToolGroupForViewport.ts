@@ -21,9 +21,11 @@ function getToolGroupForViewport(
   renderingEngineId?: string
 ): IToolGroup | undefined {
   if (!renderingEngineId) {
-    renderingEngineId = getRenderingEngines().find((re) =>
-      re.getViewports().find((vp) => vp.id === viewportId)
-    )?.id;
+    const matches = getRenderingEngines().filter((engine) =>
+      engine.getViewport(viewportId)
+    );
+    if (matches.length !== 1) return;
+    renderingEngineId = matches[0].id;
   }
 
   const toolGroupFilteredByIds = state.toolGroups.filter((tg) =>

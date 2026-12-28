@@ -29,9 +29,26 @@ export type NormalModule = SimpleModule & {
 
 export type RtssModule = NormalModule & {
   StructureSetROISequence: NormalModule[];
-  ROIContourSequence: NormalModule[];
+  ROIContourSequence: {
+    ReferencedROINumber: number;
+    ROIDisplayColor: number[];
+    ContourSequence: {
+      ContourImageSequence?: NormalModule[];
+      ContourGeometricType: string;
+      ContourNumber?: number;
+      NumberOfContourPoints: number;
+      ContourData: string[];
+    }[];
+  }[];
   RTROIObservationsSequence: NormalModule[];
-  ReferencedSeriesSequence: NormalModule[];
+  ReferencedSeriesSequence: {
+    SeriesInstanceUID?: string;
+    ReferencedSeriesInstanceUID?: string;
+    ReferencedInstanceSequence: {
+      ReferencedSOPInstanceUID: string;
+      ReferencedSOPClassUID?: string;
+    }[];
+  }[];
   ReferencedFrameOfReferenceSequence: NormalModule[];
   Modality: 'RTSTRUCT';
   PositionReferenceIndicator: string;

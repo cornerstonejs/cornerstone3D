@@ -1,4 +1,4 @@
-import { getAnnotations } from '../stateManagement/annotation/annotationState';
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import type { ToolAnnotationsPair } from '../types/InternalToolTypes';
 import type AnnotationTool from '../tools/base/AnnotationTool';
 import type BaseTool from '../tools/base/BaseTool';
@@ -29,7 +29,7 @@ export default function filterToolsWithAnnotationsForElement(
       continue;
     }
 
-    let annotations = getAnnotations(
+    let annotations = getToolCandidates(
       (tool.constructor as typeof BaseTool).toolName,
       element
     );

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   screenShotPaths,
 } from '../utils/index';
 
@@ -133,20 +133,20 @@ test.beforeEach(async ({ page }) => {
 
 test.describe('Stack Position Next display area', () => {
   test('uses the native PlanarViewport API', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: RENDERING_ENGINE_ID,
         viewportId: VIEWPORT_ID,
         constructorName: 'PlanarViewport',
-        type: 'planarNext',
-        renderModesByDataId: {
-          [STACK_DATA_ID]: 'vtkImage',
+        type: 'planar',
+        renderModesByDisplaySetId: {
+          [STACK_DATA_ID]: 'vtkFrame',
         },
       },
     ]);
   });
 
-  test('captures native GenericViewport display area presets', async ({
+  test('captures native PlanarViewport display area presets', async ({
     page,
   }) => {
     for (const screenshotCase of screenshotCases) {

@@ -6,6 +6,7 @@ import {
 import { Events, ToolModes } from '../../enums';
 import { draw as drawSvg } from '../../drawingSvg';
 import getToolsWithModesForElement from '../../utilities/getToolsWithModesForElement';
+import { segmentationContourDrawers } from '../../tools/displayTools/Contour/contourDrawers';
 import type { AnnotationRenderedEventDetail } from '../../types/EventTypes';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -29,12 +30,13 @@ const { Active, Passive, Enabled } = ToolModes;
 class AnnotationRenderingEngine {
   public hasBeenDestroyed: boolean;
   private _needsRender: Set<HTMLDivElement> = new Set();
+  private _afterRender = new Map<HTMLDivElement, Array<() => void>>();
   private _animationFrameSet = false;
   private _animationFrameHandle: number | null = null;
-  private _viewportElements: Map<string, HTMLDivElement>;
+  private _viewportElements: Set<HTMLDivElement>;
 
   constructor() {
-    this._viewportElements = new Map();
+    this._viewportElements = new Set();
   }
 
   /**
@@ -45,7 +47,7 @@ class AnnotationRenderingEngine {
    * @param element - HTMLDivElement
    */
   public addViewportElement(viewportId: string, element: HTMLDivElement) {
-    this._viewportElements.set(viewportId, element);
+    this._viewportElements.add(element);
   }
 
   /**
@@ -53,16 +55,13 @@ class AnnotationRenderingEngine {
    * @param viewportId - Viewport Unique identifier
    */
   public removeViewportElement(viewportId: string, element: HTMLDivElement) {
-    this._viewportElements.delete(viewportId);
+    this._viewportElements.delete(element);
 
     // delete element from needsRender if element exist
     this._needsRender.delete(element);
+    this._afterRender.delete(element);
 
-    // I don' think there is any disadvantage to canceling the animation frame
-    // and resetting the flags on viewport's element removal, since the removeVIewportElement
-    // might be as a result of reEnabling the element (in re-enable we disable first), hence the need to render the
-    // new one while removing the old one
-    this._reset();
+    if (!this._needsRender.size) this._reset();
   }
 
   /**
@@ -72,6 +71,26 @@ class AnnotationRenderingEngine {
    * @param element - The element to render.
    */
   public renderViewport(element: HTMLDivElement): void {
+    this._setViewportsToBeRenderedNextFrame([element]);
+  }
+
+  /**
+   * Requests a render of the element and calls `callback` once that render
+   * has drawn, also when it fails. This render draws the contours of
+   * segmentations, so their render event waits for it. An element that this
+   * engine does not draw gets the call at once.
+   *
+   * @param element - The element of the viewport.
+   * @param callback - Called once, after the draw.
+   */
+  public afterNextRender(element: HTMLDivElement, callback: () => void): void {
+    if (!this._viewportElements.has(element)) {
+      callback();
+      return;
+    }
+    const callbacks = this._afterRender.get(element) ?? [];
+    callbacks.push(callback);
+    this._afterRender.set(element, callbacks);
     this._setViewportsToBeRenderedNextFrame([element]);
   }
 
@@ -88,35 +107,41 @@ class AnnotationRenderingEngine {
   }
 
   private _renderFlaggedViewports = () => {
-    this._throwIfDestroyed();
-
-    const elements = Array.from(this._viewportElements.values());
-
-    for (let i = 0; i < elements.length; i++) {
-      const element = elements[i];
-      if (this._needsRender.has(element)) {
-        this._triggerRender(element);
-
-        // This viewport has been rendered, we can remove it from the set
-        this._needsRender.delete(element);
-
-        // If there is nothing left that is flagged for rendering, stop here
-        // and allow RAF to be called again
-        if (this._needsRender.size === 0) {
-          break;
+    try {
+      this._throwIfDestroyed();
+      // Consume a request before drawing. If a listener flags the same pane
+      // again, its new request belongs to the next frame.
+      for (const element of [...this._needsRender]) {
+        if (
+          !this._needsRender.delete(element) ||
+          !this._viewportElements.has(element)
+        )
+          continue;
+        // Taken before the draw: a callback added during it waits for the
+        // next render.
+        const callbacks = this._afterRender.get(element);
+        this._afterRender.delete(element);
+        try {
+          this._triggerRender(element);
+        } catch (error) {
+          console.error('Cornerstone annotation render failed', error);
+        }
+        for (const callback of callbacks ?? []) {
+          try {
+            callback();
+          } catch (error) {
+            console.error(
+              'Cornerstone annotation render callback failed',
+              error
+            );
+          }
         }
       }
+    } finally {
+      this._animationFrameSet = false;
+      this._animationFrameHandle = null;
+      if (!this.hasBeenDestroyed) this._render();
     }
-
-    this._animationFrameSet = false;
-    this._animationFrameHandle = null;
-
-    // Call render again which will use RAF to call this function asynchronously
-    // if there is any viewport that needs to be rendered because when
-    // `triggerRender` is called inside the render loop a listener can flag new
-    // viewports that need to be rendered and some of the viewports that were
-    // already rendered can be added back to `_needsRender`.
-    this._render();
   };
 
   private _setAllViewportsToBeRenderedNextFrame() {
@@ -177,11 +202,17 @@ class AnnotationRenderingEngine {
       return;
     }
 
-    const enabledTools = getToolsWithModesForElement(element, [
+    const groupTools = getToolsWithModesForElement(element, [
       Active,
       Passive,
       Enabled,
     ]);
+    // Contours of segmentations draw in every viewport, also without a tool
+    // group, as labelmaps and surfaces do. A tool group adds interaction.
+    const enabledTools = [
+      ...groupTools,
+      ...segmentationContourDrawers(enabledElement.viewport, groupTools),
+    ];
 
     const { renderingEngineId, viewportId } = enabledElement;
     const eventDetail: AnnotationRenderedEventDetail = {

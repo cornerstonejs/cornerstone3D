@@ -7,7 +7,7 @@ import type {
 } from '../../../types/SegmentationStateTypes';
 import type { ContourSegmentationData } from '../../../types/ContourTypes';
 import type { Types } from '@cornerstonejs/core';
-import { cache } from '@cornerstonejs/core';
+import { cache, utilities } from '@cornerstonejs/core';
 import type { SurfaceSegmentationData } from '../../../types/SurfaceTypes';
 import {
   ensureLabelmapState,
@@ -23,33 +23,53 @@ import {
 function normalizeSegmentationInput(
   segmentationInput: SegmentationPublicInput
 ): Segmentation {
-  const { segmentationId, representation, config } = segmentationInput;
+  const { segmentationId, representation } = segmentationInput;
+  if ('config' in segmentationInput) {
+    throw new Error(
+      'Move config fields next to segmentationId in addSegmentations'
+    );
+  }
   const { type, data: inputData } = representation;
   const data = inputData ? { ...inputData } : {};
-
-  if (!data) {
-    throw new Error('Segmentation representation data may not be undefined');
-  }
 
   if (type === SegmentationRepresentations.Contour) {
     normalizeContourData(data as ContourSegmentationData);
   }
-  const normalizedSegments = normalizeSegments(config?.segments, type, data);
+  const normalizedSegments = normalizeSegments(
+    segmentationInput.segments,
+    type,
+    data
+  );
 
-  // since we normalize the segments, we don't need the segments config in the final object
-  delete config?.segments;
+  const declared = Object.values(normalizedSegments).filter(
+    (segment) => segment.segmentIndex > 0
+  );
+  const first =
+    normalizedSegments[
+      segmentationInput.segmentOrder?.find((index) => index > 0)
+    ] ?? declared[0];
+  const activeSegmentIndex =
+    segmentationInput.activeSegmentIndex ?? first?.segmentIndex;
 
+  for (const segment of declared) {
+    segment.segmentUID ??= utilities.uuidv4();
+  }
   const segmentation = {
     segmentationId,
-    label: config?.label ?? null,
-    fallbackLabel: config?.fallbackLabel ?? null,
+    sourceRepresentation: type,
+    collectionId: segmentationInput.collectionId ?? 'default',
+    source: segmentationInput.source && { ...segmentationInput.source },
+    label: segmentationInput.label ?? null,
+    fallbackLabel: segmentationInput.fallbackLabel ?? null,
     // No label from the creator means no name that a user chose.
-    labelIsGenerated: config?.labelIsGenerated ?? !config?.label,
-    predecessorImageId: config?.predecessorImageId,
-    cachedStats: config?.cachedStats ?? {},
+    labelIsGenerated:
+      segmentationInput.labelIsGenerated ?? !segmentationInput.label,
+    predecessorImageId: segmentationInput.predecessorImageId,
+    cachedStats: segmentationInput.cachedStats ?? {},
     segments: normalizedSegments,
+    activeSegmentIndex,
     segmentOrder:
-      config?.segmentOrder ??
+      segmentationInput.segmentOrder ??
       Object.keys(normalizedSegments)
         .map(Number)
         .sort((a, b) => a - b),
@@ -93,13 +113,12 @@ function normalizeSegments(
 
   if (segmentsConfig) {
     Object.entries(segmentsConfig).forEach(([segmentIndex, segment]) => {
-      const { label, locked, cachedStats, active, ...rest } = segment;
+      const { label, locked, cachedStats, ...rest } = segment;
       const normalizedSegment = {
         segmentIndex: Number(segmentIndex),
         label: label ?? `Segment ${segmentIndex}`,
         locked: locked ?? false,
         cachedStats: cachedStats ?? {},
-        active: active ?? false,
         ...rest,
       } as Segment;
       normalizedSegments[segmentIndex] = normalizedSegment;
@@ -109,6 +128,9 @@ function normalizeSegments(
       normalizedSegments,
       data as ContourSegmentationData
     );
+    if (!Object.keys(normalizedSegments).length) {
+      normalizedSegments[1] = createDefaultSegment();
+    }
   } else if (type === SegmentationRepresentations.Surface) {
     normalizeSurfaceSegments(
       normalizedSegments,
@@ -122,7 +144,7 @@ function normalizeSegments(
 }
 
 /**
- * Normalize surface segmentation segments using geometry data from cache.
+ * Normalize contour segments using geometry data from cache.
  * @param normalizedSegments - The object to store normalized segments.
  * @param surfaceData - SurfaceSegmentationData to extract geometry information.
  */
@@ -160,8 +182,7 @@ function normalizeSurfaceSegments(
 }
 
 /**
- * Create a default labelmap segment.
- * @returns A default Segment object for Labelmap representation.
+ * New masks start with one editable segment. Pass segments: {} for an empty import.
  */
 function createDefaultSegment(): Segment {
   return {
@@ -169,7 +190,6 @@ function createDefaultSegment(): Segment {
     label: 'Segment 1',
     locked: false,
     cachedStats: {},
-    active: true,
   } as Segment;
 }
 

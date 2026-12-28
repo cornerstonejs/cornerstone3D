@@ -1,4 +1,5 @@
-export { run } from './runGrowCut';
+export { run } from './growSegments';
+export { compute, type GrowCutOptions } from './runGrowCut';
 export { runGrowCutForSphere } from './runGrowCutForSphere';
 export { runGrowCutForBoundingBox } from './runGrowCutForBoundingBox';
 export { runOneClickGrowCut } from './runOneClickGrowCut';

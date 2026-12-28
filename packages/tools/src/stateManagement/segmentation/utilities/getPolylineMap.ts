@@ -1,10 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 
 import type { ContourSegmentationData } from '../../../types';
-import {
-  getAnnotationMapFromSegmentation,
-  type AnnotationInfo,
-} from './getAnnotationMapFromSegmentation';
+import { getAnnotationMapFromSegmentation } from './getAnnotationMapFromSegmentation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -74,23 +71,12 @@ export function getPolylinesMap(
   }
 
   const polylines = new Map<string, Types.Point3[]>();
-  const annotationsInfo = annotationUIDsInSegmentMap.get(
-    segmentIndex
-  ) as AnnotationInfo[];
+  const annotationsInfo = annotationUIDsInSegmentMap.get(segmentIndex);
   for (const annotationInfo of annotationsInfo) {
     polylines.set(
       annotationInfo.annotationUID,
       closePolyline(annotationInfo.polyline, annotationInfo.isClosed)
     );
-    for (let i = 0; i < annotationInfo.holesUIDs?.length; i++) {
-      polylines.set(
-        annotationInfo.holesUIDs[i],
-        closePolyline(
-          annotationInfo.holesPolyline[i],
-          annotationInfo.holesClosed[i]
-        )
-      );
-    }
   }
   return polylines;
 }

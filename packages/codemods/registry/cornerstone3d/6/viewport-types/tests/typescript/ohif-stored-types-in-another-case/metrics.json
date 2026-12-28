@@ -1,0 +1,68 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "18",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "23",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "26",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "28",
+        "rule": "'VIDEONEXT': a removed type in another case, 6.0 has 'video'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "'planarnext': a removed type in another case, 6.0 has 'planar'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "'volume3dnext': a removed type in another case, 6.0 has 'volume3d'"
+      },
+      "count": 1
+    }
+  ]
+}

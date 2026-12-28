@@ -1,6 +1,6 @@
 import { getToolGroup } from '../../store/ToolGroupManager';
 import type BrushTool from '../../tools/segmentation/BrushTool';
-import triggerAnnotationRenderForViewportIds from '../triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../triggerAnnotationRender';
 import { getBrushToolInstances } from './getBrushToolInstances';
 
 /**
@@ -35,9 +35,5 @@ export function invalidateBrushCursor(toolGroupId: string): void {
     return;
   }
 
-  // Use helper to get array of viewportIds, or we just end up doing this mapping
-  // ourselves here.
-  const viewportIds = toolGroup.getViewportIds();
-
-  triggerAnnotationRenderForViewportIds(viewportIds);
+  triggerAnnotationRender(toolGroup.getViewportsInfo());
 }

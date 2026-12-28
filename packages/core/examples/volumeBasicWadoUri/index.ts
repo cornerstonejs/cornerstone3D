@@ -1,12 +1,17 @@
-import type { Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  volumeLoader,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
-import { ctImageIds } from '../../../../utils/demo/helpers/WADOURICreateImageIds';
+import { ctSeriesImageIds } from '../../../../utils/demo/helpers/WADOURICreateImageIds';
 
 // This is for debugging purposes
 console.warn(
@@ -14,11 +19,12 @@ console.warn(
 );
 
 const { ViewportType } = Enums;
+const displaySetId = 'volumeBasicWadoUri:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Volume using streaming WADOURI',
-  'Displays a DICOM series in a Volume viewport.'
+  'Streaming a CT series with WADO-URI',
+  'Stream 135 DICOM files into one cached volume and view a sagittal reformat.'
 );
 
 const content = document.getElementById('content');
@@ -37,17 +43,17 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  const imageIds = ctImageIds;
+  const imageIds = ctSeriesImageIds;
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
-  const viewportId = 'CT_SAGITTAL_STACK';
+  // Create a planar viewport for the sagittal view.
+  const viewportId = 'CT_SAGITTAL';
   const viewportInput = {
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -57,10 +63,7 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a unique id for the volume
   const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
@@ -76,9 +79,13 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  viewport.setVolumes([
-    { volumeId, callback: setCtTransferFunctionForVolumeActor },
-  ]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   // Render the image
   viewport.render();

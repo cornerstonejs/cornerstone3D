@@ -6,7 +6,7 @@ import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import * as init from '../src/init';
 
 jest.mock('../src/RenderingEngine/helpers/attachWebGLContextEvents', () => ({
-  attachWebGLContextEvents: jest.fn(),
+  attachWebGLContextEvents: jest.fn(() => jest.fn()),
 }));
 
 /**
@@ -32,7 +32,7 @@ function offscreenWindow(lost) {
 /** A volume viewport that vtk.js draws, large enough to render. */
 const viewport = {
   id: 'viewport',
-  type: ViewportType.ORTHOGRAPHIC,
+  type: ViewportType.PLANAR,
   canvas: { clientWidth: 256, clientHeight: 256 },
   sWidth: 256,
   sHeight: 256,
@@ -270,7 +270,7 @@ describe('a rendering engine whose render throws', () => {
    */
   function engineThatThrows(EngineClass) {
     jest.spyOn(init, 'isCornerstoneInitialized').mockReturnValue(true);
-    jest.spyOn(init, 'getShouldUseCPURendering').mockReturnValue(true);
+    jest.spyOn(init, 'isWebGLUnavailable').mockReturnValue(true);
 
     const engine = new EngineClass(`throwing-${EngineClass.name}`);
 
@@ -292,8 +292,9 @@ describe('a rendering engine whose render throws', () => {
       const engine = engineThatThrows(EngineClass);
 
       try {
-        expect(() => engine._renderFlaggedViewports()).toThrow('boom');
+        expect(() => engine._renderFlaggedViewports()).not.toThrow();
         expect(engine._animationFrameSet).toBe(false);
+        expect(engine._needsRender.size).toBe(0);
       } finally {
         renderingEngineCache.delete(engine.id);
         jest.restoreAllMocks();
@@ -309,7 +310,7 @@ describe('a frame that a lost context skipped', () => {
    */
   function engineThatSkips(EngineClass) {
     jest.spyOn(init, 'isCornerstoneInitialized').mockReturnValue(true);
-    jest.spyOn(init, 'getShouldUseCPURendering').mockReturnValue(true);
+    jest.spyOn(init, 'isWebGLUnavailable').mockReturnValue(true);
 
     const engine = new EngineClass(`skipping-${EngineClass.name}`);
     const skipped = { ...viewport, setRendered: jest.fn() };

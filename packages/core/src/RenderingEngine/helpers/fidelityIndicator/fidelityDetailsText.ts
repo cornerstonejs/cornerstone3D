@@ -15,6 +15,10 @@ export function fidelityDetailsTextOf(
   state: ViewportFidelityState,
   lines?: FidelityLine[]
 ): string {
+  if (state.shownState === 'unavailable') {
+    return (state.issues ?? []).map(({ message }) => message).join('\n');
+  }
+
   if (!state.cause && !state.magnitude && !state.progressive) {
     if (state.shownState === 'done' || state.lossy === false) {
       return 'Image is at full available detail.';

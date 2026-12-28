@@ -1,5 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
-import { Enums, RenderingEngine } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  Enums,
+  RenderingEngine,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   addButtonToToolbar,
@@ -16,6 +20,7 @@ import {
 import type { Types as cstTypes } from '@cornerstonejs/tools';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -31,9 +36,10 @@ const {
 const { ViewportType } = Enums;
 
 // Define a unique id for the volume
-const toolGroupId = 'STACK_TOOLGROUP_ID';
+const toolGroupId = 'ACQUISITION_TOOLGROUP_ID';
 
 const segmentationId = `SEGMENTATION_ID`;
+const displaySetId = 'splineContourSegmentationTools:ct';
 const segmentIndexes = [1, 2, 3, 4, 5];
 const segmentVisibilityMap = new Map();
 let activeSegmentIndex = 0;
@@ -52,7 +58,7 @@ const viewportGrid = document.createElement('div');
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
-const viewportId = 'CT_STACK_ACQUISITION';
+const viewportId = 'CT_ACQUISITION';
 const element = document.createElement('div');
 
 element.oncontextmenu = () => false;
@@ -91,28 +97,12 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config) {
-  segmentation.config.style.setStyle(
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    config
-  );
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.setStyle(config, csToolsEnums.SegmentationRepresentations.Contour);
 }
 
 // ============================= //
-
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(
-  csToolsEnums.Events.KEY_DOWN,
-  cancelDrawingEventListener
-);
 
 const Splines = {
   CatmullRomSplineROI: {
@@ -160,15 +150,10 @@ addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
+    const mask = segmentation.get(segmentationId);
+    const viewport = { renderingEngineId, viewportId };
 
-    segmentation.config.visibility.setSegmentationRepresentationVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      !toggle
-    );
+    mask.display.forViewport(viewport).setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -179,16 +164,11 @@ addButtonToToolbar({
   onClick: function () {
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
+    const mask = segmentation.get(segmentationId);
+    const segment = mask.segment(activeSegmentIndex);
+    const viewport = { renderingEngineId, viewportId };
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      activeSegmentIndex,
-      visible
-    );
+    segment.display.forViewport(viewport).setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -234,7 +214,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateSegmentationConfig({ outlineDash: outlineDash });
   },
 });
@@ -243,14 +223,24 @@ addSliderToToolbar({
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(SplineContourSegmentationTool);
   cornerstoneTools.addTool(PlanarFreehandContourSegmentationTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   addManipulationBindings(toolGroup);
 
@@ -306,14 +296,13 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
   const viewportInputArray = [
     {
       viewportId: viewportId,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element,
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -324,21 +313,34 @@ async function run() {
   renderingEngine.setViewports(viewportInputArray);
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  // Get the viewport that was created
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Set the stack on the viewport
-  stackViewport.setStack(imageIds.slice(0, 10));
+  displaySetRegistry.add(displaySetId, {
+    imageIds: imageIds.slice(0, 10),
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   renderingEngine.render();
 
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation that will contain the contour annotations. Declare
+  // every segment of the Segment Index dropdown, so that a segment can be
+  // styled or hidden before anything is drawn in it.
+  const segments: Record<number, { label: string }> = {};
+  for (const segmentIndex of segmentIndexes) {
+    segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
+  }
+  // The view matches the scope. With 'source', it uses the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {
@@ -349,22 +351,6 @@ async function run() {
       },
     },
   ]);
-
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-
-  // Store the segmentation representation that was just created
-
-  // Make the segmentation created as the active one
-  segmentation.activeSegmentation.setActiveSegmentation(
-    viewportId,
-    segmentationId
-  );
 
   updateActiveSegmentIndex(1);
 }

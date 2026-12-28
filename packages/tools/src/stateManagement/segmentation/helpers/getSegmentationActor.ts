@@ -1,6 +1,14 @@
-import type { Types } from '@cornerstonejs/core';
+import type {
+  Types,
+  PlanarViewport,
+  VolumeViewport3D,
+} from '@cornerstonejs/core';
 import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 import { SegmentationRepresentations } from '../../../enums';
+import {
+  getSurfaceSlicePropEntry,
+  showsSurfacesAsSliceProps,
+} from '../../../tools/displayTools/Surface/surfaceSliceProps';
 
 /**
  * Retrieves the actor entry based on the given criteria.
@@ -10,23 +18,16 @@ import { SegmentationRepresentations } from '../../../enums';
  * @returns The actor entry if found, undefined otherwise.
  */
 function getActorEntry(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   filterFn: (actor: Types.ActorEntry) => boolean
 ): Types.ActorEntry | undefined {
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-
-  if (!enabledElement) {
-    return;
-  }
-
-  const { renderingEngine, viewport } = enabledElement;
-
-  if (!renderingEngine || !viewport) {
-    return;
-  }
-
-  const actors = viewport.getActors();
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+  if (!viewport) return;
+  const actors = (viewport as PlanarViewport | VolumeViewport3D).getActors();
   const filteredActors = actors.filter(filterFn);
 
   return filteredActors.length > 0 ? filteredActors[0] : undefined;
@@ -40,22 +41,15 @@ function getActorEntry(
  * @returns The actor entry if found, undefined otherwise.
  */
 function getActorEntries(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   filterFn: (actor: Types.ActorEntry) => boolean
 ): Types.ActorEntry[] | undefined {
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-
-  if (!enabledElement) {
-    return;
-  }
-
-  const { renderingEngine, viewport } = enabledElement;
-
-  if (!renderingEngine || !viewport) {
-    return;
-  }
-
-  const actors = viewport.getActors();
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+  if (!viewport) return;
+  const actors = (viewport as PlanarViewport | VolumeViewport3D).getActors();
   const filteredActors = actors.filter(filterFn);
 
   return filteredActors.length > 0 ? filteredActors : undefined;
@@ -68,7 +62,7 @@ function getActorEntries(
  * @returns The UID of the labelmap actor if found, undefined otherwise.
  */
 export function getLabelmapActorUID(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string
 ): string | undefined {
   const actorEntry = getLabelmapActorEntry(viewportId, segmentationId);
@@ -82,7 +76,7 @@ export function getLabelmapActorUID(
  * @returns The labelmap actor entry if found, undefined otherwise.
  */
 export function getLabelmapActorEntries(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string
 ) {
   return getActorEntries(viewportId, (actor) =>
@@ -99,7 +93,7 @@ export function getLabelmapActorEntries(
  * @returns The labelmap actor entry if found, undefined otherwise.
  */
 export function getLabelmapActorEntry(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   referencedId?: string
 ) {
@@ -116,22 +110,36 @@ export function getLabelmapActorEntry(
 
 /**
  * Retrieves the surface actor entry for the given viewport, segmentation, and segment index.
+ * On a planar viewport it is the entry of the prop that the renderer of the
+ * viewport draws for the surface. On a 3D viewport it is the actor entry of
+ * the geometry display set of the surface, which `getActors()` lists.
  * @param viewportId - The ID of the viewport.
  * @param segmentationId - The ID of the segmentation.
  * @param segmentIndex - The index of the segment.
  * @returns The surface actor entry if found, undefined otherwise.
  */
 export function getSurfaceActorEntry(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   segmentIndex?: number | string
-) {
+): Types.ActorEntry | undefined {
+  const representationUID = getSurfaceRepresentationUID(
+    segmentationId,
+    segmentIndex
+  );
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+
+  if (viewport && showsSurfacesAsSliceProps(viewport)) {
+    return getSurfaceSlicePropEntry(viewport, representationUID);
+  }
+
   return getActorEntry(
     viewportId,
     segmentationId,
-    (actor) =>
-      actor.representationUID ===
-      getSurfaceRepresentationUID(segmentationId, segmentIndex)
+    (actor) => actor.representationUID === representationUID
   );
 }
 

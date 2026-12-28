@@ -15,6 +15,9 @@ export function getViewReferenceFromAnnotation(
   }
   const {
     FrameOfReferenceUID,
+    displaySetId,
+    dimensionGroupNumber,
+    planeRestriction,
     referencedImageId,
     referencedImageURI,
     multiSliceReference,
@@ -28,6 +31,9 @@ export function getViewReferenceFromAnnotation(
 
   const viewReference: Types.ViewReference = {
     FrameOfReferenceUID,
+    displaySetId,
+    dimensionGroupNumber,
+    planeRestriction,
     referencedImageId,
     referencedImageURI,
     multiSliceReference,

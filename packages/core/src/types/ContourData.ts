@@ -12,6 +12,8 @@ interface ContourSetData {
 }
 
 interface ContourData {
+  /** Optional source image, for example a referenced RTSTRUCT slice. */
+  referencedImageId?: string;
   points: Point3[];
   type: ContourType;
   color: Point3;

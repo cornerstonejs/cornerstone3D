@@ -1,4 +1,5 @@
 import { cache, eventTarget, triggerEvent, Enums } from '@cornerstonejs/core';
+import { announceSliceEdit } from '@cornerstonejs/core/utilities/sliceEditBridge';
 
 import type { SegmentationRepresentations } from '../../../enums';
 import type {
@@ -46,17 +47,11 @@ export function performVolumeLabelmapUpdate({
       slicesToUpdate = [...Array(numSlices).keys()];
     }
 
+    voxelManager?.invalidateCache?.();
     // An edit changes the voxels of a slice and not their quality. The volume
     // holds a pool of textures, so one slice is dirty in every texture whose
-    // grid covers that slice, and `markFrameModified` fans the mark out to
-    // each of them and redoes the derived boxes of the slice.
-    segmentationVolume.markFrameModified &&
-      slicesToUpdate.forEach((i) => {
-        segmentationVolume.markFrameModified(i);
-      });
-
-    voxelManager?.invalidateCache?.();
-    imageData.modified();
+    // grid covers that slice.
+    announceSliceEdit(segmentationVolume, slicesToUpdate);
     triggerVolumeModified(segmentationVolume);
   });
 }
@@ -96,7 +91,12 @@ function getVolumesToUpdate(
 
   Object.values(labelmapData?.labelmaps ?? {}).forEach(
     (layer: LabelmapLayer) => {
-      addVolume(getOrCreateLabelmapVolume(layer));
+      // A mounted reconstruction shares the native images and also needs
+      // invalidation when an acquisition pane edits one of them.
+      addVolume(
+        getOrCreateLabelmapVolume(layer) ??
+          (layer.geometryVolumeId && cache.getVolume(layer.geometryVolumeId))
+      );
     }
   );
 

@@ -3,7 +3,7 @@ import {
   getCanUseNorm16Texture,
   getConfiguration,
   getLossyDownsampling,
-  getShouldUseCPURendering,
+  isWebGLUnavailable,
 } from '../init';
 import Events from '../enums/Events';
 import eventTarget from '../eventTarget';
@@ -219,7 +219,7 @@ export type GpuMemoryLimit = {
  * with final downsampling off.
  */
 function gpuSettingsApply(): boolean {
-  if (getShouldUseCPURendering()) {
+  if (isWebGLUnavailable()) {
     return false;
   }
 
@@ -269,6 +269,8 @@ function startMemoryBytes(): number | undefined {
 
   const classMemory =
     START_MEMORY_OF_CLASS[getRendererClass() as GpuRendererClass];
+  // The first request for a memory budget needs the deferred edge measurement.
+  peekStoredRenderingCapabilities();
   const edge = getReliableEdge();
   /**
    * A failed edge removes the reliable edge, so it counts as well: a device
@@ -345,19 +347,22 @@ function getGpuMemoryLimit(): GpuMemoryLimit | undefined {
 }
 
 /**
- * Sets the GPU memory limit of `auto`, the user's choice, for example from a
- * dialog after a failure. The choice stays, also after a reload, until another
- * choice or `resetGpuMemoryLimit`. A hard limit from the configuration still
- * wins (see `getGpuMemoryLimit`).
+ * Sets the user's GPU memory budget for `auto`. Pass `bytes` for the whole
+ * page (at least 128 MiB). Set `hard` to `true` to use that exact limit.
+ * A hard limit in the application configuration takes precedence.
  *
- * The change applies at once: `GPU_MEMORY_LIMIT_CHANGED` fires with the
- * previous and the current limit, then `VOLUME_TEXTURE_LIMITS_CHANGED`, so a
- * lower limit provisions the textures on screen smaller, and a higher one
- * provisions them larger. It works while the WebGL context is lost or WebGL
- * is unavailable, because it only writes the record.
+ * The choice survives reloads when storage is available. Call
+ * `resetGpuMemoryLimit` to clear it. You can change it while WebGL is
+ * unavailable or the context is lost.
  *
- * @param options.bytes - the limit, in GPU bytes of the page, at least 128 MB
- * @param options.hard - true to use exactly this limit
+ * The change fires `GPU_MEMORY_LIMIT_CHANGED` with the old and new
+ * limits, then `VOLUME_TEXTURE_LIMITS_CHANGED`. Renderers resize visible
+ * textures to fit the new budget.
+ *
+ * @example
+ * ```ts
+ * setGpuMemoryLimit({ bytes: 512 * 1024 * 1024, hard: true });
+ * ```
  */
 function setGpuMemoryLimit({
   bytes,

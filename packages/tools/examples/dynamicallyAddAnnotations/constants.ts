@@ -1,9 +1,9 @@
-export const STACK_VIEWPORT_ID = 'viewport-stack';
-export const VOLUME_VIEWPORT_ID = 'viewport-volume';
+export const ACQUISITION_VIEWPORT_ID = 'viewport-acquisition';
+export const AXIAL_VIEWPORT_ID = 'viewport-axial';
 
 export const typeToIdMap = {
-  stack: STACK_VIEWPORT_ID,
-  volume: VOLUME_VIEWPORT_ID,
+  acquisition: ACQUISITION_VIEWPORT_ID,
+  axial: AXIAL_VIEWPORT_ID,
 } as const;
 
 export const typeToStartIdMap = {

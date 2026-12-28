@@ -345,7 +345,7 @@ function makeReferencedSource(sliceCount, options = {}) {
     plane = true,
     frameModuleFrame = (slice) => slice + 1,
   } = options;
-  const base = makeReferencedStack(sliceCount);
+  const base = makeReferencedStack(sliceCount, options);
   const multiframe = layout === 'multiframe';
   const sliceIds = base.imageIds.map((imageId, slice) => {
     if (multiframe) {

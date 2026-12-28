@@ -9,40 +9,43 @@ import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
 # Segmentations
 
-In `Cornerstone3DTools`, we have decoupled the concept of a `Segmentation` from
-a `Segmentation Representation`. This means that from one `Segmentation` we can
-create multiple `Segmentation Representation`s. For instance, a `Segmentation Representation`
-of a 3D Labelmap, can be created from a `Segmentation` data, and a `Segmentation Representation`
-of a Contour (not supported yet) can be created from the same `Segmentation` data. This
-way we have decouple the presentational aspect of a `Segmentation` from the underlying data.
+A **segmentation** is one finding that a user loads, hides, locks or removes
+as a whole, such as `organs`. A **segment** is one structure in it, such as
+the liver. It has an index, a label and a color. Users paint and delete
+segments.
+
+The same segmentation can have a labelmap (one number for each voxel),
+contours or a surface. Each viewport can choose its own representation.
 
 ![](../../../assets/segmentation-representation.png)
 
-:::note TIP
-Similar relationship structure has been adapted in popular medical imaging softwares
-such as [3D Slicer](https://www.slicer.org/) with the addition of [polymorph segmentation](https://github.com/PerkLab/PolySeg).
-:::
+| You want to                                 | Page                                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Load a mask, add or rename a segment        | [State](./state.md)                                                                  |
+| Store the result of an algorithm or a model | [Edit segments](../../../migration-guides/6x/for-humans/10-edit-segments.md)         |
+| Show a proposal, and undo or redo           | [Undo and previews](../../../migration-guides/6x/for-humans/11-undo-and-previews.md) |
+| Protect a segment, or allow overlap         | [Locking](./locking.md)                                                              |
+| Change colors and outlines                  | [Styles and colors](./config.md)                                                     |
 
 ## API
 
-`Segmentation` related functions and classes are available in the `segmentation` module.
+Add the data once through [segmentation state](./state.md).
+Use `context.forViewport` to list eligible data and select a segmentation
+for editing. Use the segmentation or segment's `display` to control its
+visibility, style and appearance in a specific viewport.
 
-```js
-import { segmentation } from '@cornerstonejs/tools';
+```ts
+import { context, segmentation } from '@cornerstonejs/tools';
 
-// segmentation state holding all segmentations and their toolGroup specific representations
-segmentation.state.XYZ;
-
-// active segmentation methods (set/get)
-segmentation.activeSegmentation.XYZ;
-
-// locking for a segment index (set/get)
-segmentation.locking.XYZ;
-
-// segment index manipulations (set/get)
-segmentations.segmentIndex.XYZ;
+const view = context.forViewport(viewport);
+const rows = view.list('segmentation');
+for (const { target, representation } of rows) {
+  const data = segmentation.state.getSegmentation(target.segmentationId);
+  console.log(data?.label, representation);
+}
 ```
 
-Let's start by looking deeper into each of these methods.
+See [the display guide](../../../migration-guides/6x/for-agents/6-display-layer.md)
+for phase comparisons, panels and preview handling.
 
 <DocCardList items={useCurrentSidebarCategory().items}/>

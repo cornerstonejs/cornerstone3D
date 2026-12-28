@@ -7,6 +7,8 @@ import { logging as cornerstoneLogging } from '@cornerstonejs/utils';
 
 const cs3dLogger = cornerstoneLogging.metadataLog.getLogger('metaData');
 
+type MetadataProvider = (type: string, ...query: string[]) => unknown;
+
 const providers = [];
 
 const typedProviderValueMap = new Map<string, TypedProviderValue[]>();
@@ -39,10 +41,7 @@ export type TypedProviderBound = (query: string, data?, options?) => unknown;
  *
  * @category MetaData
  */
-export function addProvider(
-  provider: (type: string, ...query: string[]) => unknown,
-  priority = 0
-): void {
+export function addProvider(provider: MetadataProvider, priority = 0): void {
   if (providers.some((p) => p.provider === provider)) {
     return;
   }
@@ -173,9 +172,7 @@ export function metadataModuleProvider(type: string, query: string, options) {
  *
  * @category MetaData
  */
-export function removeProvider(
-  provider: (type: string, query: unknown) => unknown
-): void {
+export function removeProvider(provider: MetadataProvider): void {
   for (let i = 0; i < providers.length; i++) {
     if (providers[i].provider === provider) {
       providers.splice(i, 1);

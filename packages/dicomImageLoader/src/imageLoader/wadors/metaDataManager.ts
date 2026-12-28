@@ -4,19 +4,25 @@ import { combineFrameInstance } from './combineFrameInstance';
 
 let metadataByImageURI = [];
 let multiframeMetadataByImageURI = {};
+/** The last id that was read, and its URI. */
+let lastImageId = '';
+let lastImageURI = '';
 
 import getValue from './metaData/getValue';
 
 // get metadata information for the first frame
 function _retrieveMultiframeMetadataImageURI(imageURI) {
   const lastSlashIdx = imageURI.indexOf('/frames/') + 8;
-  // imageid string without frame number
-  const imageIdFrameless = imageURI.slice(0, lastSlashIdx);
+  const frameNumber = imageURI.slice(lastSlashIdx);
   // calculating frame number
-  const frame = parseInt(imageURI.slice(lastSlashIdx), 10);
-  // retrieving the frame 1 that contains multiframe information
+  const frame = parseInt(frameNumber, 10);
+  // The frame 1 contains the multiframe information. Its URI is the one that was
+  // asked for in most reads: to look up a copy of it takes far longer, because
+  // the text has to be put together and hashed again.
+  const firstFrameURI =
+    frameNumber === '1' ? imageURI : `${imageURI.slice(0, lastSlashIdx)}1`;
 
-  const metadata = metadataByImageURI[`${imageIdFrameless}1`];
+  const metadata = metadataByImageURI[firstFrameURI];
 
   return {
     metadata,
@@ -55,12 +61,29 @@ function add(imageId: string, metadata: WADORSMetaData) {
   metadataByImageURI[imageURI] = metadata;
 }
 
+/**
+ * An image is asked for many of its values in a row. A URI that is cut from the
+ * id each time is a new text, which the lookups have to hash again.
+ */
+function uriToRead(imageId: string): string {
+  if (imageId === lastImageId) {
+    return lastImageURI;
+  }
+  const imageURI = imageIdToURI(imageId);
+
+  if (typeof imageId === 'string') {
+    lastImageId = imageId;
+    lastImageURI = imageURI;
+  }
+  return imageURI;
+}
+
 // multiframes images will have only one imageId returned by the dicomweb
 // client and registered in metadataByImageURI for all the n frames. If an
 // imageId does not have metadata, or it does not have at all, or the imageID
 // belongs to a frame, not registered in metadataByImageURI
 function get(imageId: string): WADORSMetaData {
-  const imageURI = imageIdToURI(imageId);
+  const imageURI = uriToRead(imageId);
 
   // Check if the metadata is already available
   const metadata = metadataByImageURI[imageURI];

@@ -2,7 +2,8 @@ import { quat, vec3 } from 'gl-matrix';
 import { utilities as csUtils, cache, volumeLoader } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import getViewportICamera from '../../getViewportICamera';
-import { run, type GrowCutOptions } from './runGrowCut';
+import type { GrowCutOptions } from './runGrowCut';
+import { growSeedVolume, removeHelperVolume } from './helperVolumes';
 import type { SphereBoundsInfo } from '../../getSphereBoundsInfo';
 import { getSphereBoundsInfo } from '../../getSphereBoundsInfo';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -22,32 +23,6 @@ type SphereInfo = {
   center: Types.Point3;
   radius: number;
 };
-
-type GrowCutSphereBoundsInfo = SphereBoundsInfo & {
-  topLeftIJK: Types.Point3;
-  bottomRightIJK: Types.Point3;
-};
-
-function _getGrowCutSphereBoundsInfo(
-  referencedVolume: Types.IImageVolume,
-  sphereBoundsInfo: SphereBoundsInfo
-): GrowCutSphereBoundsInfo {
-  const { topLeftWorld, bottomRightWorld } = sphereBoundsInfo;
-  const topLeftIJK = transformWorldToIndex(
-    referencedVolume.imageData,
-    topLeftWorld
-  );
-  const bottomRightIJK = transformWorldToIndex(
-    referencedVolume.imageData,
-    bottomRightWorld
-  );
-
-  return {
-    ...sphereBoundsInfo,
-    topLeftIJK,
-    bottomRightIJK,
-  };
-}
 
 function _getSphereBoundsInfo(
   referencedVolume: Types.IImageVolume,
@@ -74,12 +49,10 @@ function _getSphereBoundsInfo(
   ) as Types.Point3;
 
   // Gets the sphere bounds info in acquired orientation (no viewport needed)
-  const sphereBoundsInfo = getSphereBoundsInfo(
+  return getSphereBoundsInfo(
     [bottomCirclePoint, topCirclePoint],
     refVolImageData
   );
-
-  return _getGrowCutSphereBoundsInfo(referencedVolume, sphereBoundsInfo);
 }
 
 function _createSubVolumeFromSphere(
@@ -110,8 +83,10 @@ function _createSubVolumeFromSphere(
     return;
   }
 
-  const { boundsIJK: sphereBoundsIJK /*, topLeftWorld, bottomRightWorld */ } =
-    _getSphereBoundsInfo(referencedVolume, sphereInfo);
+  const { boundsIJK: sphereBoundsIJK } = _getSphereBoundsInfo(
+    referencedVolume,
+    sphereInfo
+  );
 
   const subVolumeBoundsIJK: Types.AABB3 = {
     minX: sphereBoundsIJK[0][0],
@@ -126,6 +101,7 @@ function _createSubVolumeFromSphere(
     referencedVolume.volumeId,
     subVolumeBoundsIJK,
     {
+      viewport,
       targetBuffer: {
         type: 'Float32Array',
       },
@@ -322,22 +298,6 @@ function _setNegativeSeedValues(
   }
 }
 
-async function _createAndCacheSegmentationSubVolumeForSphere(
-  subVolume: Types.IImageVolume,
-  sphereInfo: SphereInfo,
-  viewport: Types.IViewport,
-  options?: GrowCutOptions
-): Promise<Types.IImageVolume> {
-  const labelmap = await volumeLoader.createAndCacheDerivedLabelmapVolume(
-    subVolume.volumeId
-  );
-
-  _setPositiveSeedValues(subVolume, labelmap, sphereInfo, options);
-  _setNegativeSeedValues(subVolume, labelmap, sphereInfo, viewport, options);
-
-  return labelmap;
-}
-
 /**
  * Run grow cut for a given volume and a sphere. A new sub-volume is created
  * based on sphere's AABB, a labelmap is created for that sub-volume, some pixels
@@ -345,6 +305,9 @@ async function _createAndCacheSegmentationSubVolumeForSphere(
  * positive and negative seed pixels are set based on the center and radius of
  * the sphere where pixels close o the center of the sphere are set as positive
  * and up to 360 pixels at the border are set as negative.
+ *
+ * The labelmap is in the cache and belongs to the caller, who removes it with
+ * its images. The sub-volume leaves the cache before this returns.
  *
  * @param referencedVolumeId - Referenced volume id
  * @param sphereInfo - Sphere information (center and radius)
@@ -366,16 +329,29 @@ async function runGrowCutForSphere(
     viewport
   );
 
-  const labelmap = await _createAndCacheSegmentationSubVolumeForSphere(
-    subVolume,
-    sphereInfo,
-    viewport,
-    options
-  );
+  try {
+    const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
+      subVolume.volumeId
+    );
 
-  await run(subVolume.volumeId, labelmap.volumeId);
-
-  return labelmap;
+    return await growSeedVolume(
+      subVolume,
+      labelmap,
+      () => {
+        _setPositiveSeedValues(subVolume, labelmap, sphereInfo, options);
+        _setNegativeSeedValues(
+          subVolume,
+          labelmap,
+          sphereInfo,
+          viewport,
+          options
+        );
+      },
+      options
+    );
+  } finally {
+    removeHelperVolume(subVolume);
+  }
 }
 
 export { runGrowCutForSphere as default, runGrowCutForSphere };

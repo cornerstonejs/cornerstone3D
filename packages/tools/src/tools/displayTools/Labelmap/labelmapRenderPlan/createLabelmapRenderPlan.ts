@@ -4,13 +4,10 @@ import { removeLabelmapRepresentationFromViewport } from './removeLabelmapRepres
 import type { CreateLabelmapRenderPlanArgs, LabelmapRenderPlan } from './types';
 
 function createLabelmapRenderPlan({
-  isVolumeImageMapper,
   kind,
   renderMode,
   segmentationId,
-  unsupportedStateKey,
   updateAfterMount = true,
-  useSliceRendering,
   viewport,
   canRenderCurrentViewport = () => kind !== 'unsupported',
   getExpectedRepresentationUIDs = () => [],
@@ -29,9 +26,6 @@ function createLabelmapRenderPlan({
   return {
     kind,
     renderMode,
-    useSliceRendering,
-    isVolumeImageMapper,
-    unsupportedStateKey,
     getExpectedRepresentationUIDs,
     mount,
     needsRemount,
@@ -55,30 +49,15 @@ function createLabelmapRenderPlan({
         await mount({ labelMapData });
       }
 
-      nextActorEntries = getLabelmapActorEntries(viewport.id, segmentationId);
+      nextActorEntries = getLabelmapActorEntries(viewport, segmentationId);
 
       if (nextActorEntries?.length && (!mounted || updateAfterMount)) {
-        update({ actorEntries: nextActorEntries });
+        await update({ actorEntries: nextActorEntries });
       }
 
       return nextActorEntries;
     },
   };
-}
-
-/**
- * Render mode the actor entry was mounted with, when the viewport exposes it
- * (GenericViewport actor entries carry it on actorMapper; legacy entries
- * return undefined).
- */
-function getActorEntryRenderMode(
-  actorEntry: Types.ActorEntry
-): Types.ActorRenderMode | undefined {
-  return (
-    actorEntry as Types.ActorEntry & {
-      actorMapper?: { renderMode?: Types.ActorRenderMode };
-    }
-  ).actorMapper?.renderMode;
 }
 
 function haveActorUIDsChanged(
@@ -103,4 +82,4 @@ function haveActorUIDsChanged(
   return false;
 }
 
-export { createLabelmapRenderPlan, getActorEntryRenderMode };
+export { createLabelmapRenderPlan };

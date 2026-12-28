@@ -1,11 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { VolumeViewport3D, PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
-  CONSTANTS,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -14,7 +12,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import addDropDownToToolbar from '../../../../utils/demo/helpers/addDropdownToToolbar';
-import setPetTransferFunction from '../../../../utils/demo/helpers/setPetTransferFunctionForVolumeActor';
+import { petPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import { VolumeRotateTool } from '@cornerstonejs/tools';
 
 async function getImageStacks() {
@@ -89,6 +87,8 @@ const ptVolumeName = 'PT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`;
 const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
+const ctDisplaySetId = 'CT_DISPLAY_SET';
+const ptDisplaySetId = 'PT_DISPLAY_SET';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 
 // ======== Set up page ======== //
@@ -136,7 +136,6 @@ const renderingEngineId = 'myRenderingEngine';
  * Runs the demo
  */
 async function run() {
-  // Define tool groups to add the segmentation display tool to
   ctToolGroup = ToolGroupManager.createToolGroup(ctToolGroupId);
   ptToolGroup = ToolGroupManager.createToolGroup(ptToolGroupId);
 
@@ -190,7 +189,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.VOLUME_3D,
       element: elements[0],
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -198,7 +197,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[1],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.VOLUME_3D,
       element: elements[1],
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -206,7 +205,7 @@ async function run() {
     },
     {
       viewportId: viewportIds[2],
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: elements[2],
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -237,48 +236,44 @@ async function run() {
 
   const ctViewportIds = viewportIds.slice(0, 2);
 
-  setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId: ctVolumeId,
-        slabThickness: 300,
-      },
-    ],
-    [...ctViewportIds]
-  ).then(() => {
-    ctViewportIds.forEach((viewportId) => {
-      const volumeActor = renderingEngine
-        .getViewport(viewportId)
-        .getDefaultActor().actor as Types.VolumeActor;
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
+  });
 
-      utilities.applyPreset(
-        volumeActor,
-        CONSTANTS.VIEWPORT_PRESETS.find((preset) => preset.name === 'CT-Bone')
-      );
+  ctViewportIds.forEach((viewportId) => {
+    const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
-      const viewport = renderingEngine.getViewport(viewportId);
+    viewport.setDisplaySets({ displaySetId: ctDisplaySetId }).then(() => {
+      viewport.setDisplaySetAppearance(ctDisplaySetId, {
+        preset: 'CT-Bone',
+      });
 
       viewport.render();
     });
   });
 
-  setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId: ptVolumeId,
-        callback: setPetTransferFunction,
+  const ptViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[2]
+  );
+
+  ptViewport
+    .setDisplaySets({
+      displaySetId: ptDisplaySetId,
+    })
+    .then(() => {
+      ptViewport.setDisplaySetAppearance(ptDisplaySetId, {
+        ...petPresentation(),
         blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
         slabThickness: 300,
-      },
-    ],
-    [viewportIds[2]]
-  ).then(() => {
-    const viewport = renderingEngine.getViewport(viewportIds[2]);
+      });
 
-    viewport.render();
-  });
+      ptViewport.render();
+    });
 
   ctToolGroup.setToolActive(OrientationMarkerTool.toolName);
   ptToolGroup.setToolActive(OrientationMarkerTool.toolName);

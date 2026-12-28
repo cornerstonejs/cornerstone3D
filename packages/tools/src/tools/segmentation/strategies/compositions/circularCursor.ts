@@ -6,10 +6,7 @@ import type { InitializedOperationData } from '../BrushStrategy';
 import type { SVGDrawingHelper } from '../../../../types';
 
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
-import {
-  drawCircle as drawCircleSvg,
-  drawPath as drawPathSvg,
-} from '../../../../drawingSvg';
+import { drawCircle as drawCircleSvg } from '../../../../drawingSvg';
 import getViewportICamera from '../../../../utilities/getViewportICamera';
 import { getCenterAndRadiusInCanvas } from '../../../../utilities/getCenterAndRadiusInCanvas';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -90,7 +87,6 @@ export default {
       leftCursorInWorld,
       rightCursorInWorld,
     ];
-    data.editPoints = [...data.handles.points];
 
     const strategy = configuration.strategies[activeStrategy];
 
@@ -135,45 +131,11 @@ export default {
     }
 
     const points = data.handles?.points || [];
-    const totalCircles = Math.floor((points?.length || 0) / 4);
-    const circleGeometries: Array<{ center: Types.Point2; radius: number }> =
-      [];
-
-    for (let i = 0; i < points.length; i += 4) {
-      const circlePoints = points.slice(i, i + 4);
-
-      // getCenterAndRadiusInCanvas needs all four points (bottom, top, left, right)
-      if (circlePoints.length < 4) {
-        continue;
-      }
-
-      const { center, radius } = getCenterAndRadiusInCanvas(
-        circlePoints,
-        viewport
-      );
-
-      circleGeometries.push({ center, radius });
-    }
-
-    const currentCircle = circleGeometries[circleGeometries.length - 1];
-
-    if (circleGeometries.length > 1) {
-      drawPathSvg(
-        svgDrawingHelper,
-        annotationUID,
-        'stroke-preview',
-        circleGeometries.map((circle) => circle.center),
-        {
-          color,
-          lineWidth: currentCircle.radius * 2,
-          strokeOpacity: 0.35,
-          lineCap: 'round',
-          lineJoin: 'round',
-          lineDash:
-            this.centerSegmentIndexInfo.segmentIndex === 0 ? '6,4' : undefined,
-        }
-      );
-    }
+    // getCenterAndRadiusInCanvas needs all four points (bottom, top, left, right)
+    const currentCircle =
+      points.length >= 4
+        ? getCenterAndRadiusInCanvas(points.slice(0, 4), viewport)
+        : undefined;
 
     if (currentCircle) {
       drawCircleSvg(

@@ -41,7 +41,7 @@ export type FidelityLine = {
   verdict?: VoxelQualityVerdict;
   /**
    * Display spacing on each index axis of `record.grid`, as given to
-   * `compareVoxelQuality` (see `displaySpacingOfViewport`).
+   * `compareVoxelQuality` (see `displaySpacingForGrid`).
    */
   displaySpacing?: Point3;
   /**
@@ -69,10 +69,18 @@ export type FidelityLine = {
    */
   interactiveReduction?: boolean;
   /**
+   * True when a volume line keeps a coarser sample at rest, because the full one
+   * is over the work limit of its render path (a slab on the CPU). It gives
+   * `lossy`, as a standing sample distance multiplier does.
+   */
+  standingReduction?: boolean;
+  /**
    * Issues that stop the display of this data as its metadata specifies
    * (FIDELITY-STATE-13). Any issue makes the line a standing `lossy`.
    */
   issues?: FidelityIssue[];
+  /** True when the view shows nothing of this data, whatever has arrived. */
+  unavailable?: boolean;
 };
 
 /**
@@ -82,6 +90,10 @@ export type FidelityLine = {
  * data.
  */
 export function lineHasData(line: FidelityLine): boolean {
+  if (line.unavailable) {
+    return true;
+  }
+
   if (line.record) {
     return line.record.lowest !== undefined;
   }
@@ -89,13 +101,20 @@ export function lineHasData(line: FidelityLine): boolean {
   return line.imageQualityStatus !== undefined || !line.fullResolution;
 }
 
-export type FidelityLineState = 'loading' | 'done' | 'lossy' | 'lod';
+export type FidelityLineState =
+  | 'unavailable'
+  | 'loading'
+  | 'done'
+  | 'lossy'
+  | 'lod';
 
 /**
- * The states from the most urgent to the least (FIDELITY-STATE-7). A standing
- * reduction (`lossy`) comes first, so a transient state never hides it.
+ * The states from the most urgent to the least (FIDELITY-STATE-7). Data that is
+ * not shown at all comes first, then a standing reduction (`lossy`), so a
+ * transient state never hides them.
  */
 export const FIDELITY_STATE_ORDER: readonly FidelityLineState[] = [
+  'unavailable',
   'lossy',
   'loading',
   'lod',
@@ -145,7 +164,7 @@ export type FidelityDataKind = 'loading' | 'decimated' | 'reduced' | 'full';
  * - `decimated`: an aliasing reduction, lossy at every magnification.
  * - `reduced`: a box average coarser than the display, final lossy
  *   deliveries, missing data after the load ended (`qualityPending` false),
- *   or a standing sample distance multiplier above 1.
+ *   a standing sample distance multiplier above 1, or a `standingReduction`.
  * - `loading`: while `qualityPending`, replicated, sub-resolution or lossy
  *   data that a later delivery replaces, or delivered data that the bound
  *   texture has not filled yet. Missing data with only full-resolution
@@ -188,7 +207,7 @@ export function dataKindOf(line: FidelityLine): FidelityDataKind {
     return 'reduced';
   }
 
-  if (lossyDelivery || isInteractiveLod(standingSampleRatioOf(line))) {
+  if (lossyDelivery || isStandingSample(line)) {
     return 'reduced';
   }
 
@@ -226,6 +245,13 @@ export function standingSampleRatioOf(line: FidelityLine): number {
   return line.sampleDistanceIdle ?? line.sampleDistanceLod;
 }
 
+/** Whether a line keeps a coarser sample when no interaction runs. */
+export function isStandingSample(line: FidelityLine): boolean {
+  return (
+    isInteractiveLod(standingSampleRatioOf(line)) || !!line.standingReduction
+  );
+}
+
 /** The part of the sample reduction that ends with the interaction. */
 export function interactiveSampleRatioOf(line: FidelityLine): number {
   return line.sampleDistanceLod / (standingSampleRatioOf(line) || 1);
@@ -257,6 +283,10 @@ export function dataKindOfImageQuality(
  * interaction; `lod` is a reduction that ends with the interaction.
  */
 export function lineKind(line: FidelityLine): FidelityLineState {
+  if (line.unavailable) {
+    return 'unavailable';
+  }
+
   const dataKind = dataKindOf(line);
 
   if (dataKind === 'loading') {

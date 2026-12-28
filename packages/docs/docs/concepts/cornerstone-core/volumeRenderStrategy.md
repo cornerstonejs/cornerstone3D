@@ -85,7 +85,7 @@ already exists.
 | `VolumeTextureSet`       | A named set of textures, and the unit of storage, of cost and of eviction.                                                                             |
 | `volumeTextureStore`     | The global store of the sets, with one budget for the texture memory of every volume.                                                                  |
 | `CompositeVoxelManager`  | The voxels. It holds the full-resolution data and every reduced representation, and it fills a grid from the best sources that it has.                 |
-| `GpuSettings`            | The values that a preset gives: the texture edge, the texture memory and the speed. `auto` takes them from the device; a named preset is fixed.        |
+| `GpuSettings`            | The values that a preset gives: the texture edge, the texture memory and the speed. An application selects the preset, and nothing probes.             |
 | `VoxelQualityRecord`     | The absolute record of the data that a render drew. It states no verdict.                                                                              |
 
 ## Where the code is
@@ -93,21 +93,19 @@ already exists.
 [Volume Render Sequences](./volumeRenderSequences.md) gives the sequence of calls as diagrams. The
 table gives the file of each piece. The paths are under `packages/core/src/`, except the last row.
 
-| Piece or step                                       | Code                                                                                                                                              |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The presets, and the limits of a grid               | `utilities/gpuSettingsPresets.ts`: `setGpuSettingsPreset`, `gridLimitsOfGpuSettings`                                                              |
-| The record of the device, and the edge probe        | `utilities/renderingCapabilities.ts`, `utilities/textureSupport.ts` (see [GPU device limits](../../specs/core/gpu-device-limits/requirements.md)) |
-| The fair share of the memory limit of `auto`        | `RenderingEngine/helpers/volumeRenderStrategy.ts`: `fairShares`                                                                                   |
-| The factors of a reduction, and the reduced grid    | `utilities/voxelGrid/`: `boxAverageReductionFactors`, `reducedDimensions`, `deriveBoxAverageGrid`                                                 |
-| The default provider and the default selection      | `RenderingEngine/helpers/volumeRenderStrategy.ts`: `defaultVolumeStrategyProvider`, `selectFirstReadyStrategy`                                    |
-| The one place that both architectures share         | `RenderingEngine/helpers/resolveVolumeTexture.ts`, called by `createVolumeActor` and `createVolumeSliceActor`                                     |
-| The texture sets and the store                      | `cache/classes/VolumeTextureSet.ts`, `cache/volumeTextureStore.ts`, `ImageVolume.provisionTextureSet`                                             |
-| The marks and the deliveries                        | `cache/classes/ImageVolume.ts`: `markFrameTexturesDirty`, `recordFrameDelivery`, `markFrameModified`                                              |
-| The load                                            | `cache/classes/BaseStreamingImageVolume.ts`: `load`, `successCallback`, `takeInCachedImages`                                                      |
-| The fill of a reduced texture                       | `RenderingEngine/vtkClasses/vtkStreamingOpenGLTexture.js`: `updateTextureFromComposite`, `fillSliceByBoxStatistic`                                |
-| The selection on each render (generic architecture) | `RenderingEngine/helpers/volumeStrategyLifecycle.ts`: `provisionStrategies`, `applyStrategy`, `onVolumeData`                                      |
-| The sample distance of a 3D render                  | `RenderingEngine/helpers/createVolumeMapper.ts`: `sampleDistanceOf`                                                                               |
-| The statistic of a labelmap                         | `packages/tools/src/stateManagement/segmentation/labelmapModel/labelmapLayerStore.ts`: `tagLabelmapVolume`                                        |
+| Piece or step                                              | Code                                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The presets, and the limits of a grid                      | `utilities/gpuSettingsPresets.ts`: `setGpuSettingsPreset`, `gridLimitsOfGpuSettings`                               |
+| The factors of a reduction, and the reduced grid           | `utilities/voxelGrid/`: `boxAverageReductionFactors`, `reducedDimensions`, `deriveBoxAverageGrid`                  |
+| The default provider and the default selection             | `RenderingEngine/helpers/volumeRenderStrategy.ts`: `defaultVolumeStrategyProvider`, `selectFirstReadyStrategy`     |
+| The one place that both architectures share                | `RenderingEngine/helpers/resolveVolumeTexture.ts`, called by `createVolumeActor` and `createVolumeSliceActor`      |
+| The texture sets and the store                             | `cache/classes/VolumeTextureSet.ts`, `cache/volumeTextureStore.ts`, `ImageVolume.provisionTextureSet`              |
+| The marks and the deliveries                               | `cache/classes/ImageVolume.ts`: `markFrameTexturesDirty`, `recordFrameDelivery`, `markFrameModified`               |
+| The load                                                   | `cache/classes/BaseStreamingImageVolume.ts`: `load`, `successCallback`, `takeInCachedImages`                       |
+| The fill of a reduced texture                              | `RenderingEngine/vtkClasses/vtkStreamingOpenGLTexture.js`: `updateTextureFromComposite`, `fillSliceByBoxStatistic` |
+| The selection on each render (`BaseViewport` architecture) | `RenderingEngine/helpers/volumeStrategyLifecycle.ts`: `provisionStrategies`, `applyStrategy`, `onVolumeData`       |
+| The sample distance of a 3D render                         | `RenderingEngine/helpers/createVolumeMapper.ts`: `sampleDistanceOf`                                                |
+| The statistic of a labelmap                                | `packages/tools/src/stateManagement/segmentation/labelmapModel/labelmapLayerStore.ts`: `tagLabelmapVolume`         |
 
 ## How the viewport builds the strategies
 
@@ -188,10 +186,10 @@ reads it, so the primary grid answers over its whole extent.
 **The provider runs again whenever something changes that could change its answer.** A render path
 is long-lived, and two things move under it:
 
-| Reason   | What changed                                                                                                                                                                                   |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loaded` | The data of the volume finished loading, so a strategy that could not draw before may now be worth building                                                                                    |
-| `memory` | The GPU settings preset, the lossy downsampling, the texture budget or the display sets of `auto` changed, so a strategy may need to be rebuilt, or replaced by one that the device can afford |
+| Reason   | What changed                                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loaded` | The data of the volume finished loading, so a strategy that could not draw before may now be worth building                                                        |
+| `memory` | The GPU settings preset, the lossy downsampling or the texture budget changed, so a strategy may need to be rebuilt, or replaced by one that the device can afford |
 
 **A rebuild is an event, and never a render**, so `VRS-C-1` still holds: nothing allocates on the
 frame path.
@@ -298,9 +296,9 @@ anything mutable that it holds.
 strategy share one set, and they do not allocate two.
 
 **VRS-C-8.** The set is the unit of eviction. A budget never evicts a set that a viewport draws: a
-render path claims the set that it draws. A legacy viewport claims the set of each volume actor
-while it holds that actor, and releases the claim when it removes the actor or ends, so a budget
-can evict the set of a volume that no viewport draws. A backstop set is evicted last, so a fill
+render path claims the set that it draws. A volume actor that `createVolumeActor` makes without a
+provider claims its set while the actor lives, and releases the claim when the actor is removed or
+ends, so a budget can evict the set of a volume that no viewport draws. A backstop set is evicted last, so a fill
 always finds a source.
 
 **VRS-C-9.** The identity of a texture is stable and is not its grid. The grid is state of that
@@ -312,8 +310,9 @@ that its own function reads, and no existing caller changes.
 **VRS-C-11.** With final downsampling off (`rendering.lossyDownsampling.final`), a volume renders as
 in 4.x: it gets a full-resolution texture, no GPU settings preset applies, and a 3D render uses the
 sample distance of 4.x. Every render path reads the GPU settings through `gpuSettingsForRender`,
-which gives no settings in that case. CPU rendering (`useCPURendering`) also gets no settings,
-because the presets describe the limits of a WebGL GPU, not CPU memory.
+which gives no settings in that case. A device without WebGL also gets no settings, because the
+presets describe the limits of a WebGL GPU, not CPU memory. `rendering.planar.renderBackend: 'cpu'`
+keeps them: a 3D viewport and a planar layer pinned to the GPU still render on the GPU.
 
 ## § Implementation choices
 
@@ -343,8 +342,8 @@ statistic of the volume from the frames of the volume, and its record comes from
 
 **VRS-I-10.** Removed: the derivation in batches moved to the branch `brick-loader`.
 
-**VRS-I-11.** A legacy viewport pins its set instead of claiming it. A claim needs a release at every
-removal of an actor, and a legacy viewport has many such paths.
+**VRS-I-11.** Removed: it was about the legacy viewports, which 6.0 deleted. A volume actor made
+without a provider claims its set, see VRS-C-8.
 
 **VRS-I-12.** A reduced texture spans the full-resolution extent. The mappers allocate the
 dimensions of the reduced grid, and vtk.js maps the texture over the extent of the full-resolution
@@ -375,6 +374,14 @@ full-resolution texture of the current dimension group, as in 4.x. The dynamic t
 full frames before any check of the grid, and the reduced fill reads frames by image-id index. An
 open issue tracks the support, to resolve after the first merge.
 
+A draw sends the marked slices of that dimension group, and nothing when no slice changed. Another
+dimension group marks every slice. A volume hears of the images that reach or leave the cache only
+while it loads, so before each draw the texture also marks a slice when the cache holds other voxels
+for it than the ones that it was filled from. `volume.imageData.modified()` names no slice, so the
+next draw sends every slice, whatever else is marked. A stroke on a mask moves the same time stamp,
+and the tools name its slices with `announceSliceEdit`. An edit that nobody announces to this volume
+does not reach the texture, also when another volume over the same images was told.
+
 **VRS-I-14.** A volume of more than one component (for example RGB) is not reduced: its factors are
 `[1, 1, 1]`. The reduced fill and its upload have no component stride. An open issue tracks the
 support, to resolve after the first merge.
@@ -387,7 +394,7 @@ settings (`gridFitsGpuSettings`). It tries the upload, as in 4.x.
 This section applies only when `rendering.lossyDownsampling.final` is on, and the final
 downsampling reduces the texture of a volume.
 
-**What a user sees.** A generic `PlanarViewport` shows the source volume in the acquisition plane.
+**What a user sees.** A `PlanarViewport` shows the source volume in the acquisition plane.
 The source draws the loaded image of the nearest acquired frame in place of the reduced slice. The
 frame has full resolution, so the fidelity indicator reports the quality of the frame. Outside the
 acquisition plane, the viewport draws the reduced slice.
@@ -398,7 +405,6 @@ acquisition plane, the viewport draws the reduced slice.
 - The reduced slice shows until the frame loads.
 - `viewport.getActors()` has one more entry for the frame. That entry has no `referencedId`, so a
   measurement tool does not see a second target.
-- The legacy viewports (`StackViewport`, `VolumeViewport`) keep the reduced slice, as in 4.x.
 - The viewport does not draw the frame for a slab thicker than one acquired slice, for a blend mode
   other than composite, for a dynamic volume, or for a CPU volume path.
 
@@ -426,5 +432,6 @@ and needs no change.
 | A consumer of the `refinement` role                                                                                                                                                                                                                                            | the multi-texture render component       |
 | A performance-bound choice of strategy                                                                                                                                                                                                                                         | task T14                                 |
 | An automatic policy with recorded fixtures                                                                                                                                                                                                                                     | task T15                                 |
+| A capability probe, and the override of an overstated memory value                                                                                                                                                                                                             | task T15                                 |
 | A brick loader, and the sets that it would provision                                                                                                                                                                                                                           | task T7                                  |
 | The state that a user sees, and the indicator of OHIF                                                                                                                                                                                                                          | tasks T3 and T6                          |

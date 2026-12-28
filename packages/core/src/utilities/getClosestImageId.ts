@@ -7,6 +7,7 @@ import { coreLog } from './logger';
 
 import getSpacingInNormalDirection from './getSpacingInNormalDirection';
 import { EPSILON } from '../constants';
+import { acquisitionNormal } from './isAcquisitionPlaneNormal';
 
 const log = coreLog.getLogger('utilities', 'getClosestImageId');
 
@@ -41,7 +42,7 @@ export default function getClosestImageId(
   }
 
   // 1. Get ScanAxis vector (normal to the image plane)
-  const kVector = direction.slice(6, 9) as Point3;
+  const kVector = acquisitionNormal(direction);
 
   // 2. Check if scanAxis is parallel to camera viewPlaneNormal
   // If not, the view is not aligned with the image plane, so return early.

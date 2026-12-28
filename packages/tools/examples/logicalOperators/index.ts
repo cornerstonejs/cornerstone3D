@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { Types as csToolTypes } from '@cornerstonejs/tools';
 import {
   Enums,
   getRenderingEngine,
   RenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -45,7 +46,8 @@ const toolGroupId = 'STACK_TOOLGROUP_ID';
 
 // Define a unique id for the volume
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = ['CT_STACK'];
+const viewportIds = ['CT_ACQUISITION'];
+const displaySetId = 'logicalOperators:stack';
 const segmentationId = `SEGMENTATION_ID`;
 let selectedOperation = LogicalOperation.Union;
 
@@ -60,7 +62,6 @@ const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
@@ -80,20 +81,6 @@ elements.forEach((element) => {
 content.appendChild(viewportGrid);
 
 // ============================= //
-
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-elements.forEach((element) => {
-  element.addEventListener(
-    csToolsEnums.Events.KEY_DOWN,
-    cancelDrawingEventListener
-  );
-});
 
 const operationNames = [
   'Add',
@@ -240,121 +227,59 @@ addDropdownToToolbar({
 addButtonToToolbar({
   title: 'Apply operation',
   onClick: function () {
-    performLogicalOperation(selectedOperation, false);
+    performLogicalOperation(selectedOperation);
   },
 });
 
-function performLogicalOperation(
-  operation: csToolTypes.LogicalOperation = LogicalOperation.Union,
-  createNew: boolean = true
-) {
-  const activeSeg = segmentation.getActiveSegmentation(viewportIds[0]);
+function performLogicalOperation(operation: csToolTypes.LogicalOperation) {
+  const viewport = getRenderingEngine(renderingEngineId).getViewport(
+    viewportIds[0]
+  );
+  const view = cornerstoneTools.context.forViewport(viewport);
+  const segmentationId = view.activeSegmentationId;
+  if (!segmentationId) return;
 
-  if (!activeSeg) {
-    console.log('No active segmentation detected');
-    return;
-  }
-
-  if (!activeSeg.representationData.Contour) {
-    console.log('No contour representation found');
-    return;
-  }
-
-  const representationData = activeSeg.representationData.Contour;
-  const { annotationUIDsMap } = representationData;
-
-  if (annotationUIDsMap) {
-    const segmentIndexes = Array.from(annotationUIDsMap.keys());
-    const operatorOptions = {
-      segmentationId: activeSeg.segmentationId,
-      segmentIndex: outputSegmentIndex,
-      color: 'rgb(50, 130, 162)',
-    };
-
-    if (segmentIndexes.length > 0) {
-      if (operation === LogicalOperation.Copy) {
-        copy(
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: firstSegmentIndex,
-          },
-          operatorOptions
-        );
-      } else if (operation === LogicalOperation.Delete) {
-        deleteOperation({
-          segmentationId: activeSeg.segmentationId,
-          segmentIndex: firstSegmentIndex,
-        });
-      }
-    }
-    if (segmentIndexes.length > 1) {
-      if (operation === LogicalOperation.Union) {
-        add(
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: firstSegmentIndex,
-          },
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: secondSegmentIndex,
-          },
-          operatorOptions
-        );
-      } else if (operation === LogicalOperation.Subtract) {
-        subtract(
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: firstSegmentIndex,
-          },
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: secondSegmentIndex,
-          },
-          operatorOptions
-        );
-      } else if (operation === LogicalOperation.Intersect) {
-        intersect(
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: firstSegmentIndex,
-          },
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: secondSegmentIndex,
-          },
-          operatorOptions
-        );
-      } else if (operation === LogicalOperation.XOR) {
-        xor(
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: firstSegmentIndex,
-          },
-          {
-            segmentationId: activeSeg.segmentationId,
-            segmentIndex: secondSegmentIndex,
-          },
-          operatorOptions
-        );
-      }
-    }
-  }
-  const renderingEngine = getRenderingEngine(renderingEngineId);
-  renderingEngine.render();
+  const first = { segmentationId, segmentIndex: firstSegmentIndex };
+  const second = { segmentationId, segmentIndex: secondSegmentIndex };
+  const result = {
+    segmentationId,
+    segmentIndex: outputSegmentIndex,
+    viewport,
+  };
+  const combine = {
+    [LogicalOperation.Union]: add,
+    [LogicalOperation.Subtract]: subtract,
+    [LogicalOperation.Intersect]: intersect,
+    [LogicalOperation.XOR]: xor,
+  };
+  if (operation === LogicalOperation.Copy) copy(first, result);
+  else if (operation === LogicalOperation.Delete)
+    deleteOperation(first, { viewport });
+  else combine[operation](first, second, result);
 }
 
 /**
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(SplineContourSegmentationTool);
   cornerstoneTools.addTool(PlanarFreehandContourSegmentationTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   addManipulationBindings(toolGroup);
 
@@ -415,11 +340,11 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack and a volume viewport
+  // Create the viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: elements[0],
       defaultOptions: {
         background: <Types.Point3>[0.2, 0, 0.2],
@@ -435,12 +360,14 @@ async function run() {
   );
 
   // Get the viewports that were just created
-  const stackViewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportIds[0])
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportIds[0]);
 
   // Set the stack on the viewport
-  stackViewport.setStack(smallStackImageIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: smallStackImageIds,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);
@@ -448,21 +375,14 @@ async function run() {
   // Render the image
   renderingEngine.render();
 
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation for the contour annotations. The view matches the scope.
+  // With 'source', it uses the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
-    },
-  ]);
-
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportIds[0], [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
     },
   ]);
 
