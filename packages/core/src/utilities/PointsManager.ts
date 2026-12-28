@@ -234,6 +234,12 @@ export default class PointsManager<T> {
    * given offset (which must be between `(-count,count)`)
    */
   public subselect(count = 10, offset = 0): IPointsManager<T> {
+    if (!this.length) {
+      return new PointsManager<T>({
+        initialSize: 0,
+        dimensions: this._dimensions,
+      });
+    }
     const selected = new PointsManager<T>({
       initialSize: count,
       dimensions: this._dimensions,
