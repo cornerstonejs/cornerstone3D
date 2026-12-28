@@ -859,10 +859,20 @@ async function createLabelmapsFromSegImageIds(
   // segment in the labelmapBuffer
   const segmentsPixelIndices = new Map();
 
+  // A LABELMAP stores the segment number in the pixels. Even a one-bit
+  // BINARY frame can reference a segment above 255 in the Segment Sequence.
+  // segMetadata.data is indexed by SegmentNumber, not by sequence position.
+  const needsUint16 =
+    Number(multiframe.BitsAllocated) === 16 || segMetadata.data.length > 256;
   const createdImageIds: string[] = [];
   const createMaskImage = (referencedImageId: string) => {
-    const image =
-      imageLoader.createAndCacheDerivedLabelmapImage(referencedImageId);
+    const image = needsUint16
+      ? imageLoader.createAndCacheDerivedImage(referencedImageId, {
+          targetBuffer: { type: 'Uint16Array' },
+          voxelRepresentation:
+            imageLoader.getDefaultLabelmapVoxelRepresentation(),
+        })
+      : imageLoader.createAndCacheDerivedLabelmapImage(referencedImageId);
     createdImageIds.push(image.imageId);
     return image;
   };
@@ -1784,8 +1794,14 @@ const getArrayOfSegmentData = ({
         .filter(Number.isFinite)
     ),
   ].sort((a, b) => a - b);
+  // Merging writes into the first segment's array type, so even a low
+  // segment number needs room for any later label on the same layer.
+  const LabelArray = segmentNumbers.some((n) => n > 255)
+    ? Uint16Array
+    : Uint8Array;
   for (const currentSegmentIndex of segmentNumbers) {
     const segmentData = getSegmentData({
+      LabelArray,
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
       frameSourceImageIds,
@@ -1814,6 +1830,7 @@ const getArrayOfSegmentData = ({
 };
 
 const getSegmentData = ({
+  LabelArray,
   PerFrameFunctionalGroupsSequence,
   labelMapImages,
   frameSourceImageIds,
@@ -1889,15 +1906,14 @@ const getSegmentData = ({
     });
 
     const indexCache = [];
-    const segmentationDataForImageId = placedPixelDataI.data.map(
-      (pixel, pixelIndex) => {
-        const pixelValue = pixel ? segmentIndex : 0;
-        if (pixelValue) {
-          indexCache.push(pixelIndex);
-        }
-        return pixel ? segmentIndex : 0;
+    const pixels = placedPixelDataI.data;
+    const segmentationDataForImageId = new LabelArray(pixels.length);
+    for (let i = 0; i < pixels.length; i++) {
+      if (pixels[i]) {
+        indexCache.push(i);
+        segmentationDataForImageId[i] = segmentIndex;
       }
-    );
+    }
 
     const hasWrittenSegmentationData = indexCache.length > 0;
 
