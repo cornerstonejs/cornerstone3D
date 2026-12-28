@@ -1776,14 +1776,13 @@ describe('reslice row and layer fast paths', () => {
     expect(actual.max).toBe(expected.max);
   }
 
-  it.each([Int16Array, Uint16Array])(
+  it.each([Int16Array, Uint16Array, Float32Array])(
     'matches a voxel reader for reversed and clipped %p slabs',
     (Type) => {
-      const volume = makeVolumeOf(
-        [256, 11, 13],
-        [1, 1, 1],
-        Type,
-        (i, j, k) => (i * 4157 + j * 6571 + k * 3989) & 65535
+      const volume = makeVolumeOf([256, 11, 13], [1, 1, 1], Type, (i, j, k) =>
+        Type === Float32Array
+          ? (i * 4157 - j * 6571 - k * 3989) / 7
+          : (i * 4157 + j * 6571 + k * 3989) & 65535
       );
       const at = (i, j, k) => volume.imageData.indexToWorld([i, j, k]);
       const axial = straightGeometry(volume, 2, 6);
@@ -1794,7 +1793,10 @@ describe('reslice row and layer fast paths', () => {
         yDirection: [0, 0.8, 0.6],
         zDirection: [0, 0.6, -0.8],
       };
-      for (const blendMode of slabBlendModes) {
+      for (const blendMode of [
+        ...slabBlendModes,
+        BlendModes.ADDITIVE_INTENSITY_BLEND,
+      ]) {
         for (const geometry of [
           axial,
           straightGeometry(volume, 1, 5),
@@ -1811,6 +1813,27 @@ describe('reslice row and layer fast paths', () => {
       }
     }
   );
+
+  it('continues a float projection at the first row with missing samples', () => {
+    const volume = makeVolumeOf(
+      [129, 12, 15],
+      [1, 1, 1],
+      Float32Array,
+      (i, j, k) =>
+        i === 128 && j === 8 && k === 7 ? NaN : (i + 17 * j + 37 * k) / 11
+    );
+    const geometry = {
+      ...straightGeometry(volume, 2, 3),
+      yDirection: [0, 0.8, 0.6],
+      zDirection: [0, -0.6, 0.8],
+    };
+    for (const mode of [
+      ...slabBlendModes,
+      BlendModes.ADDITIVE_INTENSITY_BLEND,
+    ]) {
+      compareWithReader(volume, geometry, mode);
+    }
+  });
 
   it('keeps the last partial batch and its extrema when gathering complete layers', () => {
     const volume = makeVolumeOf(

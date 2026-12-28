@@ -2035,7 +2035,7 @@ function writeSlabRow(
   pixelIndex: number,
   stride: number,
   count: number,
-  values: Float64Array,
+  values: Float32Array | Float64Array,
   missing: Uint32Array | undefined,
   outside: Uint8Array | undefined,
   outsideValue: number,
@@ -2221,7 +2221,9 @@ function sampleObliqueSlab(
   });
 
   const projector =
-    alignedRows && !slab.useNearest
+    alignedRows &&
+    !slab.useNearest &&
+    !frames.some((frame) => frame.buffer === pixelData.buffer)
       ? createRowProjector(
           volume.dimensions,
           width,

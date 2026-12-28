@@ -261,7 +261,7 @@ frame (54 ms).
 
 ### The WebAssembly module of the CPU sampler
 
-Core embeds a 3,369-byte WebAssembly SIMD module as base64 text in
+Core embeds an 8,048-byte WebAssembly SIMD module as base64 text in
 `utilities/resliceWasm.generated.ts`, so it is part of the core build: there
 is no `.wasm` file to copy and `wasmBasePath` plays no part. It runs in the
 default planar path, not only on the CPU backend: under `textureMode: 'auto'`
@@ -271,14 +271,31 @@ first use, once per page or worker, and keeps a failure without retrying.
 Under a Content-Security-Policy the compile needs `'wasm-unsafe-eval'` in
 `script-src`; that keyword allows WebAssembly only, not JavaScript `eval`.
 Without it, or without WebAssembly SIMD (Safari before 16.4), the typed-array
-JavaScript path gives the same values. It can be much slower for a maximum
-intensity projection slab sampled on the CPU and is about as fast for most
-other planes. The browser then reports one CSP violation (`blockedURI`
+JavaScript path gives the same values. It can be slower for interpolated
+planes and maximum intensity projections sampled on the CPU.
+The browser then reports one CSP violation (`blockedURI`
 `'wasm-eval'`), and Cornerstone logs nothing. No setting turns the module
 off. It reserves 640 KiB of memory on first use, for the life of the page.
+For tilted planes with aligned rows, SIMD supports Int16, Uint16 and
+Float32 data. Oblique slabs can project two or four layers in one pass
+while preserving the original order and double-precision accumulation.
+Wide rows with constant borders reuse the result at each edge until a
+layer exposes more detail. A Float32 source row with a NaN, infinity or
+negative zero switches the sampler back to JavaScript to preserve
+interpolation and ties.
+
+For straight coronal minimum and maximum projections, the sampler can
+copy contiguous integer rows as one block and reduce them in pairs.
+Partial rows, gaps and blocks larger than the existing scratch buffer
+keep the row-by-row path.
+
 `packages/core/wasm/reslice/build.mjs` rebuilds it from `reslice.cpp` in a
 pinned Docker image, and CI checks that the committed module matches the
-source.
+source. Run `pnpm bench:reslice` at the repository root to measure the
+sampler with SIMD available and under a policy that blocks WebAssembly.
+The benchmark checks the output pixels and intensity range in both modes.
+Use `pnpm bench:reslice thick-max thick-min thick-mean thick-sum` to compare
+the four projection modes on the same 50 mm slab.
 
 ## A volume slice sits on a slice centre
 

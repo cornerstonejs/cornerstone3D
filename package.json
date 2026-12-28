@@ -58,6 +58,7 @@
     "test": "karma start",
     "test:unit": "jest --collectCoverage",
     "test:unit:no-coverage": "jest",
+    "bench:reslice": "node packages/core/wasm/reslice/benchmark/run.mjs",
     "rebuild:canvas": "npm rebuild canvas",
     "test:debug": "karma start ./karma.conf.js --browsers Chrome --no-single-run",
     "test:decoders": "karma start ./karma.decoders.conf.js",

@@ -2,6 +2,7 @@ import { InterpolationType } from '../src/enums';
 import { getSpatiallyClampedContinuousIndex } from '../src/RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
 import sampleVolumeGrid, {
   isIndexInsideVolume,
+  sampleStraightCutGrid,
 } from '../src/utilities/sampleVolumeGrid';
 import VoxelManager from '../src/utilities/VoxelManager';
 
@@ -583,6 +584,59 @@ describe('sampleVolumeGrid', () => {
 
     expect(setSpy).toHaveBeenCalledTimes(dimensions[2]);
     expect(Array.from(pixelData)).toEqual(expected);
+  });
+
+  it('preserves per-row extrema for a reversed sagittal cut with missing samples and signed zeros', () => {
+    const { volume, volumeArray } = createVolume({ ArrayType: Float32Array });
+    const rows = [
+      [NaN, -0, 0, 7, NaN, 1],
+      [4, 9, 6, 2, 8, 3],
+    ];
+    rows.forEach((row, k) =>
+      row.forEach((value, j) => {
+        volumeArray[k * sliceSize + (5 - j) * dimensions[0] + 2] = value;
+      })
+    );
+    const pixelData = new Float32Array(12);
+    const ranges = { min: new Float64Array(2), max: new Float64Array(2) };
+    const range = sampleStraightCutGrid(
+      {
+        volume,
+        pixelData,
+        width: 6,
+        height: 2,
+        startIndex: [2, 5, 0],
+        columnStep: [0, -1, 0],
+        rowStep: [0, 0, 1],
+        interpolationType: InterpolationType.LINEAR,
+      },
+      ranges
+    );
+    expect(Array.from(pixelData)).toEqual(rows.flat());
+    expect(Array.from(ranges.min)).toEqual([-0, 2]);
+    expect(Array.from(ranges.max)).toEqual([7, 9]);
+    expect(range).toEqual({ min: -0, max: 9 });
+  });
+
+  it('accumulates the row range across individual samples from different frames', () => {
+    const { volume, volumeArray } = createVolume();
+    const samples = [9, -20, 32, 5, 1];
+    samples.forEach((v, k) => {
+      volumeArray[k * sliceSize + 2] = v;
+    });
+    const pixelData = new Int16Array(samples.length);
+    const range = sampleStraightCutGrid({
+      volume,
+      pixelData,
+      width: 5,
+      height: 1,
+      startIndex: [2, 0, 0],
+      columnStep: [0, 0, 1],
+      rowStep: [0, 1, 0],
+      interpolationType: InterpolationType.NEAREST,
+    });
+    expect(Array.from(pixelData)).toEqual(samples);
+    expect(range).toEqual({ min: -20, max: 32 });
   });
 
   it('mixes the two columns of voxels around a sagittal cut between them', () => {

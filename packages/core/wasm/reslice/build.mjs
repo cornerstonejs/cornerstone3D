@@ -18,10 +18,10 @@ const compile = [
   'em++ -O3 -fno-builtin -fno-unroll-loops -fno-delete-null-pointer-checks -ffp-contract=off -msimd128 -c reslice.cpp -o reslice.o',
   [
     'wasm-ld --no-entry --export-memory --initial-memory=655360 --max-memory=655360',
-    '--export=project --export=mix_i16x8 --export=mix_u16x8',
+    '--export=project --export=projectPair --export=mix_i16x8 --export=mix_u16x8',
     '--export=range_i16x8 --export=max_i16x8 --export=min_i16x8 --export=row_i16x8',
     '--export=range_u16x8 --export=max_u16x8 --export=min_u16x8 --export=row_u16x8',
-    '--export=range_u8x16 --export=max_u8x16 --export=min_u8x16 --export=range_f32x4',
+    '--export=range_u8x16 --export=max_u8x16 --export=min_u8x16 --export=range_f32x4 --export=row_f32x4',
     '-z stack-size=0 --strip-all reslice.o -o reslice.raw.wasm',
   ].join(' '),
   'wasm-opt -O3 --enable-simd reslice.raw.wasm -o reslice.wasm',

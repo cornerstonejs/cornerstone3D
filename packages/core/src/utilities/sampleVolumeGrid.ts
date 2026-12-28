@@ -3,6 +3,7 @@ import {
   MAX_VECTOR_WIDTH,
   MIN_VECTOR_WIDTH,
   mixFrames,
+  vectorRange,
 } from './sampleVolumeSimd';
 import {
   SINGLE_ROW,
@@ -586,6 +587,52 @@ function readRunLine(
   return true;
 }
 
+/** A sagittal cut visits one element of each source row. Keeping this
+ * loop separate lets a browser optimize it independently of axial copies
+ * and interpolation between frames. */
+function copyStridedLine(
+  source: PixelDataTypedArray,
+  offset: number,
+  step: number,
+  count: number,
+  pixelData: SampleVolumeGridOptions['pixelData'],
+  pixelIndex: number,
+  floatValues: boolean
+): SampledValueRange {
+  let min = Infinity;
+  let max = -Infinity;
+  // Group strided reads to expose independent loads. Float data keeps
+  // the scalar comparisons, which ignore NaNs and preserve signed zero.
+  let read = offset;
+  let index = 0;
+  if (!floatValues) {
+    for (; index + 3 < count; index += 4) {
+      const a = source[read];
+      read += step;
+      const b = source[read];
+      read += step;
+      const c = source[read];
+      read += step;
+      const d = source[read];
+      read += step;
+      pixelData[pixelIndex++] = a;
+      pixelData[pixelIndex++] = b;
+      pixelData[pixelIndex++] = c;
+      pixelData[pixelIndex++] = d;
+      min = Math.min(min, a, b, c, d);
+      max = Math.max(max, a, b, c, d);
+    }
+  }
+  for (; index < count; index++) {
+    const value = source[read];
+    pixelData[pixelIndex++] = value;
+    if (value < min) min = value;
+    if (value > max) max = value;
+    read += step;
+  }
+  return { min, max };
+}
+
 /**
  * The short path of sampleVolumeGrid for a straight cut: the column step and
  * the row step each move along one index axis by a whole number of voxels,
@@ -699,8 +746,7 @@ function sampleStraightCut(
   }
 
   if (
-    mix &&
-    !context.round &&
+    (!mix || !context.round) &&
     !context.limitValues &&
     !rowRanges &&
     columnAxis === 0 &&
@@ -715,16 +761,24 @@ function sampleStraightCut(
     ArrayBuffer.isView(pixelData)
   ) {
     const lower = getSliceArray(context, lowerPlane);
-    const upper = getSliceArray(context, upperPlane);
-    if (lower && upper) {
-      const range = mixFrames(
-        lower,
-        upper,
-        startIndex[1] * columns,
-        pixelData,
-        weight
-      );
+    const start = startIndex[1] * columns;
+    if (lower && mix) {
+      const upper = getSliceArray(context, upperPlane);
+      const range = upper && mixFrames(lower, upper, start, pixelData, weight);
       if (range) return range;
+    } else if (
+      lower &&
+      lower.buffer !== pixelData.buffer &&
+      (!context.round || !isFloatArray(lower))
+    ) {
+      // A full-width region is contiguous. Measure its range before the
+      // destination type converts any values, then copy the region once.
+      const region = lower.subarray(start, start + pixelData.length);
+      const range = vectorRange(region);
+      if (range) {
+        pixelData.set(region);
+        return range;
+      }
     }
   }
 
@@ -806,34 +860,26 @@ function sampleStraightCut(
 
         pixelIndex += count;
       } else if (!mix && !finish) {
-        // Group strided reads to expose independent loads. Float data keeps
-        // the scalar comparisons, which ignore NaNs and preserve signed zero.
-        let read = offset;
-        let index = 0;
-        if (!floatValues) {
-          for (; index + 3 < count; index += 4) {
-            const a = lowerSlice[read];
-            read += columnOffsetStep;
-            const b = lowerSlice[read];
-            read += columnOffsetStep;
-            const c = lowerSlice[read];
-            read += columnOffsetStep;
-            const d = lowerSlice[read];
-            read += columnOffsetStep;
-            pixelData[pixelIndex++] = a;
-            pixelData[pixelIndex++] = b;
-            pixelData[pixelIndex++] = c;
-            pixelData[pixelIndex++] = d;
-            min = Math.min(min, a, b, c, d);
-            max = Math.max(max, a, b, c, d);
-          }
-        }
-        for (; index < count; index++) {
-          const value = lowerSlice[read];
+        if (count === 1) {
+          // A step across frames uses one value per source array.
+          const value = lowerSlice[offset];
           pixelData[pixelIndex++] = value;
           if (value < min) min = value;
           if (value > max) max = value;
-          read += columnOffsetStep;
+        } else {
+          // This run covers the whole in-bounds part of the output row.
+          const line = copyStridedLine(
+            lowerSlice,
+            offset,
+            columnOffsetStep,
+            count,
+            pixelData,
+            pixelIndex,
+            floatValues
+          );
+          min = line.min;
+          max = line.max;
+          pixelIndex += count;
         }
       } else if (!finish) {
         let read = offset;
@@ -1239,7 +1285,15 @@ function sampleVectorRows(
   const frames: PixelDataTypedArray[] = [];
   for (let k = first; k <= last; k++) {
     const frame = getSliceArray(context, k);
-    if (!(frame instanceof Int16Array || frame instanceof Uint16Array)) return;
+    if (
+      !(
+        frame instanceof Int16Array ||
+        frame instanceof Uint16Array ||
+        frame instanceof Float32Array
+      ) ||
+      frame.buffer === pixelData.buffer
+    )
+      return;
     frames.push(frame);
   }
 
@@ -1260,7 +1314,9 @@ function sampleVectorRows(
   let max = clipped ? outsideValue : -Infinity;
   const start = new Float64Array(startIndex);
   for (let row = 0, index = 0; row < height; row++, index += width) {
-    if (projection.project(start, 1, rowStep)) {
+    const count = projection.project(start, 1, rowStep);
+    if (count === undefined) return;
+    if (count) {
       if (clipped) {
         values.fill(outsideValue, 0, left);
         values.fill(outsideValue, right);
