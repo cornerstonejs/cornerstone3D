@@ -86,11 +86,7 @@ function getDataInTime(
 
 function _getDimensionGroupDataCoordinate(dimensionGroups, coordinate, volume) {
   const { dimensions, imageData } = volume;
-  const index = imageData.worldToIndex(coordinate);
-
-  index[0] = Math.floor(index[0]);
-  index[1] = Math.floor(index[1]);
-  index[2] = Math.floor(index[2]);
+  const index = utilities.transformWorldToIndex(imageData, coordinate);
 
   if (!utilities.indexWithinDimensions(index, dimensions)) {
     throw new Error('outside bounds');
