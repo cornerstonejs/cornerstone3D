@@ -6,6 +6,7 @@ jest.mock('@cornerstonejs/core', () => {
     },
     utilities: {
       calculateViewportsSpatialRegistration: jest.fn(),
+      getVolumeSliceGrid: jest.fn(),
       jumpToSlice: jest.fn(),
       spatialRegistrationMetadataProvider: {
         get: jest.fn(),
@@ -114,7 +115,7 @@ describe('imageSliceSyncCallback', () => {
     });
   });
 
-  it('reverses target indices for volume-backed planar viewports', async () => {
+  it('reverses acquired image indices for a volume target without a slice basis', async () => {
     const sourceViewport = createSourceViewport('image:2');
     const targetViewport = createTargetViewport({
       currentImageIdIndex: 0,
@@ -135,35 +136,20 @@ describe('imageSliceSyncCallback', () => {
     });
   });
 
-  it('reverses target indices for planar viewports that sample their slice on the CPU', async () => {
+  it('uses the resolved volume grid in scroll order without reversing its index', async () => {
     const sourceViewport = createSourceViewport('image:2');
     const targetViewport = createTargetViewport({
-      currentImageIdIndex: 0,
-      getCurrentMode: () => 'volume',
-      volumeId: 'volume-id',
-    });
-
-    mockRenderingEngine(sourceViewport, targetViewport);
-
-    await imageSliceSyncCallback(
-      createSynchronizerInstance(),
-      { renderingEngineId: 'rendering-engine', viewportId: 'source' },
-      { renderingEngineId: 'rendering-engine', viewportId: 'target' }
-    );
-
-    expect(utilities.jumpToSlice).toHaveBeenCalledWith(targetViewport.element, {
-      imageIndex: 1,
-    });
-  });
-
-  it('reverses target indices for a planar viewport in volume mode', async () => {
-    const sourceViewport = createSourceViewport('image:2');
-    const targetViewport = createTargetViewport({
-      currentImageIdIndex: 0,
       type: 'planar',
       getCurrentMode: () => 'volume',
       volumeId: 'volume-id',
     });
+    const orientation = { viewPlaneNormal: [0, 0, -1], viewUp: [0, -1, 0] };
+    targetViewport.getResolvedView = () => ({
+      getSliceBasis: () => orientation,
+    });
+    // Distinct from both the acquired index (2) and its reverse (1).
+    const getSliceIndex = jest.fn(() => 3);
+    utilities.getVolumeSliceGrid.mockReturnValueOnce({ getSliceIndex });
 
     mockRenderingEngine(sourceViewport, targetViewport);
 
@@ -173,8 +159,13 @@ describe('imageSliceSyncCallback', () => {
       { renderingEngineId: 'rendering-engine', viewportId: 'target' }
     );
 
+    expect(utilities.getVolumeSliceGrid).toHaveBeenCalledWith({
+      volumeId: 'volume-id',
+      orientation,
+    });
+    expect(getSliceIndex).toHaveBeenCalledWith([0, 0, 2]);
     expect(utilities.jumpToSlice).toHaveBeenCalledWith(targetViewport.element, {
-      imageIndex: 1,
+      imageIndex: 3,
     });
   });
 

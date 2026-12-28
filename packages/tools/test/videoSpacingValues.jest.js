@@ -262,13 +262,12 @@ describe.each(Object.keys(VIEWS))('On a video %s', (view) => {
       (name) => expectPixelsUnder(SHAPES[name])
     );
 
-    it.each(Object.keys(SHAPES))('the %s has its area in mm²', (name) => {
+    const areaShapes = Object.keys(SHAPES).filter(
+      (name) => !SHAPES[name].squareOnly || sx === sy
+    );
+
+    it.each(areaShapes)('the %s has its area in mm²', (name) => {
       const shape = SHAPES[name];
-
-      if (shape.squareOnly && sx !== sy) {
-        return;
-      }
-
       const { area, areaUnit } = measure(shape);
 
       expect(areaUnit).toBe('mm²');

@@ -128,7 +128,7 @@ if (!process.env.CHROME_BIN) {
     } else if (puppeteerChrome && fs.existsSync(puppeteerChrome)) {
       process.env.CHROME_BIN = puppeteerChrome;
     }
-  } catch (err) {
+  } catch {
     // puppeteer not installed / no bundled Chromium - rely on a system Chrome.
   }
 }
@@ -233,8 +233,11 @@ function getTestFiles() {
   }
 
   const { index, count } = readShard(process.env.KARMA_SHARD);
+  // In test.yml the first job also builds and runs the decoder suite.
+  // Its median cost in CI is 11 seconds. Package-only runs omit it.
+  const decoderSeconds = process.env.KARMA_PACKAGE ? 0 : 11;
 
-  return split('karma', files, count)[index - 1].sort();
+  return split('karma', files, count, decoderSeconds)[index - 1].sort();
 }
 
 /** @param {import('karma').Config} config */

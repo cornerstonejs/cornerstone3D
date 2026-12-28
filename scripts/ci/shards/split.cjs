@@ -4,14 +4,19 @@
  *
  * Jest and Vitest have a `--shard` option that counts files. One file of this
  * repository takes two minutes and most take less than a second, so equal
- * counts give very unequal times. `times.json` holds the seconds of the files
- * that take long, from a CI run. A file that is not in it counts as short.
+ * counts give very unequal times. `times.json` holds the slower Jest and Karma
+ * files and every measured Vitest file. Browser times are median seconds
+ * between file completions across CI runs, including import and setup.
  */
 const path = require('path');
 const times = require('./times.json');
 
 const ROOT = path.resolve(__dirname, '../../..');
-const SHORT = 1;
+
+// New browser files can include a full rendering suite. Give them the typical
+// cost of a measured file until the next update of times.json.
+const browserTimes = Object.values(times.vitest).sort((a, b) => a - b);
+const browserDefault = browserTimes[Math.floor(browserTimes.length / 2)] ?? 1;
 
 /** The path of a file as `times.json` writes it. */
 function toKey(file) {
@@ -23,22 +28,25 @@ function toKey(file) {
 
 /** The seconds that a file of a suite is expected to take. */
 function secondsOf(suite, file) {
-  return times[suite]?.[toKey(file)] ?? SHORT;
+  return (
+    times[suite]?.[toKey(file)] ?? (suite === 'vitest' ? browserDefault : 1)
+  );
 }
 
 /**
  * The longest files go first, each into the part that has the least to do so
- * far. The result depends on the names and times only, so every machine
- * splits the same way, and each file is in exactly one part.
+ * far. Count any extra work assigned to the first job up front. All machines
+ * use the same names and times, so each file is in exactly one part.
  *
  * @param {string} suite - `jest`, `karma` or `vitest`
  * @param {string[]} files - every test file of the suite
  * @param {number} count - the number of parts
+ * @param {number} [firstPartSeconds] - work the first job runs separately
  * @returns {string[][]} the files of each part, longest first
  */
-function split(suite, files, count) {
-  const parts = Array.from({ length: count }, () => ({
-    seconds: 0,
+function split(suite, files, count, firstPartSeconds = 0) {
+  const parts = Array.from({ length: count }, (_, index) => ({
+    seconds: index === 0 ? firstPartSeconds : 0,
     files: [],
   }));
   const byTime = files

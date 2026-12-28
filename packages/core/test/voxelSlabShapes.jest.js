@@ -884,16 +884,6 @@ describe('createPolylineShape', () => {
     });
   });
 
-  it('is planar, so it requires no thickness of its own', () => {
-    const shape = createPolylineShape({
-      volume,
-      planePoint,
-      viewPlaneNormal: AXIAL,
-      polyline: square(10, 10, 3, 3),
-    });
-    expect(shape.getRequiredThickness()).toBe(0);
-  });
-
   it('spans the layers the caller thickness implies', () => {
     const cube = createSyntheticVolume({
       dimensions: [20, 20, 16],

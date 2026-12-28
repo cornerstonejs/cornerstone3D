@@ -39,12 +39,10 @@ const info = (
     : { polyline, viewReference };
 
 describe('runBooleanOpByView', () => {
-  it('Difference: polygons on different views never interact', () => {
+  it('Difference keeps A unchanged when B covers the same area on another view', () => {
     const a = [info(square(0, 0, 10), V1)];
     const b = [info(square(0, 0, 10), V2)];
-    const r = runBooleanOpByView(a, b, BooleanOp.Difference);
-    expect(r).toHaveLength(1);
-    expect(r[0].viewReference).toEqual(V1);
+    expect(runBooleanOpByView(a, b, BooleanOp.Difference)).toEqual(a);
   });
 
   it('Union: B-only view groups pass through (commutative ops)', () => {
@@ -68,14 +66,6 @@ describe('runBooleanOpByView', () => {
     const a = [info(square(0, 0, 10), V1), info(square(0, 0, 10), V2)];
     const b = [info(square(5, 0, 10), V1)]; // only V1
     const r = runBooleanOpByView(a, b, BooleanOp.Intersection);
-    expect(r).toHaveLength(1);
-    expect(r[0].viewReference).toEqual(V1);
-  });
-
-  it('Difference: A-only view groups pass through; B-only dropped', () => {
-    const a = [info(square(0, 0, 10), V1)];
-    const b = [info(square(0, 0, 10), V2)]; // different view
-    const r = runBooleanOpByView(a, b, BooleanOp.Difference);
     expect(r).toHaveLength(1);
     expect(r[0].viewReference).toEqual(V1);
   });

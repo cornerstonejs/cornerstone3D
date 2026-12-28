@@ -265,7 +265,7 @@ describe('wadors metadata primitives', () => {
     });
 
     it('defaults to FULL_RESOLUTION when done is true and no status is set', () => {
-      expect(getImageQualityStatus({})).toBe(
+      expect(getImageQualityStatus({}, true)).toBe(
         Enums.ImageQualityStatus.FULL_RESOLUTION
       );
     });
