@@ -33,6 +33,8 @@ export type ViewReferenceContext = {
    * reference that nothing else places, and for a range of slices.
    */
   planar?: boolean;
+  /** A stack navigates to an entry in its image list, even if it has a volume id. */
+  sliceIndexIsImageIndex?: boolean;
   currentImageIdIndex?: number;
   /** Read the requested group without changing the volume or any pane. */
   getDimensionGroupImageIds?: (dimensionGroupNumber: number) => string[];
@@ -919,7 +921,12 @@ function isSliceIndexCompatible(
     return true;
   }
 
-  if (!options.withNavigation) {
+  // Match applyImageViewReference. An index between two images cannot
+  // select either one. A named image or a point already took precedence.
+  if (
+    !options.withNavigation ||
+    (context.sliceIndexIsImageIndex && !Number.isInteger(sliceIndex))
+  ) {
     return false;
   }
 

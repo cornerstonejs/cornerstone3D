@@ -103,7 +103,6 @@ function references(imageIds, otherImageIds) {
     },
     'slice index with no display set': { sliceIndex: 3 },
     'slice index past the last image': { sliceIndex: 99 },
-    'slice index between two images': { sliceIndex: 3.5 },
     'range of slice indices': {
       sliceIndex: [4, 5],
       cameraFocalPoint: point(4),
@@ -201,82 +200,112 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
     return { viewport, imageIds };
   }
 
-  const kinds = Object.keys(references([], []));
-
-  /**
-   * The one reference that a stack does not show as it is drawn and that
-   * moves it all the same: it names no image and another plane, which only a
-   * volume draws, so the view state takes the plane at once and the stack
-   * moves to the volume of its images.
-   */
+  const navigation = { withNavigation: true };
+  const reorientation = { withNavigation: true, withOrientation: true };
   const OTHER_PLANE = 'frame of reference, other plane and point';
 
-  it.each(kinds)(
-    'moves nothing for a reference that is not viewable with navigation, but for another plane, which turns the view by a move to the volume: %s',
-    async (kind) => {
-      const { viewport, imageIds } = await mountStack();
-      const reference = references(imageIds, createImageIds('other'))[kind];
+  // The six images are at z = 0..5 mm. A frame alone applies to every
+  // image and gives the stack no new position.
+  it.each([
+    ['image of the stack', 4],
+    ['image URI of the stack', 4],
+    ['slice index of the display set of the stack', 3],
+    ['slice index with no display set', 3],
+    ['volume of the images', 4],
+    ['focal point of another display set', 4],
+    ['focal point of the display set of the stack', 4],
+    ['plane restriction', 4],
+    ['frame of reference, plane and point', 4],
+    ['frame of reference and point', 4],
+    ['point only', 4],
+    ['frame of reference only', START],
+  ])('accepts %s and lands on image %i', async (kind, index) => {
+    const { viewport, imageIds } = await mountStack();
+    const reference = references(imageIds, createImageIds('other'))[kind];
 
-      if (viewport.isReferenceViewable(reference, { withNavigation: true })) {
-        return;
-      }
+    expect(viewport.isReferenceViewable(reference, navigation)).toBe(true);
+    expect(viewport.isReferenceViewable(reference, reorientation)).toBe(true);
 
-      const before = JSON.stringify(viewport.getViewState());
+    viewport.setViewReference(reference);
+
+    expect(viewport.getCurrentImageIdIndex()).toBe(index);
+  });
+
+  it.each([
+    'image of another series',
+    'slice index of another display set',
+    'slice index past the last image',
+    'range of slice indices',
+    'another frame of reference',
+  ])('rejects %s and leaves the stack unchanged', async (kind) => {
+    const { viewport, imageIds } = await mountStack();
+    const reference = references(imageIds, createImageIds('other'))[kind];
+    const before = JSON.stringify(viewport.getViewState());
+
+    expect(viewport.isReferenceViewable(reference, navigation)).toBe(false);
+    expect(viewport.isReferenceViewable(reference, reorientation)).toBe(false);
+
+    viewport.setViewReference(reference);
+
+    expect(viewport.getCurrentImageIdIndex()).toBe(START);
+    expect(JSON.stringify(viewport.getViewState())).toBe(before);
+  });
+
+  it('rejects fractional stack indices even with navigation or a change of orientation', async () => {
+    const { viewport } = await mountStack();
+    const before = JSON.stringify(viewport.getViewState());
+
+    for (const reference of [
+      { sliceIndex: 3.5 },
+      { sliceIndex: 0.25, displaySetId: DISPLAY_SET_ID },
+      { sliceIndex: 5.5 },
+    ]) {
+      expect(viewport.isReferenceViewable(reference)).toBe(false);
+      expect(viewport.isReferenceViewable(reference, navigation)).toBe(false);
+      expect(viewport.isReferenceViewable(reference, reorientation)).toBe(
+        false
+      );
 
       viewport.setViewReference(reference);
 
       expect(viewport.getCurrentImageIdIndex()).toBe(START);
-
-      if (kind === OTHER_PLANE) {
-        expect(viewport.getViewState().orientation).toEqual({
-          viewPlaneNormal: reference.viewPlaneNormal,
-          viewUp: [0, 0, 1],
-        });
-        expect(viewport.getCurrentMode()).toBe('stack');
-        expect(viewport.canRenderOrientation('sagittal')).toBe(true);
-
-        return;
-      }
-
       expect(JSON.stringify(viewport.getViewState())).toBe(before);
     }
-  );
+  });
 
-  it.each(kinds)(
-    'moves nothing for a reference that is not viewable with orientation and navigation, and takes a reference of another plane, which it turns to: %s',
-    async (kind) => {
-      const { viewport, imageIds } = await mountStack();
-      const reference = references(imageIds, createImageIds('other'))[kind];
-      const options = { withNavigation: true, withOrientation: true };
+  it('uses the image or focal point when a fractional index is only informational', async () => {
+    const { viewport, imageIds } = await mountStack();
+    const image = { referencedImageId: imageIds[0], sliceIndex: 3.5 };
+    const point = { cameraFocalPoint: [7.5, 7.5, 4.2], sliceIndex: 3.5 };
 
-      if (kind === OTHER_PLANE) {
-        expect(viewport.isReferenceViewable(reference, options)).toBe(true);
-        expect(
-          viewport.isReferenceViewable(reference, { withNavigation: true })
-        ).toBe(false);
+    expect(viewport.isReferenceViewable(image, navigation)).toBe(true);
+    viewport.setViewReference(image);
+    expect(viewport.getCurrentImageIdIndex()).toBe(0);
 
-        viewport.setViewReference(reference);
+    expect(viewport.isReferenceViewable(point, navigation)).toBe(true);
+    viewport.setViewReference(point);
+    expect(viewport.getCurrentImageIdIndex()).toBe(4);
+  });
 
-        expect(viewport.getViewState().orientation).toEqual({
-          viewPlaneNormal: reference.viewPlaneNormal,
-          viewUp: [0, 0, 1],
-        });
+  it('requires reorientation to turn a regular stack to another plane', async () => {
+    const { viewport, imageIds } = await mountStack();
+    const reference = references(imageIds, createImageIds('other'))[
+      OTHER_PLANE
+    ];
 
-        return;
-      }
+    expect(viewport.isReferenceViewable(reference, navigation)).toBe(false);
+    expect(viewport.isReferenceViewable(reference, reorientation)).toBe(true);
 
-      if (viewport.isReferenceViewable(reference, options)) {
-        return;
-      }
+    viewport.setViewReference(reference);
 
-      const before = JSON.stringify(viewport.getViewState());
-
-      viewport.setViewReference(reference);
-
-      expect(viewport.getCurrentImageIdIndex()).toBe(START);
-      expect(JSON.stringify(viewport.getViewState())).toBe(before);
-    }
-  );
+    expect(viewport.getCurrentImageIdIndex()).toBe(START);
+    expect(viewport.getViewState().orientation).toEqual({
+      viewPlaneNormal: reference.viewPlaneNormal,
+      viewUp: [0, 0, 1],
+    });
+    expect(viewport.getCurrentMode()).toBe('stack');
+    expect(viewport.canRenderOrientation('sagittal')).toBe(true);
+  });
 
   it('does not read withOrientation on images that form no regular grid, which setViewReference does not turn', async () => {
     const { viewport, imageIds } = await mountStack(
@@ -307,23 +336,6 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
     } finally {
       warn.mockRestore();
     }
-  });
-
-  it('takes a slice index only of the display set of the stack or of none', async () => {
-    const { viewport, imageIds } = await mountStack();
-    const all = references(imageIds, createImageIds('other'));
-
-    expect(
-      viewport.isReferenceViewable(all['slice index of another display set'], {
-        withNavigation: true,
-      })
-    ).toBe(false);
-
-    viewport.setViewReference(all['slice index of another display set']);
-    expect(viewport.getCurrentImageIdIndex()).toBe(START);
-
-    viewport.setViewReference(all['slice index with no display set']);
-    expect(viewport.getCurrentImageIdIndex()).toBe(3);
   });
 
   // The point of the first reference lies 0.2 mm from the image at z = 4,
@@ -467,26 +479,6 @@ describe('setViewReference and isReferenceViewable of a volume agree on a slice 
   }
 
   const options = { withNavigation: true, withOrientation: true };
-  const kinds = Object.keys(volumeReferences());
-
-  it.each(kinds)(
-    'moves nothing for a reference that is not viewable with orientation and navigation: %s',
-    async (kind) => {
-      const viewport = await mountAxialVolume();
-      const reference = volumeReferences()[kind];
-
-      if (viewport.isReferenceViewable(reference, options)) {
-        return;
-      }
-
-      const before = JSON.stringify(viewport.getViewState());
-
-      viewport.setViewReference(reference);
-
-      expect(viewport.getSliceIndex()).toBe(5);
-      expect(JSON.stringify(viewport.getViewState())).toBe(before);
-    }
-  );
 
   it.each([
     'slice index in another plane and no point',
@@ -497,12 +489,14 @@ describe('setViewReference and isReferenceViewable of a volume agree on a slice 
     async (kind) => {
       const viewport = await mountAxialVolume();
       const reference = volumeReferences()[kind];
+      const before = JSON.stringify(viewport.getViewState());
 
       expect(viewport.isReferenceViewable(reference, options)).toBe(false);
 
       viewport.setViewReference(reference);
 
       expect(viewport.getSliceIndex()).toBe(5);
+      expect(JSON.stringify(viewport.getViewState())).toBe(before);
       expect(viewport.getViewReference().viewPlaneNormal[2]).toBeCloseTo(-1, 6);
     }
   );
@@ -527,15 +521,34 @@ describe('setViewReference and isReferenceViewable of a volume agree on a slice 
     }
   );
 
-  it('goes to a slice index in the plane of the view, as before', async () => {
+  it('can place a volume plane halfway between two slices', async () => {
     const viewport = await mountAxialVolume();
-    const reference =
-      volumeReferences()['slice index in the plane of the view'];
+    const reference = {
+      ...volumeReferences()['slice index in the plane of the view'],
+      sliceIndex: 3.5,
+    };
+
+    expect(viewport.isReferenceViewable(reference, options)).toBe(true);
+    viewport.setViewReference(reference);
+
+    // The reference names the nearest image. The plane itself can lie
+    // between images, counting down from z = 19 mm in steps of 1 mm.
+    const { sliceCenterWorld } = viewport.getResolvedView().getSliceBasis();
+    expect(sliceCenterWorld[2]).toBeCloseTo(15.5, 6);
+  });
+
+  // The same slice counts from the other end when the normal is reversed.
+  it.each([
+    ['slice index in the plane of the view', 3],
+    ['slice index in the opposite normal of the view', 19 - 3],
+  ])('takes a %s to slice %i', async (kind, index) => {
+    const viewport = await mountAxialVolume();
+    const reference = volumeReferences()[kind];
 
     expect(viewport.isReferenceViewable(reference, options)).toBe(true);
 
     viewport.setViewReference(reference);
 
-    expect(viewport.getSliceIndex()).toBe(3);
+    expect(viewport.getSliceIndex()).toBe(index);
   });
 });

@@ -524,6 +524,9 @@ class PlanarViewReferenceController {
       numberOfSlices:
         typeof maxImageIdIndex === 'number' ? maxImageIdIndex + 1 : undefined,
       planar: true,
+      sliceIndexIsImageIndex: isImageRenderMode(
+        referenceContext.rendering.renderMode
+      ),
       volumeId,
       volumeIds: volumeId ? [volumeId] : undefined,
       cameraFocalPoint: resolvedView?.focalPoint,

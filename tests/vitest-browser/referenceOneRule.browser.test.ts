@@ -270,6 +270,13 @@ describe('One rule for references and volume lookups, however a planar viewport 
     viewports.forEach((viewport) =>
       expect(viewport.hasVolumeId(volumeId)).toBe(true)
     );
+    // The CPU and GPU stacks still navigate by whole image indices when
+    // the other panes have loaded the volume of the same display set.
+    for (const stack of viewports.slice(0, 2)) {
+      expect(answers(stack, { sliceIndex: ON_DISPLAY + 1 })).toBe('.TT..');
+      expect(answers(stack, { sliceIndex: ON_DISPLAY + 0.5 })).toBe('.....');
+    }
+
     expect(
       utilities
         .getViewportsWithVolumeId(volumeId)
