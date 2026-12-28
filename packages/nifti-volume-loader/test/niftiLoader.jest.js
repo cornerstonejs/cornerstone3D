@@ -290,6 +290,73 @@ describe('the geometry of a NIfTI volume', () => {
     expect(volume.spacing).toEqual([0.5, 2, 3]);
   });
 
+  // [name, xyzt_units, the length of one unit in mm]
+  it.each([
+    ['no unit', 0, 1],
+    ['meters', 1, 1000],
+    ['millimeters', 2, 1],
+    ['micrometers', 3, 0.001],
+    ['meters and seconds', 1 | 8, 1000],
+    ['micrometers and milliseconds', 3 | 16, 0.001],
+    ['only seconds', 8, 1],
+    ['a unit that NIfTI does not define', 4, 1],
+  ])('gives the geometry in mm for a file in %s', async (_name, units, mm) => {
+    const [sx, sy, sz] = [0.5, 2, 3].map((value) => value / mm);
+    const [x, y, z] = [10, -20, 30].map((value) => value / mm);
+    const affine = [
+      [sx, 0, 0, x],
+      [0, sy, 0, y],
+      [0, 0, sz, z],
+    ];
+
+    for (const version of [1, 2]) {
+      const { imageIds, volume } = await volumeOf(
+        niftiFile({
+          version,
+          type: 'INT16',
+          raw: (i) => i,
+          spacing: [sx, sy, sz],
+          affine,
+          units,
+        })
+      );
+      const plane = planeOf(imageIds[2]);
+
+      [2, 0.5].forEach((value, i) =>
+        expect(plane.pixelSpacing[i]).toBeCloseTo(value, 4)
+      );
+      expect(plane.sliceThickness).toBeCloseTo(3, 4);
+      [-10, 20, 36].forEach((value, i) =>
+        expect(plane.imagePositionPatient[i]).toBeCloseTo(value, 4)
+      );
+      [0.5, 2, 3].forEach((value, i) =>
+        expect(volume.spacing[i]).toBeCloseTo(value, 4)
+      );
+    }
+  });
+
+  it.each([1, 2])(
+    'gives the geometry in mm for a NIfTI-%i file in micrometers with a qform',
+    async (version) => {
+      const imageIds = await imageIdsOf(
+        niftiFile({
+          version,
+          type: 'INT16',
+          raw: (i) => i,
+          spacing: [500, 2000, 3000],
+          units: 3,
+          quaternion: [0, 0, 1],
+        })
+      );
+      const plane = planeOf(imageIds[2]);
+
+      [2, 0.5].forEach((value, i) =>
+        expect(plane.pixelSpacing[i]).toBeCloseTo(value, 4)
+      );
+      expect(plane.imagePositionPatient[2]).toBeCloseTo(6, 4);
+    }
+  );
+
   it.each([
     [
       'axial',
