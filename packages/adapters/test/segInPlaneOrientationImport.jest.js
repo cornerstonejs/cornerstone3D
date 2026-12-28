@@ -158,7 +158,7 @@ async function importSeg(
   segRow,
   segColumn,
   referenceBy,
-  { uid, labels = EXPECTED_LABELS, bitsAllocated = 8 } = {}
+  { uid, labels = EXPECTED_LABELS, bitsAllocated = 8, overlap = false } = {}
 ) {
   const { multiframe, framePixels } = buildSeg(
     segmentationType,
@@ -169,6 +169,9 @@ async function importSeg(
     bitsAllocated
   );
 
+  if (overlap) {
+    framePixels[1][0] = 1;
+  }
   if (uid) multiframe.SOPInstanceUID = uid;
   // A fresh scheme per import keeps frame imageIds out of each other's cache.
   const scheme = `seginplane${++schemeCount}`;
@@ -209,6 +212,9 @@ async function importSeg(
   return Object.assign(pixelsForSlice, {
     centroids: result.centroids,
     pixels: mask.getPixelData(),
+    layers: result.labelMapImages.map((images) =>
+      Array.from(images[TARGET_SLICE].getPixelData())
+    ),
     segments: result.segmentsOnFrame[TARGET_SLICE],
   });
 }
@@ -290,6 +296,25 @@ it.each([
     expect(read.centroids.get(segment).count).toBe(1);
   }
 );
+
+it('keeps wide BINARY labels both in a separate layer and when merged', async () => {
+  const [, row, column] = IN_PLANE_ORIENTATIONS[0];
+  const read = await importSeg('BINARY', row, column, 'sop', {
+    labels: [1, 256, 300, 0, 0, 0],
+    bitsAllocated: 16,
+    overlap: true,
+  });
+
+  expect(read.layers).toHaveLength(2);
+  expect(read.layers).toEqual(
+    expect.arrayContaining([
+      [1, 0, 300, 0, 0, 0],
+      [256, 256, 0, 0, 0, 0],
+    ])
+  );
+  expect(read.centroids.get(256).count).toBe(2);
+  expect(read.centroids.get(300).count).toBe(1);
+});
 
 // Labels above 255 need 16 bits. The import must not narrow a frame when it
 // turns it into the orientation of the source.

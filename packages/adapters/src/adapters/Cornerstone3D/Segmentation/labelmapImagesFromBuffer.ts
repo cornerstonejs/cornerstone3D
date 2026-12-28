@@ -1794,8 +1794,14 @@ const getArrayOfSegmentData = ({
         .filter(Number.isFinite)
     ),
   ].sort((a, b) => a - b);
+  // Merging writes into the first segment's array type, so even a low
+  // segment number needs room for any later label on the same layer.
+  const LabelArray = segmentNumbers.some((n) => n > 255)
+    ? Uint16Array
+    : Uint8Array;
   for (const currentSegmentIndex of segmentNumbers) {
     const segmentData = getSegmentData({
+      LabelArray,
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
       frameSourceImageIds,
@@ -1824,6 +1830,7 @@ const getArrayOfSegmentData = ({
 };
 
 const getSegmentData = ({
+  LabelArray,
   PerFrameFunctionalGroupsSequence,
   labelMapImages,
   frameSourceImageIds,
@@ -1899,15 +1906,14 @@ const getSegmentData = ({
     });
 
     const indexCache = [];
-    const segmentationDataForImageId = placedPixelDataI.data.map(
-      (pixel, pixelIndex) => {
-        const pixelValue = pixel ? segmentIndex : 0;
-        if (pixelValue) {
-          indexCache.push(pixelIndex);
-        }
-        return pixel ? segmentIndex : 0;
+    const pixels = placedPixelDataI.data;
+    const segmentationDataForImageId = new LabelArray(pixels.length);
+    for (let i = 0; i < pixels.length; i++) {
+      if (pixels[i]) {
+        indexCache.push(i);
+        segmentationDataForImageId[i] = segmentIndex;
       }
-    );
+    }
 
     const hasWrittenSegmentationData = indexCache.length > 0;
 
