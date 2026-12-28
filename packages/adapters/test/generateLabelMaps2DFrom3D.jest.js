@@ -146,6 +146,30 @@ describe('generateLabelMaps2DFrom3D', () => {
     expect(labelmap3D.labelmaps2D[2].segmentsOnLabelmap).toEqual([2]);
   });
 
+  it('resets byte labels at each slice, including label 255', () => {
+    const { labelmaps2D, segmentsOnLabelmap } = generateLabelMaps2DFrom3D({
+      dimensions: [2, 2, 2],
+      scalarData: new Uint8Array([255, 2, 255, 0, 2, 255, 0, 2]),
+    });
+
+    expect(labelmaps2D[0].segmentsOnLabelmap).toEqual([255, 2]);
+    expect(labelmaps2D[1].segmentsOnLabelmap).toEqual([2, 255]);
+    expect(segmentsOnLabelmap).toEqual([255, 2]);
+  });
+
+  it('lists nonzero labels once in first-seen order per slice and volume', () => {
+    const { labelmaps2D, segmentsOnLabelmap } = generateLabelMaps2DFrom3D({
+      dimensions: [3, 2, 2],
+      scalarData: new Uint16Array([
+        300, 300, 0, 3, 300, 3, 3, 0, 44, 300, 44, 0,
+      ]),
+    });
+
+    expect(labelmaps2D[0].segmentsOnLabelmap).toEqual([300, 3]);
+    expect(labelmaps2D[1].segmentsOnLabelmap).toEqual([3, 44, 300]);
+    expect(segmentsOnLabelmap).toEqual([300, 3, 44]);
+  });
+
   it('keeps the slice index of a volume with one painted slice', () => {
     const labelmap3D = generateLabelMaps2DFrom3D(
       makeLabelmapVolume({ 0: SHAPE_A })
