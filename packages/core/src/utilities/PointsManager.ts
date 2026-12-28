@@ -114,13 +114,14 @@ export default class PointsManager<T> {
    * additional number of elements.
    */
   protected grow(additionalSize = 1, growSize = this.growSize) {
-    if (
-      this.dimensionLength + additionalSize * this._dimensions <=
-      this.data.length
-    ) {
+    const capacity = this.data.length / this._dimensions;
+    const required = this._length + additionalSize;
+    if (required <= capacity) {
       return;
     }
-    const newSize = this.data.length + growSize;
+    // Count points, not coordinates. Keep growth geometric for long contours
+    // and always fit the requested points, even with zero initial capacity.
+    const newSize = Math.max(required, capacity + growSize, 2 * capacity);
     const newArray = new ArrayBuffer(
       newSize * this._dimensions * this._byteSize
     );
