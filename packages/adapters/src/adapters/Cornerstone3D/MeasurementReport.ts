@@ -33,6 +33,7 @@ import {
   TEXT_ANNOTATION_POSITION,
 } from './constants';
 import LabelData from './LabelData';
+import { IMAGE_REGION, isScoord } from './withShape';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { getWriterHeader } from '../../utilities/getWriterHeader';
 
@@ -183,7 +184,7 @@ function isSecondaryScoordGroup(group: {
   ValueType?: string;
   ConceptNameCodeSequence?: unknown;
 }): boolean {
-  if (group.ValueType !== 'SCOORD' && group.ValueType !== 'SCOORD3D') {
+  if (!isScoord(group)) {
     return false;
   }
   const conceptNameCodeSequence = group.ConceptNameCodeSequence;
@@ -612,14 +613,21 @@ export default class MeasurementReport {
         this.codeValueMatch(group, FINDING_SITE, FINDING_SITE_OLD)
       ) || [];
     const NUMGroup = NUMGroupForLookup || {
-      ContentSequence: contentSequenceArr.filter(
-        (group) =>
-          group.ValueType === 'SCOORD' || group.ValueType === 'SCOORD3D'
-      ),
+      ContentSequence: contentSequenceArr.filter(isScoord),
     };
 
+    // TID 1410 puts the Image Region alongside the measurements. Prefer a
+    // shape nested under the NUM when present, but not its control points.
+    const hasNestedShape = toArray(NUMGroupForLookup?.ContentSequence).some(
+      (item) => isScoord(item) && !isSecondaryScoordGroup(item)
+    );
+    const imageRegion =
+      !hasNestedShape &&
+      contentSequenceArr.find(
+        (item) => isScoord(item) && this.codeValueMatch(item, IMAGE_REGION)
+      );
     const spatialGroup = this.processSpatialCoordinatesGroup({
-      NUMGroup,
+      NUMGroup: imageRegion ? { ContentSequence: imageRegion } : NUMGroup,
       sopInstanceUIDToImageIdMap,
       metadata,
       findingGroup,
@@ -646,6 +654,7 @@ export default class MeasurementReport {
 
     return {
       ...spatialGroup,
+      NUMGroup,
       is3DMeasurement,
       scoordArgs,
       scoord,
