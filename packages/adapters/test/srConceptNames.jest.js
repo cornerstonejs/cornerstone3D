@@ -73,6 +73,36 @@ it('still imports English concept names without codes', () => {
   expect(importLength(file).TrackingUniqueIdentifier).toBe(uid);
 });
 
+it.each(['CodingSchemeDesignator', 'CodeValue'])(
+  'imports English concepts missing only %s when the other field agrees',
+  (field) => {
+    const { file, findConcept } = lengthReport();
+    const uid = findConcept('112040').UID;
+    for (const code of ['126010', '125007', '112039', '112040']) {
+      delete first(findConcept(code).ConceptNameCodeSequence)[field];
+    }
+
+    expect(importLength(file).TrackingUniqueIdentifier).toBe(uid);
+  }
+);
+
+it.each([
+  ['999999', undefined, 'Tracking Unique Identifier'],
+  [undefined, '99LOCAL', 'Tracking Unique Identifier'],
+  ['112040', undefined, 'Eindeutige Verfolgungskennung'],
+])(
+  'does not infer a tracking UID from %s, %s and %s',
+  (value, scheme, meaning) => {
+    const { file, findConcept } = lengthReport();
+    const concept = first(findConcept('112040').ConceptNameCodeSequence);
+    concept.CodeValue = value;
+    concept.CodingSchemeDesignator = scheme;
+    concept.CodeMeaning = meaning;
+
+    expect(importLength(file).TrackingUniqueIdentifier).toBeUndefined();
+  }
+);
+
 it.each([
   ['CodeValue', '999999'],
   ['CodingSchemeDesignator', '99LOCAL'],

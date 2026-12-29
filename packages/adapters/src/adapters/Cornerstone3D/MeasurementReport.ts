@@ -856,11 +856,17 @@ export default class MeasurementReport {
       const code = { CodingSchemeDesignator: 'DCM', CodeValue: codeValue };
       return (item) => {
         const concept = csUtilities.asArrayFirst(item.ConceptNameCodeSequence);
-        // Code Meaning can be translated. Only fall back to English for uncoded items.
-        if (!concept?.CodeValue && !concept?.CodingSchemeDesignator) {
-          return concept?.CodeMeaning === meaning;
+        if (concept?.CodeValue && concept.CodingSchemeDesignator) {
+          return this.codeValueMatch(item, code);
         }
-        return this.codeValueMatch(item, code);
+        // Legacy reports can omit either field. Accept the English name
+        // only when every code field the report does supply agrees.
+        return (
+          concept?.CodeMeaning === meaning &&
+          (!concept.CodeValue || String(concept.CodeValue) === codeValue) &&
+          (!concept.CodingSchemeDesignator ||
+            concept.CodingSchemeDesignator === code.CodingSchemeDesignator)
+        );
       };
     };
     const { imageId: predecessorImageId } = dataset;
