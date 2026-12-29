@@ -14,12 +14,7 @@ import {
 import type { Types } from '@cornerstonejs/tools';
 
 import CORNERSTONE_3D_TAG from './cornerstone3DTag';
-import {
-  toArray,
-  codeMeaningEquals,
-  copyStudyTags,
-  scoordToWorld,
-} from '../helpers';
+import { toArray, copyStudyTags, scoordToWorld } from '../helpers';
 import Cornerstone3DCodingScheme from './CodingScheme';
 import { copySeriesTags } from '../helpers/copySeriesTags';
 import { toPoint3 } from '../helpers/toPoint3';
@@ -857,21 +852,34 @@ export default class MeasurementReport {
       );
     }
 
-    const REPORT = 'Imaging Measurements';
-    const GROUP = 'Measurement Group';
-    const TRACKING_IDENTIFIER = 'Tracking Identifier';
-    const TRACKING_UNIQUE_IDENTIFIER = 'Tracking Unique Identifier';
+    const matchesDcmConcept = (codeValue: string, meaning: string) => {
+      const code = { CodingSchemeDesignator: 'DCM', CodeValue: codeValue };
+      return (item) => {
+        const concept = csUtilities.asArrayFirst(item.ConceptNameCodeSequence);
+        if (concept?.CodeValue && concept.CodingSchemeDesignator) {
+          return this.codeValueMatch(item, code);
+        }
+        // Legacy reports can omit either field. Accept the English name
+        // only when every code field the report does supply agrees.
+        return (
+          concept?.CodeMeaning === meaning &&
+          (!concept.CodeValue || String(concept.CodeValue) === codeValue) &&
+          (!concept.CodingSchemeDesignator ||
+            concept.CodingSchemeDesignator === code.CodingSchemeDesignator)
+        );
+      };
+    };
     const { imageId: predecessorImageId } = dataset;
 
     // Identify the Imaging Measurements
     const imagingMeasurementContent = toArray(dataset.ContentSequence).find(
-      codeMeaningEquals(REPORT)
+      matchesDcmConcept('126010', 'Imaging Measurements')
     );
 
     // Retrieve the Measurements themselves
     const measurementGroups = toArray(
       imagingMeasurementContent.ContentSequence
-    ).filter(codeMeaningEquals(GROUP));
+    ).filter(matchesDcmConcept('125007', 'Measurement Group'));
 
     // For each of the supported measurement types, compute the measurement data
     const measurementData = {};
@@ -883,18 +891,14 @@ export default class MeasurementReport {
         );
 
         const trackingIdentifierGroup = measurementGroupContentSequence.find(
-          (contentItem) =>
-            contentItem.ConceptNameCodeSequence.CodeMeaning ===
-            TRACKING_IDENTIFIER
+          matchesDcmConcept('112039', 'Tracking Identifier')
         );
 
         const { TextValue: trackingIdentifierValue } = trackingIdentifierGroup;
 
         const trackingUniqueIdentifierGroup =
           measurementGroupContentSequence.find(
-            (contentItem) =>
-              contentItem.ConceptNameCodeSequence.CodeMeaning ===
-              TRACKING_UNIQUE_IDENTIFIER
+            matchesDcmConcept('112040', 'Tracking Unique Identifier')
           );
 
         const trackingUniqueIdentifierValue =
