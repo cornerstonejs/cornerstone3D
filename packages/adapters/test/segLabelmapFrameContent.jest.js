@@ -298,6 +298,80 @@ describe('LABELMAP SEG export Frame Content', () => {
 });
 
 describe('BINARY SEG export Frame Content', () => {
+  it('writes the Pixel Measures of each source slice in segment order', () => {
+    const stack = makeReferencedStack(SLICE_COUNT, {
+      pixelSpacingForSlice: (slice) => (slice === 3 ? [0.4, 0.7] : [1, 1]),
+      sliceThicknessForSlice: (slice) => (slice === 3 ? 2 : 5),
+    });
+    const { dataset: generated } = generateSegmentation(
+      stack.images,
+      buildLabelmap3D(SLICE_COUNT, { 3: MULTI_LABEL, 8: SHAPE_A }),
+      stack.metadataProvider
+    );
+    const dataset = writeAndRead(generated);
+
+    // Segment 1 on both slices, then segment 2 on slice 3 again.
+    expect(frameZ(dataset)).toEqual([3, 8, 3]);
+    expect(sharedGroup(dataset)?.PixelMeasuresSequence).toBeUndefined();
+    expect(
+      asList(dataset.PerFrameFunctionalGroupsSequence).map((group) => {
+        const measures = firstItem(group.PixelMeasuresSequence);
+        return [
+          measures.PixelSpacing.map(Number),
+          Number(measures.SliceThickness),
+        ];
+      })
+    ).toEqual([
+      [[0.4, 0.7], 2],
+      [[1, 1], 5],
+      [[0.4, 0.7], 2],
+    ]);
+  });
+
+  it('shares Pixel Measures from the segmented slices only', () => {
+    const stack = makeReferencedStack(SLICE_COUNT, {
+      pixelSpacingForSlice: (slice) => (slice === 3 ? [0.4, 0.7] : [1, 1]),
+      sliceThicknessForSlice: () => 2,
+    });
+    const { dataset: generated } = generateSegmentation(
+      stack.images,
+      buildLabelmap3D(SLICE_COUNT, { 3: MULTI_LABEL }),
+      stack.metadataProvider
+    );
+    const dataset = writeAndRead(generated);
+    const measures = firstItem(sharedGroup(dataset).PixelMeasuresSequence);
+
+    expect(measures.PixelSpacing.map(Number)).toEqual([0.4, 0.7]);
+    expect(sliceThickness(dataset)).toBe(2);
+    asList(dataset.PerFrameFunctionalGroupsSequence).forEach((group) => {
+      expect(group.PixelMeasuresSequence).toBeUndefined();
+    });
+  });
+
+  it('keeps the derived value only for the missing source measure', () => {
+    const stack = makeReferencedStack(SLICE_COUNT, {
+      positionForSlice: (slice) => [0, 0, 1.5 * slice],
+      pixelSpacingForSlice: (slice) => (slice === 3 ? undefined : [0.6, 0.8]),
+      sliceThicknessForSlice: (slice) => (slice === 8 ? undefined : 2),
+    });
+    const { dataset: generated } = generateSegmentation(
+      stack.images,
+      buildLabelmap3D(SLICE_COUNT, { 3: SHAPE_A, 8: SHAPE_A }),
+      stack.metadataProvider
+    );
+    const dataset = writeAndRead(generated);
+
+    // Slice 3 needs the derived spacing, slice 8 the distance between planes.
+    expect(sharedGroup(dataset)?.PixelMeasuresSequence).toBeUndefined();
+    const [a, b] = asList(dataset.PerFrameFunctionalGroupsSequence).map(
+      (group) => firstItem(group.PixelMeasuresSequence)
+    );
+    expect(a.PixelSpacing.map(Number)).toEqual([0.6, 0.8]);
+    expect(Number(a.SliceThickness)).toBe(2);
+    expect(b.PixelSpacing.map(Number)).toEqual([0.6, 0.8]);
+    expect(Number(b.SliceThickness)).toBe(1.5);
+  });
+
   it('keeps the segment-then-position dimensions dcmjs writes', () => {
     const stack = makeReferencedStack(SLICE_COUNT, { zDirection: -1 });
     const { dataset: generated } = generateSegmentation(

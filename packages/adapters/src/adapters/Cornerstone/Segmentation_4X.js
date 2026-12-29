@@ -161,10 +161,10 @@ function segmentsPresentInFrame(pixelData) {
  * @param metadata - A metadata provider for the `imageId` of each image.
  *
  * With `images` and `metadata`, each SEG frame gets the source reference, the
- * position and the orientation of its own source image. dcmjs gives a frame
- * the position of the referenced multiframe frame with the same index, but it
- * sorts that multiframe by position, so for a stack in the other scan
- * direction the frame gets the position of the mirrored slice. dcmjs also
+ * position, orientation and pixel measures of its own source image. dcmjs
+ * gives a frame the position of the referenced multiframe frame with the
+ * same index, but sorts that multiframe by position, so for a stack in the
+ * other scan direction the frame gets the mirrored slice's position. It also
  * writes one shared orientation, from one source image. A frame without a
  * source SOP Instance UID throws, so that the per-frame groups always match
  * the PixelData frames. Without `images` or `metadata`, as from the legacy
@@ -298,12 +298,29 @@ export function fillSegmentation(
       images,
       metadata
     );
+    // dcmjs uses one source's Pixel Spacing and the gap between planes as
+    // Slice Thickness. Keep its values only where the source has none.
+    const shared = toArray(
+      segmentation.dataset.SharedFunctionalGroupsSequence
+    )[0];
+    const derived = toArray(shared?.PixelMeasuresSequence)[0];
     // Read each source image one time, also when it holds many segments.
     const sources = new Map();
     const getSource = (sourceFrameIndex) => {
       if (!sources.has(sourceFrameIndex)) {
+        const frame = getSourceFrame(images[sourceFrameIndex], metadata, true);
+        const measures = { ...derived };
+        if (frame.pixelSpacing) {
+          measures.PixelSpacing = frame.pixelSpacing;
+        }
+        if (frame.sliceThickness !== undefined) {
+          measures.SliceThickness = frame.sliceThickness;
+        }
         sources.set(sourceFrameIndex, {
-          ...getSourceFrame(images[sourceFrameIndex], metadata),
+          ...frame,
+          pixelMeasuresSequence: Object.keys(measures).length
+            ? measures
+            : undefined,
           sourceImageSequenceItem: sourceImageSequenceItems[sourceFrameIndex],
         });
       }
@@ -311,9 +328,8 @@ export function fillSegmentation(
     };
 
     const perFrameInputs = frameDescriptors.map((desc) => {
-      const { position, sourceImageSequenceItem } = getSource(
-        desc.sourceFrameIndex
-      );
+      const { position, pixelMeasuresSequence, sourceImageSequenceItem } =
+        getSource(desc.sourceFrameIndex);
 
       // Throw, so that the per-frame groups always match the PixelData frames.
       if (!sourceImageSequenceItem?.ReferencedSOPInstanceUID) {
@@ -328,6 +344,7 @@ export function fillSegmentation(
       return {
         referencedSegmentNumber: desc.referencedSegmentNumber,
         sourceImageSequenceItem,
+        pixelMeasuresSequence,
         planePositionSequence: position
           ? { ImagePositionPatient: position }
           : undefined,
