@@ -298,6 +298,56 @@ describe('LABELMAP SEG export Frame Content', () => {
 });
 
 describe('BINARY SEG export Frame Content', () => {
+  it('writes the Pixel Measures of each source slice in segment order', () => {
+    const stack = makeReferencedStack(SLICE_COUNT, {
+      pixelSpacingForSlice: (slice) => (slice === 3 ? [0.4, 0.7] : [1, 1]),
+      sliceThicknessForSlice: (slice) => (slice === 3 ? 2 : 5),
+    });
+    const { dataset: generated } = generateSegmentation(
+      stack.images,
+      buildLabelmap3D(SLICE_COUNT, { 3: MULTI_LABEL, 8: SHAPE_A }),
+      stack.metadataProvider
+    );
+    const dataset = writeAndRead(generated);
+
+    // Segment 1 on both slices, then segment 2 on slice 3 again.
+    expect(frameZ(dataset)).toEqual([3, 8, 3]);
+    expect(sharedGroup(dataset)?.PixelMeasuresSequence).toBeUndefined();
+    expect(
+      asList(dataset.PerFrameFunctionalGroupsSequence).map((group) => {
+        const measures = firstItem(group.PixelMeasuresSequence);
+        return [
+          measures.PixelSpacing.map(Number),
+          Number(measures.SliceThickness),
+        ];
+      })
+    ).toEqual([
+      [[0.4, 0.7], 2],
+      [[1, 1], 5],
+      [[0.4, 0.7], 2],
+    ]);
+  });
+
+  it('shares Pixel Measures from the segmented slices only', () => {
+    const stack = makeReferencedStack(SLICE_COUNT, {
+      pixelSpacingForSlice: (slice) => (slice === 3 ? [0.4, 0.7] : [1, 1]),
+      sliceThicknessForSlice: () => 2,
+    });
+    const { dataset: generated } = generateSegmentation(
+      stack.images,
+      buildLabelmap3D(SLICE_COUNT, { 3: MULTI_LABEL }),
+      stack.metadataProvider
+    );
+    const dataset = writeAndRead(generated);
+    const measures = firstItem(sharedGroup(dataset).PixelMeasuresSequence);
+
+    expect(measures.PixelSpacing.map(Number)).toEqual([0.4, 0.7]);
+    expect(sliceThickness(dataset)).toBe(2);
+    asList(dataset.PerFrameFunctionalGroupsSequence).forEach((group) => {
+      expect(group.PixelMeasuresSequence).toBeUndefined();
+    });
+  });
+
   it('keeps the segment-then-position dimensions dcmjs writes', () => {
     const stack = makeReferencedStack(SLICE_COUNT, { zDirection: -1 });
     const { dataset: generated } = generateSegmentation(

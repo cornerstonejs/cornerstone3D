@@ -209,6 +209,41 @@ export function normalizeSharedFunctionalGroupsSequence(dataset) {
   }
 }
 
+const PIXEL_MEASURE_KEYS = [
+  'PixelSpacing',
+  'SliceThickness',
+  'SpacingBetweenSlices',
+];
+
+/**
+ * A functional group macro belongs either in the shared group or in the
+ * per-frame groups (PS3.3 C.7.6.16). Compare the exported frames only.
+ */
+function sharePixelMeasures(shared, frames) {
+  const first = frames.find(
+    (frame) => frame.pixelMeasuresSequence
+  )?.pixelMeasuresSequence;
+  if (!first) {
+    return false;
+  }
+
+  const same = frames.every(({ pixelMeasuresSequence }) =>
+    PIXEL_MEASURE_KEYS.every((key) => {
+      const value = pixelMeasuresSequence?.[key];
+      return (
+        value === first[key] ||
+        metadataUtilities.isEqual(value, first[key], GEOMETRY_TOLERANCE)
+      );
+    })
+  );
+  if (same) {
+    shared.PixelMeasuresSequence = first;
+  } else {
+    delete shared.PixelMeasuresSequence;
+  }
+  return same;
+}
+
 /**
  * @param {object} dataset - SEG dataset
  * @param {Array<{
@@ -237,6 +272,10 @@ export function applyPerFrameFunctionalGroups(dataset, frames) {
     (frame) => frame?.sourceImageSequenceItem?.ReferencedSOPInstanceUID
   );
 
+  const sharedMeasures = sharePixelMeasures(
+    dataset.SharedFunctionalGroupsSequence,
+    validFrames
+  );
   const existing = dataset.PerFrameFunctionalGroupsSequence;
   const existingList = Array.isArray(existing) ? existing : [];
 
@@ -271,7 +310,9 @@ export function applyPerFrameFunctionalGroups(dataset, frames) {
     if (frame.planePositionSequence) {
       group.PlanePositionSequence = frame.planePositionSequence;
     }
-    if (frame.pixelMeasuresSequence) {
+    if (sharedMeasures) {
+      delete group.PixelMeasuresSequence;
+    } else if (frame.pixelMeasuresSequence) {
       group.PixelMeasuresSequence = frame.pixelMeasuresSequence;
     }
     if (frame.frameContent) {

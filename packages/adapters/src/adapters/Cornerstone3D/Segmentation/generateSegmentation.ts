@@ -375,16 +375,8 @@ function getSourceSliceSpacings(
   });
 }
 
-const PIXEL_MEASURE_KEYS = [
-  'PixelSpacing',
-  'SliceThickness',
-  'SpacingBetweenSlices',
-];
-
-const isSameMeasure = (a, b) => a === b || isEqual(a, b, GEOMETRY_TOLERANCE);
-
 /**
- * Sets the Pixel Measures of a LABELMAP SEG from the source images. The
+ * Gets the Pixel Measures of a LABELMAP SEG from the source images. The
  * normalizer takes Pixel Spacing from the first source image only, and takes
  * Slice Thickness and Spacing Between Slices from the gap between the first
  * two exported frames. That gap is 0 for one frame, and too large when the
@@ -399,20 +391,16 @@ const isSameMeasure = (a, b) => a === b || isEqual(a, b, GEOMETRY_TOLERANCE);
  *   spacing is undefined, the export logs a warning and omits the attribute,
  *   because a wrong spacing misplaces the frames in a reader.
  *
- * When all frames have the same Pixel Measures, the shared group holds them.
- * Otherwise the per-frame groups hold them, because a macro is never in both
- * groups (PS3.3 C.7.6.16).
- *
- * @returns The per-frame Pixel Measures, or undefined when the shared group
- *   holds them.
+ * @returns The Pixel Measures of each frame, shared when possible by
+ *   applyPerFrameFunctionalGroups.
  */
-function applyLabelmapPixelMeasures(
+function getLabelmapPixelMeasures(
   dataset,
   frames: SourceFrame[],
   frameOrientations: number[],
   sliceSpacings: Array<number | undefined>,
   includeSliceSpacing: boolean
-): Array<Record<string, unknown>> | undefined {
+): Array<Record<string, unknown>> {
   const shared = dataset.SharedFunctionalGroupsSequence;
   const {
     SliceThickness: _thickness,
@@ -453,16 +441,6 @@ function applyLabelmapPixelMeasures(
     );
   }
 
-  const [first] = pixelMeasures;
-  const same = pixelMeasures.every((measures) =>
-    PIXEL_MEASURE_KEYS.every((key) => isSameMeasure(measures[key], first[key]))
-  );
-  if (same) {
-    shared.PixelMeasuresSequence = first;
-    return undefined;
-  }
-
-  delete shared.PixelMeasuresSequence;
   return pixelMeasures;
 }
 
@@ -638,7 +616,7 @@ function fillLabelmapSegmentation(
     frames.some(({ sliceThickness }) => sliceThickness === undefined)
       ? getSourceSliceSpacings(sourceImages, metadata, orientations, normals)
       : [];
-  const perFramePixelMeasures = applyLabelmapPixelMeasures(
+  const perFramePixelMeasures = getLabelmapPixelMeasures(
     dataset,
     frames,
     frameOrientations,
@@ -655,7 +633,7 @@ function fillLabelmapSegmentation(
     frames.map(({ position, sourceImageSequenceItem }, index) => ({
       sourceImageSequenceItem,
       planePositionSequence: { ImagePositionPatient: position },
-      pixelMeasuresSequence: perFramePixelMeasures?.[index],
+      pixelMeasuresSequence: perFramePixelMeasures[index],
       frameContent: frameContents[index],
     }))
   );
