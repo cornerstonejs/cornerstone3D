@@ -96,11 +96,10 @@ function getSourceFrame(
 
 /** The Image Position (Patient) of a frame, from its own or the shared group. */
 function getFramePosition(multiframe, PerFrameFunctionalGroups) {
+  const shared = toArray(multiframe.SharedFunctionalGroupsSequence)[0];
   const planePosition =
     toArray(PerFrameFunctionalGroups?.PlanePositionSequence)[0] ||
-    toArray(
-      multiframe.SharedFunctionalGroupsSequence?.PlanePositionSequence
-    )[0];
+    toArray(shared?.PlanePositionSequence)[0];
   return toFiniteVector(planePosition?.ImagePositionPatient, 3);
 }
 

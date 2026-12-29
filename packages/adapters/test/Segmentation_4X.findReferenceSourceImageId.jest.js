@@ -169,6 +169,29 @@ describe('findReferenceSourceImageId', () => {
         },
       }),
     ],
+    [
+      'a per-frame single-item',
+      (item) => ({
+        PerFrameFunctionalGroupsSequence: [
+          {
+            DerivationImageSequence: derivation(item),
+            PlanePositionSequence: { ImagePositionPatient: ['0', '0', '2'] },
+          },
+        ],
+      }),
+    ],
+    [
+      'a shared single-item',
+      (item) => ({
+        PerFrameFunctionalGroupsSequence: [{}],
+        SharedFunctionalGroupsSequence: [
+          {
+            DerivationImageSequence: derivation(item),
+            PlanePositionSequence: { ImagePositionPatient: [0, 0, 2] },
+          },
+        ],
+      }),
+    ],
   ])(
     'prefers the geometry match over %s reference to a multi-frame source with no frame number',
     (_, groups) => {
