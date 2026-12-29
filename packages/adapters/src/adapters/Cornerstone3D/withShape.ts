@@ -4,13 +4,13 @@ import { toArray } from '../helpers';
 const { Polyline, Circle, Ellipse } = utilities.TID300;
 
 /** TID 1410: the region of a planar ROI measurement group. */
-const IMAGE_REGION = {
+export const IMAGE_REGION = {
   CodeValue: '111030',
   CodingSchemeDesignator: 'DCM',
   CodeMeaning: 'Image Region',
 };
 
-const isScoord = (item) =>
+export const isScoord = (item) =>
   item?.ValueType === 'SCOORD' || item?.ValueType === 'SCOORD3D';
 
 /** The shape as dcmjs writes it: INFERRED FROM, under a NUM or at the top. */
