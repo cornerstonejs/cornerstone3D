@@ -348,6 +348,30 @@ describe('BINARY SEG export Frame Content', () => {
     });
   });
 
+  it('keeps the derived value only for the missing source measure', () => {
+    const stack = makeReferencedStack(SLICE_COUNT, {
+      positionForSlice: (slice) => [0, 0, 1.5 * slice],
+      pixelSpacingForSlice: (slice) => (slice === 3 ? undefined : [0.6, 0.8]),
+      sliceThicknessForSlice: (slice) => (slice === 8 ? undefined : 2),
+    });
+    const { dataset: generated } = generateSegmentation(
+      stack.images,
+      buildLabelmap3D(SLICE_COUNT, { 3: SHAPE_A, 8: SHAPE_A }),
+      stack.metadataProvider
+    );
+    const dataset = writeAndRead(generated);
+
+    // Slice 3 needs the derived spacing, slice 8 the distance between planes.
+    expect(sharedGroup(dataset)?.PixelMeasuresSequence).toBeUndefined();
+    const [a, b] = asList(dataset.PerFrameFunctionalGroupsSequence).map(
+      (group) => firstItem(group.PixelMeasuresSequence)
+    );
+    expect(a.PixelSpacing.map(Number)).toEqual([0.6, 0.8]);
+    expect(Number(a.SliceThickness)).toBe(2);
+    expect(b.PixelSpacing.map(Number)).toEqual([0.6, 0.8]);
+    expect(Number(b.SliceThickness)).toBe(1.5);
+  });
+
   it('keeps the segment-then-position dimensions dcmjs writes', () => {
     const stack = makeReferencedStack(SLICE_COUNT, { zDirection: -1 });
     const { dataset: generated } = generateSegmentation(
