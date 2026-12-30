@@ -271,7 +271,7 @@ class LabelTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element, currentPoints } = eventDetail;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,

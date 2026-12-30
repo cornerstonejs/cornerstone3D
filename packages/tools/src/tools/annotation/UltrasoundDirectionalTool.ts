@@ -231,7 +231,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const { element } = eventDetail;
     const { data } = annotation;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,

@@ -337,7 +337,7 @@ class ProbeTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,

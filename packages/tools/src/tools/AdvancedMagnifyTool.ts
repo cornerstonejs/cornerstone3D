@@ -242,7 +242,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
 
     const annotation: AdvancedMagnifyAnnotation = {
       annotationUID,
-      highlighted: false,
+      highlighted: true,
       invalidated: true,
       metadata: {
         toolName: this.getToolName(),
@@ -359,7 +359,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,
@@ -389,7 +389,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const { element } = eventDetail;
     const { data } = annotation;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const { points } = data.handles;
     const handleIndex = points.findIndex((p) => p === handle);

@@ -278,7 +278,7 @@ class AngleTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,
@@ -312,7 +312,7 @@ class AngleTool extends AnnotationTool {
     const { element } = eventDetail;
     const { data } = annotation;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     let movingTextBox = false;
     let handleIndex;

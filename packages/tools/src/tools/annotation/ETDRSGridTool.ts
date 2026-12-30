@@ -120,7 +120,7 @@ class ETDRSGridTool extends AnnotationTool {
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
 
     const annotation = {
-      highlighted: false,
+      highlighted: true,
       invalidated: true,
       metadata: {
         toolName: this.getToolName(),
@@ -235,7 +235,7 @@ class ETDRSGridTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,
@@ -266,7 +266,7 @@ class ETDRSGridTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    annotation.highlighted = false;
+    annotation.highlighted = true;
 
     // Find viewports to render on drag.
     const viewportIdsToRender = getViewportIdsWithToolToRender(

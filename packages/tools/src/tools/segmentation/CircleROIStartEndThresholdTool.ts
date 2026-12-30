@@ -202,7 +202,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     }
 
     const annotation: CircleROIStartEndThresholdAnnotation = {
-      highlighted: false,
+      highlighted: true,
       invalidated: true,
       metadata: {
         toolName: this.getToolName(),
