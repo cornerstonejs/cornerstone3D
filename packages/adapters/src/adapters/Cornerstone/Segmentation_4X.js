@@ -1015,9 +1015,10 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  *   2. The top-level `SourceImageSequence`, only when the per-frame group has
  *      no `DerivationImageSequence`, and only when the item count equals
  *      `NumberOfFrames` (one item for each frame, by position).
- *   3. The geometry match (`ReferencedSeriesSequence` and the per-frame
+ *   3. A shared derivation identifying one explicit source frame.
+ *   4. The geometry match (`ReferencedSeriesSequence` and the per-frame
  *      or shared `PlanePositionSequence`).
- *   4. A reference that applies to every frame: the shared
+ *   5. A remaining reference that applies to every frame: the shared
  *      `DerivationImageSequence` reference (see
  *      `getSourceImageSequenceItemByPosition`), or one top-level
  *      `SourceImageSequence` item. It comes after the geometry match, because
@@ -1098,6 +1099,26 @@ export function findReferenceSourceImageId(
     );
   }
 
+  let sharedItem;
+  if (imageId === undefined) {
+    sharedItem = getSharedSourceImageSequenceItem(multiframe, frameSegment);
+    // Several source frames can occupy the same plane. Only a single
+    // explicit frame number can disambiguate them before geometry matching.
+    const frames = sharedItem?.ReferencedFrameNumber;
+    const frame = Number(csUtilities.asArrayFirst(frames));
+    if (
+      (!Array.isArray(frames) || frames.length === 1) &&
+      Number.isInteger(frame) &&
+      frame > 0 &&
+      !isFrameUnidentified(sharedItem, sopUIDImageIdIndexMap)
+    ) {
+      imageId = getImageIdOfSourceImageBySourceImageSequence(
+        sharedItem,
+        sopUIDImageIdIndexMap
+      );
+    }
+  }
+
   if (imageId === undefined && ReferencedSeriesSequence) {
     const ReferencedSeriesInstanceUID = csUtilities.asArrayFirst(
       ReferencedSeriesSequence
@@ -1115,7 +1136,6 @@ export function findReferenceSourceImageId(
   }
 
   if (imageId === undefined) {
-    let sharedItem = getSharedSourceImageSequenceItem(multiframe, frameSegment);
     // One top-level item for several frames applies to every frame, as a
     // shared item does, so it also comes after the geometry match.
     if (!sharedItem && topLevelItems?.length === 1) {
