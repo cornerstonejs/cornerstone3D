@@ -964,7 +964,17 @@ class SplineROITool extends ContourSegmentationBaseTool {
       activeHandleCanvasCoords = [canvasCoordinates[activeHandleIndex]];
     }
 
-    if (activeHandleCanvasCoords || newAnnotation || highlighted) {
+    // Editing no longer sets `highlighted`, so check the edit data as well to
+    // keep the control points visible while the annotation is dragged.
+    const isBeingEdited =
+      this.editData?.annotation?.annotationUID === annotationUID;
+
+    if (
+      activeHandleCanvasCoords ||
+      newAnnotation ||
+      highlighted ||
+      isBeingEdited
+    ) {
       const handleGroupUID = '0';
 
       // Move this call to the base class (contour seg) in the near future
