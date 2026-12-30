@@ -21,7 +21,10 @@ import {
   getReferencedSourceImageSequenceItems,
   setPlaneOrientations,
 } from '../Cornerstone3D/Segmentation/perFrameFunctionalGroups';
-import { getSourceFrame } from '../Cornerstone3D/Segmentation/sourceFrame';
+import {
+  getFramePosition,
+  getSourceFrame,
+} from '../Cornerstone3D/Segmentation/sourceFrame';
 import {
   encodeFramesToTransferSyntax,
   getBitmapFramesFromDataset,
@@ -1012,9 +1015,10 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  *   2. The top-level `SourceImageSequence`, only when the per-frame group has
  *      no `DerivationImageSequence`, and only when the item count equals
  *      `NumberOfFrames` (one item for each frame, by position).
- *   3. The geometry match (`ReferencedSeriesSequence` and the per-frame
- *      `PlanePositionSequence`).
- *   4. A reference that applies to every frame: the shared
+ *   3. A shared derivation identifying one explicit source frame.
+ *   4. The geometry match (`ReferencedSeriesSequence` and the per-frame
+ *      or shared `PlanePositionSequence`).
+ *   5. A remaining reference that applies to every frame: the shared
  *      `DerivationImageSequence` reference (see
  *      `getSourceImageSequenceItemByPosition`), or one top-level
  *      `SourceImageSequence` item. It comes after the geometry match, because
@@ -1095,16 +1099,30 @@ export function findReferenceSourceImageId(
     );
   }
 
-  if (
-    imageId === undefined &&
-    ReferencedSeriesSequence &&
-    PerFrameFunctionalGroup
-  ) {
-    const referencedSeriesSequence = Array.isArray(ReferencedSeriesSequence)
-      ? ReferencedSeriesSequence[0]
-      : ReferencedSeriesSequence;
-    const ReferencedSeriesInstanceUID =
-      referencedSeriesSequence.SeriesInstanceUID;
+  let sharedItem;
+  if (imageId === undefined) {
+    sharedItem = getSharedSourceImageSequenceItem(multiframe, frameSegment);
+    // Several source frames can occupy the same plane. Only a single
+    // explicit frame number can disambiguate them before geometry matching.
+    const frames = sharedItem?.ReferencedFrameNumber;
+    const frame = Number(csUtilities.asArrayFirst(frames));
+    if (
+      (!Array.isArray(frames) || frames.length === 1) &&
+      Number.isInteger(frame) &&
+      frame > 0 &&
+      !isFrameUnidentified(sharedItem, sopUIDImageIdIndexMap)
+    ) {
+      imageId = getImageIdOfSourceImageBySourceImageSequence(
+        sharedItem,
+        sopUIDImageIdIndexMap
+      );
+    }
+  }
+
+  if (imageId === undefined && ReferencedSeriesSequence) {
+    const ReferencedSeriesInstanceUID = csUtilities.asArrayFirst(
+      ReferencedSeriesSequence
+    )?.SeriesInstanceUID;
 
     imageId = getImageIdOfSourceImagebyGeometry(
       ReferencedSeriesInstanceUID,
@@ -1112,12 +1130,12 @@ export function findReferenceSourceImageId(
       PerFrameFunctionalGroup,
       imageIds,
       metadataProvider,
-      tolerance
+      tolerance,
+      multiframe
     );
   }
 
   if (imageId === undefined) {
-    let sharedItem = getSharedSourceImageSequenceItem(multiframe, frameSegment);
     // One top-level item for several frames applies to every frame, as a
     // shared item does, so it also comes after the geometry match.
     if (!sharedItem && topLevelItems?.length === 1) {
@@ -1860,8 +1878,9 @@ function isMultiframeImage(imageMetadata) {
  * @param  {String}    FrameOfReferenceUID            Frame of reference.
  * @param  {Object}    PerFrameFunctionalGroup        Sequence describing segmentation reference attributes per frame.
  * @param  {String[]}  imageIds                       A list of imageIds.
- * @param  {Object}    sopUIDImageIdIndexMap          A map of SOPInstanceUIDs to imageIds.
- * @param  {number}    tolerance                      The tolerance parameter
+ * @param  {Object}    metadataProvider               The source image metadata provider.
+ * @param  {number}    tolerance                      The tolerance parameter.
+ * @param  {Object}    [multiframe]                   The dataset when the plane position is shared.
  *
  * @return {String}                                   The corresponding imageId.
  */
@@ -1871,18 +1890,18 @@ export function getImageIdOfSourceImagebyGeometry(
   PerFrameFunctionalGroup,
   imageIds,
   metadataProvider,
-  tolerance
+  tolerance,
+  multiframe = {}
 ) {
-  if (
-    !ReferencedSeriesInstanceUID ||
-    !PerFrameFunctionalGroup.PlanePositionSequence?.[0]?.ImagePositionPatient
-  ) {
+  // Resolve the same position for selecting a slice and placing its pixels.
+  const segFramePosition = getFramePosition(
+    multiframe,
+    PerFrameFunctionalGroup
+  );
+  if (!ReferencedSeriesInstanceUID || !segFramePosition) {
     return undefined;
   }
 
-  const segFramePosition = metadataUtilities.toNumber(
-    PerFrameFunctionalGroup.PlanePositionSequence[0].ImagePositionPatient
-  );
   const candidates = [];
 
   for (let imageId of imageIds) {

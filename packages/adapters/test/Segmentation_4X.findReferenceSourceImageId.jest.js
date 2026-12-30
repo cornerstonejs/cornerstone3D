@@ -146,6 +146,46 @@ describe('findReferenceSourceImageId', () => {
     });
   });
 
+  it('prefers an explicit shared frame when two frames share a plane', () => {
+    const frameIds = [1, 2].map((n) => `${idOf('sop.mf')}/frames/${n}`);
+    const position = [0, 0, 2];
+    const multiframe = {
+      FrameOfReferenceUID: 'for.1',
+      ReferencedSeriesSequence: { SeriesInstanceUID: 'series.1' },
+      PerFrameFunctionalGroupsSequence: [{}],
+      SharedFunctionalGroupsSequence: [
+        {
+          DerivationImageSequence: derivation({
+            ...ref('sop.mf'),
+            ReferencedFrameNumber: 2,
+          }),
+          PlanePositionSequence: { ImagePositionPatient: position },
+        },
+      ],
+    };
+    const metadataProvider = {
+      get: (type) =>
+        type === 'instance'
+          ? {
+              FrameOfReferenceUID: 'for.1',
+              SeriesInstanceUID: 'series.1',
+              NumberOfFrames: 2,
+            }
+          : { imagePositionPatient: position },
+    };
+
+    expect(
+      findReferenceSourceImageId(
+        multiframe,
+        0,
+        frameIds,
+        metadataProvider,
+        1e-3,
+        { 'sop.mf': frameIds }
+      )
+    ).toBe(frameIds[1]);
+  });
+
   it.each([
     [
       'a per-frame',
@@ -167,6 +207,29 @@ describe('findReferenceSourceImageId', () => {
         SharedFunctionalGroupsSequence: {
           DerivationImageSequence: derivation(item),
         },
+      }),
+    ],
+    [
+      'a per-frame single-item',
+      (item) => ({
+        PerFrameFunctionalGroupsSequence: [
+          {
+            DerivationImageSequence: derivation(item),
+            PlanePositionSequence: { ImagePositionPatient: ['0', '0', '2'] },
+          },
+        ],
+      }),
+    ],
+    [
+      'a shared single-item',
+      (item) => ({
+        PerFrameFunctionalGroupsSequence: [{}],
+        SharedFunctionalGroupsSequence: [
+          {
+            DerivationImageSequence: derivation(item),
+            PlanePositionSequence: { ImagePositionPatient: [0, 0, 2] },
+          },
+        ],
       }),
     ],
   ])(

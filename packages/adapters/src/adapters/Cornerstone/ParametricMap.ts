@@ -198,7 +198,8 @@ function insertPixelDataPlanar(
         PerFrameFunctionalGroupsSequence[i],
         imageIds,
         metadataProvider,
-        tolerance
+        tolerance,
+        multiframe
       );
     }
 

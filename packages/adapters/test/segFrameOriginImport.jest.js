@@ -671,6 +671,33 @@ describe('importing a BINARY SEG in chunks', () => {
 });
 
 describe('importing a translated BINARY SEG with overlapping segments', () => {
+  it('finds both layers by shared plane position without a source SOP reference', async () => {
+    const [, segRow, segColumn] = IN_PLANE_ORIENTATIONS[0];
+    const geometry = segGeometry(segRow, segColumn, [0, 0]);
+    const { result, layers } = await importSeg(
+      buildSeg({
+        segmentationType: 'BINARY',
+        geometry,
+        segRow,
+        segColumn,
+        binaryFrames: [
+          [1, Uint8Array.from([1, 1, 0, 0, 0, 0])],
+          [2, Uint8Array.from([0, 1, 1, 0, 0, 0])],
+        ],
+        positionIn: 'shared',
+        referenceBy: 'geometry',
+      })
+    );
+
+    expect(result.overlappingSegments).toBe(true);
+    expect(result.segmentsOnFrame[0]).toBeUndefined();
+    expect(result.segmentsOnFrame[TARGET_SLICE]).toEqual([1, 2]);
+    expect(layers.map((slice) => slice(TARGET_SLICE))).toEqual([
+      [1, 1, 0, 0, 0, 0],
+      [0, 2, 2, 0, 0, 0],
+    ]);
+  });
+
   it.each(
     SOURCE_FRAMES.flatMap(([sourceName, sourceFrame]) =>
       IN_PLANE_ORIENTATIONS.map(([name, segRow, segColumn]) => [
