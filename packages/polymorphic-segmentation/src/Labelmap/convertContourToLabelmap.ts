@@ -184,7 +184,8 @@ export async function convertContourToStackLabelmap(
 
     // Define direction and spacing
     const direction = [...rowCosineVec, ...colCosineVec, ...scanAxisNormal];
-    const spacing = [rowPixelSpacing, columnPixelSpacing, 1];
+    // The first axis runs along a row, so its step is the space between columns.
+    const spacing = [columnPixelSpacing, rowPixelSpacing, 1];
 
     // Set origin
     const origin = imagePositionPatient;
