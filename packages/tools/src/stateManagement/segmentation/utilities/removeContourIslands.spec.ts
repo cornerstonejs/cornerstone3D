@@ -178,6 +178,29 @@ describe('removeContourIslands', () => {
     expect(removeIslands({ threshold: 3 })).toEqual([]);
   });
 
+  it('keeps straight open contours', () => {
+    setView(AXIAL);
+    const lines: Record<string, Types.Point3> = {
+      alongX: [10, 0, 0],
+      alongY: [0, 10, 0],
+      diagonal: [10, 10, 0],
+    };
+    Object.entries(lines).forEach(([uid, [x, y, z]]) =>
+      addContour(
+        uid,
+        [
+          [0, 0, 0],
+          [x, y, z],
+          [2 * x, 2 * y, 2 * z],
+        ],
+        AXIAL,
+        { closed: false }
+      )
+    );
+
+    expect(removeIslands({ threshold: 3 })).toEqual([]);
+  });
+
   it('removes a contour with no area', () => {
     setView(AXIAL);
     const point: Types.Point3 = [5, 5, 5];

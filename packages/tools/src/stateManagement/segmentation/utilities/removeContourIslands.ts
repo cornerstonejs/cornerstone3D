@@ -66,7 +66,11 @@ export default function removeContourIslands(
     return;
   }
 
-  const keys = Array.from(polylinesMap.keys());
+  // Skip open contours here: a straight one can look closed after the projection
+  const keys = Array.from(polylinesMap.keys()).filter(
+    (key) =>
+      (getAnnotation(key) as ContourSegmentationAnnotation).data.contour.closed
+  );
   const polylines = keys.map((key) =>
     convertPolylineToPlaneSpace(polylinesMap.get(key))
   );
