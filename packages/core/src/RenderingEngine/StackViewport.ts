@@ -2830,6 +2830,9 @@ class StackViewport extends Viewport {
         previousViewport
       );
 
+      // The Modality LUT, or its absence, belongs to the displayed frame.
+      viewportSettingToUse.modalityLUT = viewport.modalityLUT;
+
       // As on the GPU: the VOI LUT Sequence of this frame, and the window of
       // this frame unless the VOI is locked (_getVOIFromCache).
       viewportSettingToUse.voiLUT = voiLUTToApply;
