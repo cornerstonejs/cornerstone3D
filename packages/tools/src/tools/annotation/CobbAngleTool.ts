@@ -305,22 +305,49 @@ class CobbAngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
+    if (this.configuration.preventHandleOutsideImage) {
+      this.isHandleOutsideImage = this._isHandleOutsideImage(
+        enabledElement.viewport,
+        data
+      );
+    }
+
+    const isRemoved =
+      this.isHandleOutsideImage && this.configuration.preventHandleOutsideImage;
+
+    if (isRemoved) {
       removeAnnotation(annotation.annotationUID);
     }
 
     triggerAnnotationRenderForViewportIds(viewportIdsToRender);
 
-    if (newAnnotation) {
+    if (newAnnotation && !isRemoved) {
       triggerAnnotationCompleted(annotation);
     }
 
     this.editData = null;
     this.isDrawing = false;
   };
+
+  /**
+   * Returns true if one of the handles is outside the image that the tool
+   * targets on the viewport for this annotation data, as when rendering.
+   */
+  _isHandleOutsideImage(
+    viewport: Types.IViewport,
+    data: Annotation['data']
+  ): boolean {
+    const targetId = this.getTargetId(viewport, data);
+    const image = targetId && this.getTargetImageData(targetId);
+    if (!image) {
+      return false;
+    }
+    const { imageData, dimensions } = image;
+    return !CobbAngleTool.isInsideVolume(
+      dimensions,
+      data.handles.points.map((point) => imageData.worldToIndex(point))
+    );
+  }
 
   /**
    * Handles the mouse down for all points that follow the very first mouse down.
