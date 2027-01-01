@@ -57,6 +57,144 @@ describe('renderingCore -- Stack', () => {
     });
   });
 
+  describe('Stack Viewport disabled while its image is loading --- ', function () {
+    // Each way an application can show something else in the same place: same
+    // element and viewportId, but another viewport instance
+    const replacements = {
+      enableElement: (viewportInput) => {
+        renderingEngine.disableElement(viewportId);
+        renderingEngine.enableElement(viewportInput);
+      },
+      setViewports: (viewportInput) => {
+        renderingEngine.setViewports([viewportInput]);
+      },
+    };
+
+    Object.entries(replacements).forEach(([name, replaceViewport]) => {
+      it(`Should not touch the viewport that took its viewportId: ${name}`, async function () {
+        const element = testUtils.createViewports(renderingEngine, {
+          viewportId,
+          orientation: Enums.OrientationAxis.AXIAL,
+        });
+
+        const info = {
+          loader: 'fakeImageLoader',
+          name: 'lateImage',
+          rows: 64,
+          columns: 64,
+          barStart: 20,
+          barWidth: 5,
+          xSpacing: 1,
+          ySpacing: 1,
+          sliceIndex: 0,
+        };
+        const lateImageId = encodeImageIdInfo(info);
+        const onTimeImageId = encodeImageIdInfo({
+          ...info,
+          name: 'onTimeImage',
+          rows: 32,
+          columns: 32,
+        });
+
+        // An image loader that holds the late image until the test releases it
+        let releaseLateImage;
+        const gate = new Promise((resolve) => (releaseLateImage = resolve));
+        let lateImageDelivered = false;
+        imageLoader.registerImageLoader('fakeImageLoader', (imageId) => {
+          const { promise } = fakeImageLoader(imageId);
+          if (imageId !== lateImageId) {
+            return { promise };
+          }
+          return {
+            promise: gate.then(async () => {
+              const image = await promise;
+              lateImageDelivered = true;
+              return image;
+            }),
+          };
+        });
+
+        const staleViewport = renderingEngine.getViewport(viewportId);
+        staleViewport.setDefaultProperties({ invert: true }, lateImageId);
+        const staleStack = staleViewport.setStack([lateImageId], 0);
+
+        replaceViewport({ viewportId, type: ViewportType.STACK, element });
+
+        const viewport = renderingEngine.getViewport(viewportId);
+        expect(viewport).not.toBe(staleViewport);
+        await viewport.setStack([onTimeImageId], 0);
+
+        const newImages = [];
+        const newStacks = [];
+        element.addEventListener(Events.STACK_NEW_IMAGE, (evt) =>
+          newImages.push(evt.detail.imageId)
+        );
+        element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, (evt) =>
+          newStacks.push(evt.detail.imageIds)
+        );
+        const setProperties = spyOn(staleViewport, 'setProperties');
+        const cameraBefore = viewport.getCamera();
+        // The disabled instance would resolve to the renderer of the new one
+        const propsBefore = viewport.useCPURendering
+          ? []
+          : [...viewport.getRenderer().getViewProps()];
+
+        expect(lateImageDelivered).toBe(false);
+        releaseLateImage();
+        expect(await staleStack).toBe(lateImageId);
+        expect(lateImageDelivered).toBe(true);
+
+        expect(newImages).toEqual([]);
+        expect(newStacks).toEqual([]);
+        expect(setProperties).not.toHaveBeenCalled();
+        expect(viewport.getCamera()).toEqual(cameraBefore);
+
+        if (!viewport.useCPURendering) {
+          const props = viewport.getRenderer().getViewProps();
+          expect(propsBefore.length).toBe(1);
+          expect(props.length).toBe(1);
+          expect(props[0] === propsBefore[0]).toBe(true);
+        }
+      });
+    });
+
+    it('Should settle setStack when the user had also scrolled away', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const [firstImageId, secondImageId] = [0, 1].map((sliceIndex) =>
+        encodeImageIdInfo({
+          loader: 'fakeImageLoader',
+          name: 'scrolledImage',
+          rows: 64,
+          columns: 64,
+          barStart: 20,
+          barWidth: 5,
+          xSpacing: 1,
+          ySpacing: 1,
+          sliceIndex,
+        })
+      );
+
+      let releaseImages;
+      const gate = new Promise((resolve) => (releaseImages = resolve));
+      imageLoader.registerImageLoader('fakeImageLoader', (imageId) => {
+        const { promise } = fakeImageLoader(imageId);
+        return { promise: gate.then(() => promise) };
+      });
+
+      const viewport = renderingEngine.getViewport(viewportId);
+      const stack = viewport.setStack([firstImageId, secondImageId], 0);
+      const scroll = viewport.setImageIdIndex(1);
+      renderingEngine.disableElement(viewportId);
+
+      releaseImages();
+      expect(await stack).toBe(firstImageId);
+      expect(await scroll).toBe(secondImageId);
+    });
+  });
+
   describe('Stack Viewport Nearest Neighbor Interpolation --- ', function () {
     it('Should render one stack viewport of square size properly: nearest', function (done) {
       const element = testUtils.createViewports(renderingEngine, {

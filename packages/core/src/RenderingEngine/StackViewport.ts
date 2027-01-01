@@ -2283,6 +2283,12 @@ class StackViewport extends Viewport {
 
     const imageId = await this._setImageIdIndex(currentImageIdIndex);
 
+    // The viewport was disabled while the image was loading, and its element may
+    // belong to another viewport now.
+    if (!this._isStillEnabled()) {
+      return imageId;
+    }
+
     const eventDetail: StackViewportNewStackEventDetail = {
       imageIds,
       viewportId: this.id,
@@ -2451,6 +2457,15 @@ class StackViewport extends Viewport {
         imageIdIndex: number,
         imageId: string
       ) {
+        // The viewport was disabled while the image was loading, and its
+        // viewportId may belong to another viewport now: do not render this
+        // image. Settle the promise, so that a caller awaiting setStack is not
+        // left waiting.
+        if (!this._isStillEnabled()) {
+          resolve(imageId);
+          return;
+        }
+
         // Perform this check after the image has finished loading
         // in case the user has already scrolled away to another image.
         // In that case, do not render this image.
@@ -2608,8 +2623,10 @@ class StackViewport extends Viewport {
     // Currently we use loadHandlerManagers for this
     // Perform this check after the image has finished loading
     // in case the user has already scrolled away to another image.
-    // In that case, do not render this image.
-    if (this.currentImageIdIndex !== imageIdIndex) {
+    // In that case, do not render this image. Nor when the viewport was disabled
+    // meanwhile: the renderer is looked up by viewportId, which may belong to
+    // another viewport now.
+    if (!this._isStillEnabled() || this.currentImageIdIndex !== imageIdIndex) {
       return;
     }
 
@@ -3217,6 +3234,18 @@ class StackViewport extends Viewport {
   }
 
   /**
+   * Whether the rendering engine still holds this instance under its id.
+   * `isDisabled` alone is not enough: `setViewports` and `destroy` drop the
+   * viewports without setting it.
+   */
+  private _isStillEnabled(): boolean {
+    return (
+      !this.isDisabled &&
+      this.getRenderingEngine()?.getViewport(this.id) === this
+    );
+  }
+
+  /**
    * Loads the image based on the provided imageIdIndex
    * @param imageIdIndex - number represents imageId index
    */
@@ -3238,6 +3267,12 @@ class StackViewport extends Viewport {
       this.imageIds[imageIdIndex],
       imageIdIndex
     );
+
+    // The viewport was disabled while the image was loading: its properties must
+    // not be applied to the viewport that may have taken its viewportId.
+    if (!this._isStillEnabled()) {
+      return imageId;
+    }
 
     //Check if there is any existing specific options for images if not we don't
     //want to re-render the viewport to its default properties
