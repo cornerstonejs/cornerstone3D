@@ -5,10 +5,14 @@ import { validateMesh } from './validateMesh';
 import vtkMTLReader from '@kitware/vtk.js/IO/Misc/MTLReader';
 import vtkTexture from '@kitware/vtk.js/Rendering/Core/Texture';
 
-export function createMesh(
+/**
+ * Creates the geometry of a mesh without its material. Only the material
+ * (`materialUrl`) needs an asynchronous load, see `createMesh`.
+ */
+export function createMeshGeometry(
   geometryId: string,
   meshData: PublicMeshData
-): Promise<IGeometry> {
+): IGeometry {
   // validate the data to make sure it is a valid mesh
   validateMesh(meshData);
 
@@ -16,12 +20,20 @@ export function createMesh(
     ...meshData,
   });
 
-  const geometry: IGeometry = {
+  return {
     id: geometryId,
     type: GeometryType.MESH,
     data: mesh,
     sizeInBytes: mesh.sizeInBytes,
   };
+}
+
+export function createMesh(
+  geometryId: string,
+  meshData: PublicMeshData
+): Promise<IGeometry> {
+  const geometry = createMeshGeometry(geometryId, meshData);
+  const mesh = geometry.data as Mesh;
 
   switch (meshData.format) {
     case MeshType.PLY:
