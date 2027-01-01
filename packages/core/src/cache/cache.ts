@@ -884,7 +884,8 @@ class Cache {
     geometry: IGeometry,
     cachedGeometry: ICachedGeometry
   ): void {
-    if (!this._geometryCache.get(geometryId)) {
+    // A removed load must not commit over a later geometry with the same id.
+    if (this._geometryCache.get(geometryId) !== cachedGeometry) {
       log.warn(
         'The geometry was purged from the cache before it completed loading.'
       );
@@ -1024,7 +1025,9 @@ class Cache {
       })
       .catch((error) => {
         log.debug(`Error caching geometry ${geometryId}:`, error);
-        this._geometryCache.delete(geometryId);
+        if (this._geometryCache.get(geometryId) === cachedGeometry) {
+          this._geometryCache.delete(geometryId);
+        }
         throw error;
       });
   };

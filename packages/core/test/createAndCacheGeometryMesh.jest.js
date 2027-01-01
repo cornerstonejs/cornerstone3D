@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import cache from '../src/cache/cache';
+import eventTarget from '../src/eventTarget';
+import Events from '../src/enums/Events';
 import {
   createAndCacheGeometry,
   loadAndCacheGeometry,
@@ -113,5 +115,51 @@ describe('createAndCacheGeometry with a mesh', () => {
       /Mesh format must be one of/
     );
     expect(cache.getGeometryLoadObject('meshMaterial')).toBeUndefined();
+  });
+
+  describe('after a pending load with the same id was removed', () => {
+    let pendingLoad;
+    let stored;
+    let mesh;
+
+    beforeEach(() => {
+      const promise = new Promise((resolve, reject) => {
+        pendingLoad = { resolve, reject };
+      });
+      stored = cache.putGeometryLoadObject('meshGeometry', { promise });
+      cache.removeGeometryLoadObject('meshGeometry');
+      mesh = createAndCacheGeometry('meshGeometry', stlOptions());
+    });
+
+    it('keeps the new mesh when the removed load fails', async () => {
+      pendingLoad.reject(new Error('load failed'));
+
+      await expect(stored).rejects.toThrow('load failed');
+      expect(cache.getGeometry('meshGeometry')).toBe(mesh);
+    });
+
+    it('does not count or announce the removed load when it resolves', async () => {
+      const onAdded = jest.fn();
+      eventTarget.addEventListener(
+        Events.GEOMETRY_CACHE_GEOMETRY_ADDED,
+        onAdded
+      );
+      const increment = jest.spyOn(cache, 'incrementGeometryCacheSize');
+
+      try {
+        pendingLoad.resolve({ ...mesh, sizeInBytes: 1000 });
+        await stored;
+
+        expect(onAdded).not.toHaveBeenCalled();
+        expect(increment).not.toHaveBeenCalled();
+        expect(cache.getGeometry('meshGeometry')).toBe(mesh);
+      } finally {
+        increment.mockRestore();
+        eventTarget.removeEventListener(
+          Events.GEOMETRY_CACHE_GEOMETRY_ADDED,
+          onAdded
+        );
+      }
+    });
   });
 });
