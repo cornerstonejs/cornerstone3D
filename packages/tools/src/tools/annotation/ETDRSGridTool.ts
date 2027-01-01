@@ -323,16 +323,16 @@ class ETDRSGridTool extends AnnotationTool {
       this.isHandleOutsideImage = this._isHandleOutsideImage(viewport, data);
     }
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
+    const isRemoved =
+      this.isHandleOutsideImage && this.configuration.preventHandleOutsideImage;
+
+    if (isRemoved) {
       removeAnnotation(annotation.annotationUID);
     }
 
     triggerAnnotationRenderForViewportIds(viewportIdsToRender);
 
-    if (newAnnotation) {
+    if (newAnnotation && !isRemoved) {
       triggerAnnotationCompleted(annotation);
     }
   };

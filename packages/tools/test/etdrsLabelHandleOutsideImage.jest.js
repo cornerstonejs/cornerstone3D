@@ -1,6 +1,7 @@
-import { getEnabledElement } from '@cornerstonejs/core';
+import { eventTarget, getEnabledElement } from '@cornerstonejs/core';
 import ETDRSGridTool from '../src/tools/annotation/ETDRSGridTool';
 import LabelTool from '../src/tools/annotation/LabelTool';
+import { Events } from '../src/enums';
 import {
   addAnnotation,
   getAnnotation,
@@ -79,6 +80,17 @@ describe('ETDRSGridTool and LabelTool preventHandleOutsideImage', () => {
       offset: [0, 0, 0],
     };
     tool._endCallback({ detail: { element } });
+  }
+
+  // Runs the callback and returns the UIDs of the completed annotations.
+  function getCompletedUIDs(callback) {
+    const completed = [];
+    const onCompleted = (evt) =>
+      completed.push(evt.detail.annotation.annotationUID);
+    eventTarget.addEventListener(Events.ANNOTATION_COMPLETED, onCompleted);
+    callback();
+    eventTarget.removeEventListener(Events.ANNOTATION_COMPLETED, onCompleted);
+    return completed;
   }
 
   const inside = [110, -10, z];
@@ -289,6 +301,20 @@ describe('ETDRSGridTool and LabelTool preventHandleOutsideImage', () => {
     endEdit(tool, annotation, true);
 
     expect(getAnnotation(annotation.annotationUID)).toBeUndefined();
+  });
+
+  it('reports a new ETDRS grid as completed only when it is kept', () => {
+    const tool = createTool(ETDRSGridTool);
+    const [removed, kept] = [outside, inside].map((point, i) =>
+      createAnnotation(ETDRSGridTool.toolName, point, `etdrs-completed-${i}`)
+    );
+    addAnnotation(removed, frameOfReferenceUID);
+    addAnnotation(kept, frameOfReferenceUID);
+
+    expect(getCompletedUIDs(() => endEdit(tool, removed, true))).toEqual([]);
+    expect(getCompletedUIDs(() => endEdit(tool, kept, true))).toEqual([
+      kept.annotationUID,
+    ]);
   });
 
   it('keeps a new ETDRS grid drawn inside the image', () => {
