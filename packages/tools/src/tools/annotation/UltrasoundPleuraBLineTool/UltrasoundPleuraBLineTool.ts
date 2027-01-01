@@ -385,7 +385,8 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
    * @param {string} options.annotationType - The type of the line,
    * UltrasoundPleuraBLineTool.USPleuraBLineAnnotationType.BLINE or PLEURA.
    * Defaults to the active annotation type of the tool instance.
-   * @returns {UltrasoundPleuraBLineAnnotation} The hydrated annotation.
+   * @returns {UltrasoundPleuraBLineAnnotation} The hydrated annotation, or
+   * undefined when there are fewer than two points.
    */
   static hydrate = (
     viewportId: string,
@@ -399,6 +400,10 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       annotationType?: string;
     }
   ): UltrasoundPleuraBLineAnnotation => {
+    // Rendering and the B-line percentage read both ends of the line
+    if (points.length < 2) {
+      return;
+    }
     const enabledElement = getEnabledElementByViewportId(viewportId);
     if (!enabledElement) {
       return;

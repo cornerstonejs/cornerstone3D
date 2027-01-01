@@ -166,6 +166,16 @@ describe('UltrasoundPleuraBLineTool.hydrate', () => {
     expect(annotation).toBe(mockAnnotations[0]);
   });
 
+  it('does not add a line with fewer than two points', () => {
+    expect(hydrate([60], { annotationType: PLEURA })).toBeUndefined();
+    expect(hydrate([], { annotationType: PLEURA })).toBeUndefined();
+
+    expect(mockAnnotations).toEqual([]);
+    const tool = makeTool();
+    expect(() => tool.renderAnnotation({ viewport }, {})).not.toThrow();
+    expect(() => tool.calculateBLinePleuraPercentage(viewport)).not.toThrow();
+  });
+
   it('gives a hydrated line no active handle, like a drawn line', () => {
     const annotation = hydrate([60, 120], { annotationType: PLEURA });
 
