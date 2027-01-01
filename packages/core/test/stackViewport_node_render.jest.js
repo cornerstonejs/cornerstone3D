@@ -158,6 +158,37 @@ describe('stackViewport_node_render', function () {
       expect(viewport.getProperties().VOILUTFunction).toBe('LINEAR');
     });
 
+    it('uses the Modality LUT of each frame', async () => {
+      const ids = await loadFrames('cpuModalityLUT', [
+        { modalityLUT: lutA },
+        { modalityLUT: lutB },
+        { modalityLUT: undefined },
+      ]);
+      await viewport.setStack(ids, 0);
+      expect(cpuViewport().modalityLUT).toBe(lutA);
+
+      await viewport.setImageIdIndex(1);
+      expect(cpuViewport().modalityLUT).toBe(lutB);
+
+      await viewport.setImageIdIndex(2);
+      expect(cpuViewport().modalityLUT).toBeUndefined();
+
+      await viewport.setImageIdIndex(0);
+      expect(cpuViewport().modalityLUT).toBe(lutA);
+    });
+
+    it('uses no Modality LUT of the previous frame for a frame without one', async () => {
+      const ids = await loadFrames('cpuModalityLUTAbsent', [
+        { modalityLUT: lutA },
+        { modalityLUT: undefined },
+      ]);
+      await viewport.setStack(ids, 0);
+
+      await viewport.setImageIdIndex(1);
+
+      expect(cpuViewport().modalityLUT).toBeUndefined();
+    });
+
     it('keeps a VOI LUT Function that the application set across frames', async () => {
       const ids = await loadFrames('cpuAppFunction', [
         { voiLUT: lutA },

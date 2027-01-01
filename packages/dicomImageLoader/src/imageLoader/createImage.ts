@@ -505,14 +505,18 @@ async function createImage(
         }
 
         // Modality LUT, skipped for non-monochrome images for the same reason
-        // the rescale slope/intercept is skipped above.
-        if (
-          !isColorImage &&
-          modalityLutModule.modalityLUTSequence &&
-          modalityLutModule.modalityLUTSequence.length > 0 &&
-          isModalityLUTForDisplay(sopCommonModule.sopClassUID)
-        ) {
-          image.modalityLUT = modalityLutModule.modalityLUTSequence[0];
+        // the rescale slope/intercept is skipped above. An item has the shape
+        // of a VOI LUT Sequence item, so the same normalization reads it.
+        const modalityLUT =
+          !isColorImage && isModalityLUTForDisplay(sopCommonModule.sopClassUID)
+            ? normalizeVOILUTSequence(
+                modalityLutModule.modalityLUTSequence?.[0],
+                imageFrame.pixelRepresentation
+              )
+            : undefined;
+
+        if (modalityLUT) {
+          image.modalityLUT = modalityLUT;
         }
 
         // VOI LUT Sequence (0028,3010), also skipped for non-monochrome images.
