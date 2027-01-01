@@ -1,6 +1,7 @@
-import { getEnabledElement } from '@cornerstonejs/core';
+import { eventTarget, getEnabledElement } from '@cornerstonejs/core';
 import ArrowAnnotateTool from '../src/tools/annotation/ArrowAnnotateTool';
 import CobbAngleTool from '../src/tools/annotation/CobbAngleTool';
+import { Events } from '../src/enums';
 import {
   addAnnotation,
   getAnnotation,
@@ -84,6 +85,17 @@ describe('ArrowAnnotateTool and CobbAngleTool preventHandleOutsideImage', () => 
     tool._endCallback({ detail: { element } });
   }
 
+  // Runs the callback and returns the UIDs of the completed annotations.
+  function getCompletedUIDs(callback) {
+    const completed = [];
+    const onCompleted = (evt) =>
+      completed.push(evt.detail.annotation.annotationUID);
+    eventTarget.addEventListener(Events.ANNOTATION_COMPLETED, onCompleted);
+    callback();
+    eventTarget.removeEventListener(Events.ANNOTATION_COMPLETED, onCompleted);
+    return completed;
+  }
+
   const insideArrow = [
     [105, -40, z],
     [115, 20, z],
@@ -135,6 +147,20 @@ describe('ArrowAnnotateTool and CobbAngleTool preventHandleOutsideImage', () => 
       endEdit(tool, annotation, true);
 
       expect(getAnnotation(annotation.annotationUID)).toBeUndefined();
+    });
+
+    it('reports a new annotation as completed only when it is kept', () => {
+      const tool = createTool(ToolClass);
+      const [outside, inside] = [outsidePoints, insidePoints].map((points, i) =>
+        createAnnotation(ToolClass.toolName, points, `${name}-completed-${i}`)
+      );
+      addAnnotation(outside, frameOfReferenceUID);
+      addAnnotation(inside, frameOfReferenceUID);
+
+      expect(getCompletedUIDs(() => endEdit(tool, outside, true))).toEqual([]);
+      expect(getCompletedUIDs(() => endEdit(tool, inside, true))).toEqual([
+        inside.annotationUID,
+      ]);
     });
 
     it('removes an annotation whose handle is moved outside the image', () => {

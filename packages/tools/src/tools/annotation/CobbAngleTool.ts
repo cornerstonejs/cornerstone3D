@@ -312,16 +312,16 @@ class CobbAngleTool extends AnnotationTool {
       );
     }
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
+    const isRemoved =
+      this.isHandleOutsideImage && this.configuration.preventHandleOutsideImage;
+
+    if (isRemoved) {
       removeAnnotation(annotation.annotationUID);
     }
 
     triggerAnnotationRenderForViewportIds(viewportIdsToRender);
 
-    if (newAnnotation) {
+    if (newAnnotation && !isRemoved) {
       triggerAnnotationCompleted(annotation);
     }
 
