@@ -314,24 +314,48 @@ class ETDRSGridTool extends AnnotationTool {
 
     resetElementCursor(element);
 
-    const { renderingEngine } = getEnabledElement(element);
+    const { renderingEngine, viewport } = getEnabledElement(element);
 
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
+    if (this.configuration.preventHandleOutsideImage) {
+      this.isHandleOutsideImage = this._isHandleOutsideImage(viewport, data);
+    }
+
+    const isRemoved =
+      this.isHandleOutsideImage && this.configuration.preventHandleOutsideImage;
+
+    if (isRemoved) {
       removeAnnotation(annotation.annotationUID);
     }
 
     triggerAnnotationRenderForViewportIds(viewportIdsToRender);
 
-    if (newAnnotation) {
+    if (newAnnotation && !isRemoved) {
       triggerAnnotationCompleted(annotation);
     }
   };
+
+  /**
+   * Returns true if one of the handles is outside the image that the tool
+   * targets on the viewport for this annotation data.
+   */
+  _isHandleOutsideImage(
+    viewport: Types.IViewport,
+    data: Annotation['data']
+  ): boolean {
+    const targetId = this.getTargetId(viewport, data);
+    const image = targetId && this.getTargetImageData(targetId);
+    if (!image) {
+      return false;
+    }
+    const { imageData, dimensions } = image;
+    return !ETDRSGridTool.isInsideVolume(
+      dimensions,
+      data.handles.points.map((point) => imageData.worldToIndex(point))
+    );
+  }
 
   _dragDrawCallback = (evt: EventTypes.InteractionEventType): void => {
     this.isDrawing = true;
