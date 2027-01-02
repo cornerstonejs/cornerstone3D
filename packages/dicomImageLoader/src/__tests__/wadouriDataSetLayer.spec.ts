@@ -1407,6 +1407,21 @@ describe('wadouri dataSet-layer', () => {
         expect(result.bluePaletteColorLookupTableData).toEqual([1, 2, 3, 4]);
       });
 
+      it('reads an odd number of 8-bit entries without the byte that pads them', () => {
+        const dataSet = buildPaletteColorDataSet({
+          numEntries: 3,
+          bitsAllocatedDescriptor: 8,
+          actualLutDataLength: 4,
+        });
+
+        const result = getImagePixelModule(dataSet as any) as any;
+
+        expect(result.redPaletteColorLookupTableDescriptor).toEqual([3, 0, 8]);
+        expect(result.redPaletteColorLookupTableData).toEqual([1, 2, 3]);
+        expect(result.greenPaletteColorLookupTableData).toEqual([1, 2, 3]);
+        expect(result.bluePaletteColorLookupTableData).toEqual([1, 2, 3]);
+      });
+
       it('reads 16-bit LUT data entries via uint16 when descriptor bits match actual data length', () => {
         const numEntries = 3;
         const dataSet = buildPaletteColorDataSet({

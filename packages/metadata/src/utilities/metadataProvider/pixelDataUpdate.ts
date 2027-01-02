@@ -12,11 +12,7 @@ function normalizePaletteLUT(raw: unknown): {
   byteLength: number;
 } {
   if (raw instanceof ArrayBuffer) {
-    const len = raw.byteLength;
-    return {
-      view: len <= 256 ? new Uint8Array(raw) : new Uint16Array(raw),
-      byteLength: len,
-    };
+    return { view: new Uint8Array(raw), byteLength: raw.byteLength };
   }
   if (ArrayBuffer.isView(raw)) {
     const v = raw as Uint8Array | Uint16Array;
@@ -72,17 +68,24 @@ function normalizePaletteLUTToFinal(
   const tableLen = descriptor[0];
   const bits = descriptor[2] ?? 16;
   const { view, byteLength } = normalizePaletteLUT(raw);
-  const expectedByteLengths = [tableLen, tableLen * 2];
-  if (!expectedByteLengths.includes(byteLength)) {
+  const use16 = byteLength === tableLen * 2;
+  // A value has an even length, so one more byte pads an odd number of bytes.
+  const use8 =
+    !use16 &&
+    (byteLength === tableLen || byteLength === tableLen + (tableLen % 2));
+  if (!use8 && !use16) {
     const actualEntries =
       byteLength === tableLen ? view.length : Math.floor(byteLength / 2);
     throw new Error(
       `Palette color lookup table length mismatch (${color}): descriptor has ${tableLen} entries (expected byteLength ${tableLen} or ${tableLen * 2}), but got ${byteLength} bytes (${actualEntries} effective entries). This may indicate duplicated or concatenated buffer data from the natural filter.`
     );
   }
-  const use8 = tableLen === byteLength;
   if (use8) {
-    return view instanceof Uint8Array ? view : new Uint8Array(view);
+    const bytes =
+      view instanceof Uint8Array
+        ? view
+        : new Uint8Array(view.buffer, view.byteOffset, byteLength);
+    return bytes.length > tableLen ? bytes.subarray(0, tableLen) : bytes;
   }
   return view instanceof Uint16Array
     ? view

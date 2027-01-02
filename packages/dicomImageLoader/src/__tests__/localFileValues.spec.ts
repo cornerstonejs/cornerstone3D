@@ -166,3 +166,57 @@ describe('the pixel values of a local file with the default providers', () => {
     });
   });
 });
+
+describe('the colors of a local PALETTE COLOR file', () => {
+  const loadPaletteFile = (entries, bitsPerEntry, toTable, pixels) => {
+    const descriptor = [entries, 0, bitsPerEntry];
+    const indices = Array.from({ length: entries }, (_, index) => index);
+
+    return loadLocalFile({
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.6.1',
+      SOPInstanceUID: '1.2.3.9',
+      Modality: 'US',
+      Rows: 1,
+      Columns: pixels.length,
+      BitsAllocated: 8,
+      BitsStored: 8,
+      HighBit: 7,
+      PhotometricInterpretation: 'PALETTE COLOR',
+      RedPaletteColorLookupTableDescriptor: descriptor,
+      GreenPaletteColorLookupTableDescriptor: descriptor,
+      BluePaletteColorLookupTableDescriptor: descriptor,
+      RedPaletteColorLookupTableData: toTable(indices),
+      GreenPaletteColorLookupTableData: toTable(indices.map((i) => 255 - i)),
+      BluePaletteColorLookupTableData: toTable(indices.map(() => 9)),
+      PixelData: Uint8Array.from(pixels).buffer,
+    });
+  };
+  // A value has an even length, so an odd number of bytes ends with a zero.
+  const toBytes = (values) => {
+    const bytes = new Uint8Array(values.length + (values.length % 2));
+    bytes.set(values);
+    return bytes.buffer;
+  };
+  const toWords = (values) =>
+    Uint16Array.from(values, (value) => value * 257).buffer;
+
+  it.each([
+    ['256 entries of 8 bits', 256, 8, toBytes],
+    ['255 entries of 8 bits', 255, 8, toBytes],
+    ['3 entries of 8 bits', 3, 8, toBytes],
+    ['1 entry of 8 bits', 1, 8, toBytes],
+    ['255 entries of 8 bits that are marked as 16', 255, 16, toBytes],
+    ['255 entries of 16 bits', 255, 16, toWords],
+  ])('are those of the table: %s', async (_name, entries, bits, toTable) => {
+    // The last pixel is past the table, and takes its last entry.
+    const pixels = [0, entries - 1, Math.floor(entries / 2), 255];
+    const image = await loadPaletteFile(entries, bits, toTable, pixels);
+
+    expect(Array.from(image.getPixelData())).toEqual(
+      pixels.flatMap((pixel) => {
+        const entry = Math.min(pixel, entries - 1);
+        return [entry, 255 - entry, 9];
+      })
+    );
+  });
+});
