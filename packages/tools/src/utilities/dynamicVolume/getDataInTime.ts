@@ -116,6 +116,36 @@ function _getDimensionGroupDataCoordinate(dimensionGroups, coordinate, volume) {
   return value;
 }
 
+/**
+ * Whether each voxel of the mask lies on the voxel of the volume with the same
+ * index. Two volumes of one size can still lie at another place, or be turned.
+ * A tenth of a voxel leaves room for rounded positions.
+ */
+function _isOnSameGrid(volume, mask): boolean {
+  if (
+    !mask.dimensions.every((size, axis) => size === volume.dimensions[axis])
+  ) {
+    return false;
+  }
+
+  const [i, j, k] = mask.dimensions.map((size) => size - 1);
+  const corners = [
+    [0, 0, 0],
+    [i, 0, 0],
+    [0, j, 0],
+    [0, 0, k],
+  ] as Types.Point3[];
+
+  return corners.every((corner) =>
+    utilities
+      .transformWorldToIndexContinuous(
+        volume.imageData,
+        utilities.transformIndexToWorld(mask.imageData, corner)
+      )
+      .every((index, axis) => Math.abs(index - corner[axis]) < 0.1)
+  );
+}
+
 function _getDimensionGroupDataMask(
   dimensionGroups,
   dynamicVolume,
@@ -145,11 +175,12 @@ function _getDimensionGroupDataMask(
   const isSameVolume =
     dynamicVolume.voxelManager.getScalarDataLength() === scalarDataLength &&
     JSON.stringify(dynamicVolume.spacing) ===
-      JSON.stringify(segmentationVolume.spacing);
+      JSON.stringify(segmentationVolume.spacing) &&
+    _isOnSameGrid(dynamicVolume, segmentationVolume);
 
   const ijkCoords = [];
 
-  // if the segmentation mask is the same size as the dynamic volume (one dimension group)
+  // if the segmentation mask has the grid of the dynamic volume (one dimension group)
   // means we can just return the scalar data for the non-zero voxels
   if (isSameVolume) {
     const [columns, rows] = segmentationVolume.dimensions;
@@ -178,7 +209,7 @@ function _getDimensionGroupDataMask(
     return [nonZeroVoxelValuesInTime, ijkCoords];
   }
 
-  // In case that the segmentation mask is not the same size as the dynamic volume (one dimension group)
+  // In case that the segmentation mask has another grid than the dynamic volume (one dimension group)
   // then we need to consider each voxel in the segmentation mask and check if it
   // overlaps with the other volume, and if so we need to average the values of the
   // overlapping voxels.

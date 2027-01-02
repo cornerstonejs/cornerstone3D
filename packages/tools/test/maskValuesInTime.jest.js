@@ -304,6 +304,50 @@ describe('the values of a mask on another grid', () => {
     expect(coordinates).toEqual(voxels);
   });
 
+  // As above, no box ends halfway between two voxels of the volume.
+  it.each([
+    ['at another place', { origin: [14.5, -4.9, 8.2] }],
+    [
+      'with its slices in the other direction',
+      {
+        origin: [11.5, -6.2, 16],
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, -1],
+      },
+    ],
+    ['that is turned', { origin: [11.5, -6.2, 4], direction: turned(40) }],
+    [
+      'with its columns and rows exchanged',
+      {
+        dimensions: [HEIGHT, WIDTH, DEPTH],
+        origin: [11.5, -6.2, 4],
+      },
+    ],
+  ])('are those at its place for a mask of the same size %s', (_, change) => {
+    const grid = { ...VOLUME, ...change };
+    const voxels = allVoxelsOf(grid);
+    const [values, coordinates] = getDataInTime(
+      createVolume(),
+      createMask(grid, voxels)
+    );
+    expect(values).toEqual(
+      voxels.map((voxel) => meansAround(VOLUME, grid, voxel, [1, 2, 3]))
+    );
+    expect(coordinates).toEqual(voxels);
+  });
+
+  it('are those of single voxels when only the rounding of the grid differs', () => {
+    const grid = {
+      ...VOLUME,
+      origin: VOLUME.origin.map((value) => value + 0.001),
+      direction: turned(0.001),
+    };
+    const voxels = allVoxelsOf(grid);
+    const [values] = getDataInTime(createVolume(), createMask(grid, voxels));
+    expect(values).toEqual(
+      voxels.map((voxel) => [1, 2, 3].map((p) => valueAt(p, ...voxel)))
+    );
+  });
+
   it('are none for a mask without voxels', () => {
     expect(getDataInTime(createVolume(), createMask(OTHER, []))).toEqual([
       [],
