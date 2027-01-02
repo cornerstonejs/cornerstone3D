@@ -13,6 +13,7 @@ export class RectangleROI extends BaseAdapter3D {
     this.init('RectangleROI', TID300Polyline);
     // Register using the Cornerstone 1.x name so this tool is used to load it
     this.registerLegacy();
+    this.registerLegacy('RectangleRoi');
     this.registerType('DCM:111030', 'POLYLINE', 4);
     this.registerType('DCM:111030', 'POLYLINE', 5);
   }

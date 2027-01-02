@@ -126,9 +126,12 @@ export default class BaseAdapter3D {
    * registerLegacy registers the given tool adapter using the legacy/old
    * cornerstone 1.x adapter names so that the adapter class will be used to load
    * those older adapters.
+   *
+   * @param legacyToolType - the name that cornerstoneTools 4 wrote, when it is
+   *   not the name of this tool, such as `RectangleRoi` for `RectangleROI`
    */
-  public static registerLegacy() {
-    this.trackingIdentifiers.add(`cornerstoneTools@^4.0.0:${this.toolType}`);
+  public static registerLegacy(legacyToolType = this.toolType) {
+    this.trackingIdentifiers.add(`cornerstoneTools@^4.0.0:${legacyToolType}`);
   }
 
   /** Registers a new copy of the given type that has the prefix path the
