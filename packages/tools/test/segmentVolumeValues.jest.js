@@ -654,6 +654,20 @@ describe('the largest bidirectional', () => {
     expectBlock(results[1], 1, 5, 8);
   });
 
+  it('is that of the largest slice when its outline is not regular', async () => {
+    // A corner is missing on slice 5. No two points of that outline are
+    // perpendicular to its major axis.
+    const cut = (i, j, k) =>
+      block(4, [3, 2, 5])(i, j, k) && !(i === 6 && j === 5);
+    const segmentAt = (...at) =>
+      cut(...at) || block(2, [3, 2, 6])(...at) ? 1 : 0;
+    createMask('seg', await openSquare(), onImages(segmentAt));
+    const [result] = await search([1]);
+    expect(result.maxMajor).toBeCloseTo(Math.hypot(4, 3) * PIXEL, 4);
+    for (const [, , z] of [...result.majorAxis, ...result.minorAxis])
+      expect(z).toBeCloseTo(5 * SZ, 6);
+  });
+
   it('is that of the union in collective mode', async () => {
     const whole = block(6, [2, 1, 6]);
     const halves = (i, j, k) => (whole(i, j, k) ? (i < 5 ? 1 : 2) : 0);
