@@ -63,10 +63,16 @@ function populatePaletteColorLut(
   // Note: Some implementations have encoded 8 bit entries with 16 bits allocated, padding the high bits;
   // this can be detected by comparing the number of entries specified in the LUT Descriptor with the actual value length of the LUT Data entry.
   // The value length in bytes should equal the number of entries if bits allocated is 8, and be twice as long if bits allocated is 16.
+  // A value has an even length, so one more byte pads an odd number of 8 bit entries.
   const numLutEntries =
     imagePixelModule.redPaletteColorLookupTableDescriptor[0];
   const lutData = dataSet.elements.x00281201;
-  const lutBitsAllocated = lutData.length === numLutEntries ? 8 : 16;
+  const lutBitsAllocated =
+    lutData.length !== numLutEntries * 2 &&
+    (lutData.length === numLutEntries ||
+      lutData.length === numLutEntries + (numLutEntries % 2))
+      ? 8
+      : 16;
 
   // If the descriptors do not appear to have the correct values, correct them
   if (
