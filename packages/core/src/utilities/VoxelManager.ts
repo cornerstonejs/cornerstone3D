@@ -113,6 +113,29 @@ type SliceScaling = {
 };
 
 /**
+ * The index in an image axis of `imageSize` voxels for each of the `size` voxels
+ * of a volume axis.
+ *
+ * A decimated volume keeps every nth voxel, and its spacing is n times the one
+ * of the images (`inPlaneDecimationModifier`), so voxel i is voxel i * n of the
+ * image. Any other size maps the two extents end to end.
+ */
+function sampleIndices(size: number, imageSize: number): Int32Array {
+  const factor = Math.floor(imageSize / size);
+  const isDecimated = factor > 1 && Math.floor(imageSize / factor) === size;
+  const indices = new Int32Array(size);
+
+  // The first voxel is the first one of the image.
+  for (let index = 1; index < size; index++) {
+    indices[index] = isDecimated
+      ? index * factor
+      : Math.floor((index * (imageSize - 1)) / (size - 1));
+  }
+
+  return indices;
+}
+
+/**
  * This is a simple, standard interface to values associated with a voxel.
  *
  * The class declares `implements IVoxelManager<T>`, so the compiler checks that
@@ -1299,7 +1322,8 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
      * sub-resolution decode and a thumbnail make smaller than the volume. This
      * repeats the arithmetic of the `replicate` scaling of that loader, which
      * maps the two extents end to end, so a read gives the same value that an
-     * up-scale at the moment of the decode gave.
+     * up-scale at the moment of the decode gave. An image that a decimated
+     * volume reads is larger instead, and `sampleIndices` takes every nth voxel.
      */
     const scalingFor = (
       imageWidth: number,
@@ -1312,19 +1336,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         return cached;
       }
 
-      const columns = new Int32Array(width);
-      const rows = new Int32Array(height);
-
-      for (let i = 0; i < width; i++) {
-        columns[i] =
-          width > 1 ? Math.floor((i * (imageWidth - 1)) / (width - 1)) : 0;
-      }
-
-      for (let j = 0; j < height; j++) {
-        const row =
-          height > 1 ? Math.floor((j * (imageHeight - 1)) / (height - 1)) : 0;
-        rows[j] = row * imageWidth;
-      }
+      const columns = sampleIndices(width, imageWidth);
+      const rows = sampleIndices(height, imageHeight).map(
+        (row) => row * imageWidth
+      );
 
       const scaling = { columns, rows };
       scalingsBySize.set(key, scaling);
