@@ -514,8 +514,8 @@ describe('the contours of a labelmap', () => {
 });
 
 describe('largest bidirectional', () => {
-  const measure = (rows, isStack, indices = [1]) => {
-    const { dimensions, scalarData, ...grid } = plane(rows);
+  const measure = (rows, isStack, geometry = {}, indices = [1]) => {
+    const { dimensions, scalarData, ...grid } = { ...plane(rows), ...geometry };
     const segmentationInfo = isStack
       ? [{ ...grid, dimensions, scalarData }]
       : {
@@ -534,6 +534,20 @@ describe('largest bidirectional', () => {
     });
     expect(JSON.stringify(segmentationInfo)).toBe(before);
     return result;
+  };
+
+  /** The lengths are those of the axes, and the axes are perpendicular. */
+  const expectAxes = ({ majorAxis, minorAxis, maxMajor, maxMinor }) => {
+    const [major, minor] = [majorAxis, minorAxis].map(([from, to]) =>
+      Array.from(from, (value, axis) => value - to[axis])
+    );
+    expect(Math.hypot(...major)).toBeCloseTo(maxMajor, 4);
+    expect(Math.hypot(...minor)).toBeCloseTo(maxMinor, 4);
+    const dot = major.reduce(
+      (sum, value, axis) => sum + value * minor[axis],
+      0
+    );
+    expect(Math.abs(dot) / (maxMajor * maxMinor)).toBeLessThan(0.011);
   };
 
   describe.each([
@@ -575,6 +589,82 @@ describe('largest bidirectional', () => {
     it('does not read the next row beyond the right border', () => {
       const [{ maxMajor }] = measure(['1001', '1000', '1001'], isStack);
       expect(maxMajor).toBeCloseTo(3, 5);
+    });
+
+    // The outline has no two points whose line is perpendicular to the major
+    // axis.
+    it.each([
+      [
+        'three voxels',
+        ['0000', '0100', '0110', '0000'],
+        [1, 1],
+        Math.hypot(1, 2),
+        // From (0.5, 2) along (1, -2) to the slope from (1, 0.5) to (1.5, 1).
+        Math.hypot(2 / 3, 4 / 3),
+      ],
+      [
+        'a block of pixels that are not square',
+        ['0000', '0110', '0110', '0000'],
+        [0.5, 0.7],
+        Math.hypot(0.5, 1.4),
+        // From (1.25, 0.7) along (-1.4, 0.5) to the left side at x = 0.25.
+        Math.hypot(1, 0.5 / 1.4),
+      ],
+    ])('measures %s', (_name, rows, spacing, major, minor) => {
+      const results = measure(rows, isStack, { spacing: [...spacing, 1] });
+      expect(results).toHaveLength(1);
+      expect(results[0].maxMajor).toBeCloseTo(major, 5);
+      expect(results[0].maxMinor).toBeCloseTo(minor, 5);
+      expectAxes(results[0]);
+    });
+
+    it('finds a minor axis that ends between two outline points', () => {
+      const rows = ['00000', '01110', '01110', '00000'];
+      const [result] = measure(rows, isStack);
+      expect(result.maxMajor).toBeCloseTo(Math.hypot(3, 1), 5);
+      // From (2, 0.5) along (-1, 3) to the bottom side at y = 2.5.
+      expect(result.maxMinor).toBeCloseTo(Math.hypot(2 / 3, 2), 5);
+      expectAxes(result);
+    });
+
+    it('does not take a minor axis across a gap', () => {
+      const rows = ['0000000', '0111110', '0000000', '0111110', '0000000'];
+      const [result] = measure(rows, isStack);
+      expect(result.maxMajor).toBeCloseTo(5, 5);
+      expect(result.maxMinor).toBeCloseTo(1, 5);
+      expectAxes(result);
+    });
+
+    it('measures every lesion, in a turned plane far from the origin', () => {
+      const [a, b] = [0.31, 0.17];
+      const grid = {
+        origin: [-311.37, 254.81, -873.625],
+        direction: [
+          ...[Math.cos(a), 0, Math.sin(a)],
+          ...[Math.sin(a) * Math.sin(b), Math.cos(b)],
+          -Math.cos(a) * Math.sin(b),
+          ...[-Math.sin(a) * Math.cos(b), Math.sin(b)],
+          Math.cos(a) * Math.cos(b),
+        ],
+        spacing: [0.3, 0.4, 0.3],
+      };
+      for (let turn = 0; turn < 24; turn++) {
+        const [cos, sin] = [Math.cos(turn / 4), Math.sin(turn / 4)];
+        const rows = Array.from({ length: 16 }, (_, j) =>
+          Array.from({ length: 18 }, (_, i) => {
+            const [x, y] = [0.3 * (i - 8.3), 0.4 * (j - 7.6)];
+            const along = (x * cos + y * sin) / 1.9;
+            const across = (y * cos - x * sin) / 1.2;
+            return along ** 2 + across ** 2 <= 1 ? '1' : '0';
+          }).join('')
+        );
+        const results = measure(rows, isStack, grid);
+        expect(results).toHaveLength(1);
+        // An ellipse of 3.8 by 2.4 mm, up to the diagonal of a pixel.
+        expect(Math.abs(results[0].maxMajor - 3.8)).toBeLessThan(0.5);
+        expect(Math.abs(results[0].maxMinor - 2.4)).toBeLessThan(0.5);
+        expectAxes(results[0]);
+      }
     });
   });
 });

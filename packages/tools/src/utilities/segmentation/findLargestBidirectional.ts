@@ -1,3 +1,4 @@
+import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 
 import { isLineInSegment } from './isLineInSegment';
@@ -55,7 +56,8 @@ export default function findLargestBidirectional(
  * equal to current max and the minor is larger than currentMax's minor.
  * It does this by looking at every pair of distances in sliceCountour to find
  * those larger than the currentMax, and then finds the minor distance for those
- * major distances.
+ * major distances, from a point of the outline to another point of it or to a
+ * place between two of them.
  *
  */
 export function createBidirectionalForSlice(
@@ -63,7 +65,7 @@ export function createBidirectionalForSlice(
   isInSegment,
   currentMax = { maxMajor: 0, maxMinor: 0 }
 ) {
-  const { points } = sliceContour.polyData;
+  const { points, lines } = sliceContour.polyData;
   const { maxMinor: currentMaxMinor, maxMajor: currentMaxMajor } = currentMax;
   let maxMajor = currentMaxMajor * currentMaxMajor;
   let maxMinor = currentMaxMinor * currentMaxMinor;
@@ -105,47 +107,64 @@ export function createBidirectionalForSlice(
   const unitMajor = vec3.sub(vec3.create(), handle0, handle1);
   vec3.scale(unitMajor, unitMajor, 1 / maxMajor);
 
-  let maxMinorPoints;
+  let minorAxis: [Types.Point3, Types.Point3] | undefined;
+
+  const testMinor = (point1: Types.Point3, point2: Types.Point3) => {
+    const distance2 = vec3.sqrDist(point1, point2);
+    if (distance2 <= maxMinor) {
+      return;
+    }
+    const delta = vec3.sub(vec3.create(), point1, point2);
+
+    const dot = Math.abs(vec3.dot(delta, unitMajor)) / Math.sqrt(distance2);
+    if (dot > EPSILON) {
+      return;
+    }
+
+    if (!isInSegment.testCenter(point1, point2)) {
+      // Center between the two points has to be in the segment, otherwise
+      // this is out of bounds.
+      return;
+    }
+    if (!isLineInSegment(point1, point2, isInSegment)) {
+      return;
+    }
+    maxMinor = distance2;
+    minorAxis = [point1, point2];
+  };
 
   for (let index1 = 0; index1 < points.length; index1++) {
     for (let index2 = index1 + 1; index2 < points.length; index2++) {
-      const point1 = points[index1];
-      const point2 = points[index2];
-      const distance2 = vec3.sqrDist(point1, point2);
-      if (distance2 <= maxMinor) {
-        continue;
-      }
-      const delta = vec3.sub(vec3.create(), point1, point2);
-
-      const dot = Math.abs(vec3.dot(delta, unitMajor)) / Math.sqrt(distance2);
-      if (dot > EPSILON) {
-        continue;
-      }
-
-      if (!isInSegment.testCenter(point1, point2)) {
-        // Center between the two points has to be in the segment, otherwise
-        // this is out of bounds.
-        continue;
-      }
-      if (!isLineInSegment(point1, point2, isInSegment)) {
-        continue;
-      }
-      maxMinor = distance2;
-      maxMinorPoints = [index1, index2];
+      testMinor(points[index1], points[index2]);
     }
   }
 
-  if (!maxMinorPoints) {
+  // The longest line across an outline starts at one of its points, but it can
+  // end between two others. A small or slanted outline often has no two points
+  // that are perpendicular to the major axis.
+  const along = points.map((point) => vec3.dot(point, unitMajor));
+  for (const { a, b } of lines) {
+    const length = along[b] - along[a];
+    for (let index = 0; index < points.length; index++) {
+      const part = (along[index] - along[a]) / length;
+      if (part > 0 && part < 1) {
+        testMinor(
+          points[index],
+          vec3.lerp([0, 0, 0], points[a], points[b], part) as Types.Point3
+        );
+      }
+    }
+  }
+
+  if (!minorAxis) {
     // Didn't find a larger minor distance
     return;
   }
   maxMinor = Math.sqrt(maxMinor);
-  const handle2 = points[maxMinorPoints[0]];
-  const handle3 = points[maxMinorPoints[1]];
 
   const bidirectional = {
     majorAxis: [handle0, handle1],
-    minorAxis: [handle2, handle3],
+    minorAxis,
     maxMajor,
     maxMinor,
     ...sliceContour,
