@@ -108,8 +108,8 @@ const CursorSVG: Record<string, SVGCursorDescriptor> = {
       y: 32,
     },
   }),
-  FreehandROI: extend(BASE, {
-    name: 'FreehandROI',
+  PlanarFreehandROI: extend(BASE, {
+    name: 'PlanarFreehandROI',
     iconContent: `<g fill="{{color}}" stroke="{{color}}" stroke-width="2">
     <ellipse ry="1" rx="1" id="svg_3" cy="4.240343" cx="14.306499"/>
     <line id="svg_4" y2="3.58462" x2="12.242186" y1="3.997482" x1="13.432202"/>
@@ -453,6 +453,11 @@ const CursorSVG: Record<string, SVGCursorDescriptor> = {
     viewBox: SEGMENTATION_CURSOR_BOUNDARIES,
   }),
 };
+
+// Alias for applications that use the old cursor name
+CursorSVG.FreehandROI = extend(CursorSVG.PlanarFreehandROI, {
+  name: 'FreehandROI',
+});
 
 /*
  * Utils
